@@ -76,8 +76,8 @@
   "linked": 0
  },
  "ADV1": {
-  "total": 0,
-  "linked": 0
+  "total": 55,
+  "linked": 55
  },
  "ADV2": {
   "total": 0,
@@ -814,5 +814,9 @@
  "BW8b": {
   "total": 0,
   "linked": 0
+ },
+ "MBG": {
+  "total": 22,
+  "linked": 22
  }
 }
