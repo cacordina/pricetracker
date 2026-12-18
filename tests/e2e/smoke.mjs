@@ -16,7 +16,7 @@ const require = createRequire(import.meta.url);
 const { chromium } = require('playwright');
 
 // Petit serveur de fichiers statiques.
-const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.png': 'image/png', '.webmanifest': 'application/manifest+json' };
+const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.png': 'image/png', '.svg': 'image/svg+xml', '.webmanifest': 'application/manifest+json' };
 const server = createServer(async (req, res) => {
   const path = normalize(decodeURIComponent(new URL(req.url, 'http://x').pathname)).replace(/^(\.\.[/\\])+/, '');
   try {
@@ -272,6 +272,21 @@ await check('filtres : possédées, prix maximum, tri de la recherche', async ()
   expect(market.every((p) => p <= 20), `marché : prix au-dessus du maximum (${market.find((p) => p > 20)})`);
   expect(await page.locator('[data-group=own] .chip').count() === 3, 'filtre « Ma collection » absent du marché');
   await page.click('[data-group=max] [data-value="0"]');
+});
+
+await check('apparence : mode jour, gardé au rechargement, puis retour au réglage de l’appareil', async () => {
+  const theme = () => page.evaluate(() => document.documentElement.dataset.theme);
+  await go('#/connexion');
+  await page.click('[data-theme-choice="light"]'); await page.waitForTimeout(300);
+  expect(await theme() === 'light', 'le mode jour ne s’applique pas');
+  await page.reload(); await page.waitForTimeout(500);
+  expect(await theme() === 'light', 'le mode jour est perdu au rechargement');
+  expect(await page.locator('[data-theme-choice="light"]').getAttribute('aria-checked') === 'true', 'le choix « Jour » n’est pas coché');
+  await page.click('[data-theme-choice="dark"]'); await page.waitForTimeout(300);
+  expect(await theme() === 'dark', 'le mode nuit ne s’applique pas');
+  await page.click('[data-theme-choice="auto"]'); await page.waitForTimeout(300);
+  const device = await page.evaluate(() => (matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark'));
+  expect(await theme() === device, 'le réglage « Auto » ne suit pas l’appareil');
 });
 
 await browser.close();

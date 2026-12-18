@@ -1,7 +1,39 @@
 // Connexion (e-mail + mot de passe). La collection et les envies en dépendent, pas le reste du site.
 import { esc } from '../lib/ui.js';
+import { themeChoice, setThemeChoice } from '../lib/theme.js';
+
+const THEMES = [['auto', 'Auto'], ['light', 'Jour'], ['dark', 'Nuit']];
+
+/** Réglage « Apparence » (jour, nuit ou comme l'appareil), présent que l'on soit connecté ou non. */
+function appearance(root) {
+  const box = document.createElement('section');
+  box.className = 'appearance';
+  const draw = () => {
+    const choice = themeChoice();
+    box.innerHTML = `<h2>Apparence</h2>
+      <div class="seg three" role="radiogroup" aria-label="Apparence">
+        ${THEMES.map(([value, label]) => `<button type="button" role="radio" data-theme-choice="${value}" class="${value === choice ? 'on' : ''}" aria-checked="${value === choice}">${label}</button>`).join('')}
+      </div>
+      <p class="muted">${choice === 'auto' ? 'Suit le réglage jour ou nuit de l’appareil.' : 'Gardé sur cet appareil.'}</p>`;
+  };
+  box.onclick = (event) => {
+    const button = event.target.closest('[data-theme-choice]');
+    if (!button) return;
+    setThemeChoice(button.dataset.themeChoice);
+    draw();
+  };
+  draw();
+  root.append(box);
+}
 
 export async function render(root, { store }) {
+  const content = document.createElement('div');
+  root.append(content);
+  appearance(root);
+  await account(content, store);
+}
+
+async function account(root, store) {
   if (!store.isConfigured()) {
     root.innerHTML = '<h1>Connexion</h1><p class="state">La sauvegarde en ligne n’est pas encore configurée.</p>';
     return;
