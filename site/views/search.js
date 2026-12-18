@@ -1,13 +1,14 @@
 // Recherche d'une carte par nom (japonais ou anglais), extension ou numéro, filtrée par rareté.
 import { COL, priceOf } from '../lib/model.js';
 import { searchCards } from '../lib/market.js';
-import { cardRow, chips, onChip, esc, loadPrefs, savePrefs } from '../lib/ui.js';
+import { cardRow, chips, onChip, esc, loadPrefs, savePrefs, loadMine } from '../lib/ui.js';
 
 const RARITY_CHIPS = [{ value: 'AR', label: 'AR' }, { value: 'SAR', label: 'SAR' }, { value: 'secret', label: 'Secrètes' }, { value: 'promo', label: 'Promos' }, { value: 'all', label: 'Tout' }];
 
 let lastQuery = '';
 
-export async function render(root, { catalog, snapshot }) {
+export async function render(root, { catalog, snapshot, store }) {
+  const mine = await loadMine(store);
   root.innerHTML = `
     <h1>Recherche</h1>
     <input type="search" id="q" placeholder="Nom, extension, numéro — ex. « sv8a 212 »" value="${esc(lastQuery)}" autocomplete="off" enterkeyhint="search" aria-label="Rechercher une carte">
@@ -31,7 +32,7 @@ export async function render(root, { catalog, snapshot }) {
     results.innerHTML = found.length
       ? found.map((card) => {
         const row = snapshot.cards[card.id];
-        return cardRow(card, catalog.sets, { trend: priceOf(row), change: row?.[COL.d7] ?? null });
+        return cardRow(card, catalog.sets, { trend: priceOf(row), change: row?.[COL.d7] ?? null, mine });
       }).join('') + (found.length === 60 ? '<p class="muted" style="text-align:center;margin-top:12px">60 premiers résultats : précisez la recherche.</p>' : '')
       : `<p class="state">Aucune carte trouvée${prefs.rarities ? ' avec ce filtre de rareté' : ''}.</p>`;
   }

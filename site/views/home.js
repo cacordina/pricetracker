@@ -5,7 +5,7 @@ import { formatEuro, formatPct } from '../lib/format.js';
 import { rangeChange, sliceRange } from '../lib/series.js';
 import { marketList } from '../lib/market.js';
 import { collectionValue, collectionSeries, completion, wishStatus, sortWishes, topOwned, collectionMovers } from '../lib/collection.js';
-import { cardImg, cardRow, listChange, esc, loadPrefs, savePrefs } from '../lib/ui.js';
+import { cardImg, cardRow, listChange, esc, loadPrefs, savePrefs, mineTags } from '../lib/ui.js';
 import { frDate } from '../lib/chart.js';
 
 const ICON = {
@@ -22,6 +22,7 @@ export async function render(root, { catalog, snapshot, store }) {
   try {
     [holdings, wishes] = await Promise.all([store.listHoldings(), store.listWishes()]);
   } catch { /* non connecté ou service indisponible */ }
+  const mine = holdings ? { owned: new Map(holdings.map((h) => [h.id_product, h.qty])), wished: new Set(wishes.map((w) => w.id_product)) } : null;
 
   const movers = (tab) => marketList(catalog, snapshot, { rarities: ['AR', 'SAR'], tab, window: 7, minCents: 500, limit: 12 });
   const ups = movers('up');
@@ -85,7 +86,7 @@ export async function render(root, { catalog, snapshot, store }) {
     return `<div class="section-head"><h2>Sous votre prix cible</h2><a class="link" href="#/envies">Mes envies</a></div>
       ${under.slice(0, 3).map((i) => cardRow(i.card, catalog.sets, {
         trend: priceOf(i.row), change: i.row?.[COL.d7] ?? null,
-        sub: `Cible ${formatEuro(i.wish.target_cents)}`, tagsHtml: '<span class="tag">Sous la cible</span>',
+        sub: `Cible ${formatEuro(i.wish.target_cents)}`, tagsHtml: '<span class="tag">Sous la cible</span>', mine, wishTag: false,
       })).join('')}`;
   }
 
@@ -104,7 +105,7 @@ export async function render(root, { catalog, snapshot, store }) {
   function strip(title, list, empty) {
     return `<div class="section-head"><h2>${esc(title)}</h2><a class="link" href="#/marche">Tout le marché</a></div>
       ${list.length ? `<div class="strip">${list.map(({ card, trend, change }) => `
-        <a class="tile" href="#/carte/${card.id}">${cardImg(card, catalog.sets)}
+        <a class="tile" href="#/carte/${card.id}">${cardImg(card, catalog.sets)}${mineTags(card.id, mine)}
           <b>${esc(displayName(card))}</b>${formatEuro(trend)} ${listChange(change)}</a>`).join('')}</div>`
         : `<p class="muted">${esc(empty)}</p>`}`;
   }

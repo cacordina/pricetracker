@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { parseScan } from '../site/lib/scan.js';
+import { parseScan, pushToPile, pileTotal } from '../site/lib/scan.js';
 
 const catalog = {
   sets: { SV8a: { official: 187, date: '2024-12-06' }, M2: { official: 80, date: '2026-01-01' }, SV2a: { official: 165, date: '2023-06-16' }, OLD: { official: 187, date: '2019-01-01' }, 'SV-P': { official: null } },
@@ -182,4 +182,21 @@ test('carte de l’image vérifiée avec le numéro lu', async () => {
   assert.deepEqual(checkWithNumber([1, 2, 3], [9], [{ id: 9, distance: 60 }], rule), { ids: [9, 1, 2, 3], status: 'corrected' });
   // Numéro d'une carte qui ne ressemble pas à l'image (mauvaise lecture) : on garde l'image.
   assert.deepEqual(checkWithNumber([1, 2, 3], [9], [{ id: 9, distance: 120 }], rule), { ids: [1, 2, 3], status: 'unread' });
+});
+
+test('rafale : une nouvelle carte s’empile en tête, une carte déjà prise y prend un exemplaire et remonte', () => {
+  const pile = [];
+  pushToPile(pile, { id: 1, others: [5] });
+  pushToPile(pile, { id: 2 });
+  const again = pushToPile(pile, { id: 1, others: [9] });
+  assert.deepEqual(pile.map((e) => [e.id, e.qty]), [[1, 2], [2, 1]]);
+  assert.equal(again, pile[0]);
+  assert.deepEqual(pile[0].others, [5]); // les autres possibilités de la première prise sont gardées
+});
+
+test('rafale : total de la pile, cartes sans prix comptées à part', () => {
+  const prices = { 1: 250, 2: null, 3: 1000 };
+  const total = pileTotal([{ id: 1, qty: 2 }, { id: 2, qty: 1 }, { id: 3, qty: 1 }], (id) => prices[id]);
+  assert.deepEqual(total, { count: 4, cents: 1500, unpriced: 1 });
+  assert.deepEqual(pileTotal([], () => 0), { count: 0, cents: 0, unpriced: 0 });
 });

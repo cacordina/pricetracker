@@ -4,21 +4,39 @@
 //   - le texte : série et numéro imprimés en bas à gauche (OCR, plus lent, pas toujours lisible). Quand il est lu,
 //     il départage les rééditions à l'illustration identique, que l'image seule ne distingue pas.
 // À la première carte reconnue, la caméra s'arrête et affiche la carte, avec les autres possibilités en dessous.
+// En rafale : chaque carte reconnue s'empile sous la caméra, qui repart aussitôt ; on ajoute toute la pile d'un coup
+// (ou l'on s'en sert pour estimer un lot sans rien ajouter).
 import {
-  parseScan, mergeScans, createTracker, createEvidence, createImageTracker, preferRead, acceptMatch, checkWithNumber, lookFrame, GUIDE, CROPS,
+  parseScan, mergeScans, pushToPile, pileTotal, createTracker, createEvidence, createImageTracker, preferRead, acceptMatch, checkWithNumber, lookFrame, GUIDE, CROPS,
 } from '../lib/scan.js';
 import { prepare, readCardPasses, PASSES } from '../lib/ocr.js';
 import { nearest, cropRGBA, glareShare, SCAN_MAX_DISTANCE, SCAN_MIN_GAP, SCAN_MAX_DISTANCE_WITH_NUMBER } from '../lib/fingerprint.js';
 import { loadFingerprints } from '../lib/data.js';
 import { displayName, priceOf } from '../lib/model.js';
 import { formatEuro } from '../lib/format.js';
-import { cardImg, esc } from '../lib/ui.js';
+import { cardImg, esc, chips, onChip, loadPrefs, savePrefs } from '../lib/ui.js';
 
 const CARD_RATIO = 63 / 88;
 
 const GLARE_HINT = 0.04; // part du cadre en reflet au-delà de laquelle on conseille d'incliner la carte
 const FRAME_WIDTH = 375; // largeur de l'aperçu analysé : la carte y fait environ 300 px (le catalogue : images de 200 à 250 px)
 const ALTERNATIVES = 2; // autres possibilités affichées sous la carte reconnue
+const BURST_PAUSE_MS = 600; // rafale : image figée un instant après chaque carte, le temps de voir qu'elle est prise
+const PILE_KEY = 'carnet:scanpile'; // pile de la rafale, gardée sur l'appareil (aller voir une fiche, app fermée par le téléphone…)
+const MODE_CHIPS = [{ value: 'one', label: 'Une carte' }, { value: 'burst', label: 'En rafale' }];
+
+/** Pile de la rafale : [{ id, qty, others: [id], check }], la dernière carte prise en tête. */
+function loadPile(catalog) {
+  try {
+    const pile = JSON.parse(localStorage.getItem(PILE_KEY) ?? '[]');
+    return Array.isArray(pile) ? pile.filter((e) => catalog.byId.has(e.id) && e.qty > 0) : [];
+  } catch {
+    return [];
+  }
+}
+function savePile(pile) {
+  try { localStorage.setItem(PILE_KEY, JSON.stringify(pile)); } catch { /* stockage bloqué : la pile vit le temps de l'écran */ }
+}
 
 /**
  * Recadre la source aux proportions d'une carte (comme l'aperçu à l'écran), puis à `rect` (fractions de cet aperçu,
@@ -57,8 +75,10 @@ const HINT = '<div class="muted" style="text-align:center">Placez la carte dans 
 
 export async function render(root, { catalog, snapshot, store, param }) {
   const diag = param === 'diag'; // #/scan/diag : distances et cadence affichées en direct, pour régler le scanner
+  const prefs = loadPrefs('scan', { mode: 'one' });
   root.innerHTML = `
     <h1>Scanner</h1>
+    <div class="modes" id="modes">${chips('mode', MODE_CHIPS, prefs.mode)}</div>
     <div class="scan-frame" id="frame">
       <video id="video" playsinline muted></video>
       <div class="scan-guide" aria-hidden="true"><i></i><i></i><i></i><i></i><div class="scan-zone"></div></div>
@@ -66,7 +86,7 @@ export async function render(root, { catalog, snapshot, store, param }) {
       <button type="button" class="scan-torch" id="torch" hidden aria-pressed="false">Lampe</button>
       <div class="scan-toast" id="toast" hidden></div>
     </div>
-    <div id="result">${HINT}</div>
+    <div id="result"></div>
     <p style="text-align:center"><label class="link" style="cursor:pointer">Choisir une photo<input type="file" id="file" accept="image/*" hidden></label></p>`;
 
   const frame = root.querySelector('#frame');
@@ -92,10 +112,14 @@ export async function render(root, { catalog, snapshot, store, param }) {
   let owned = new Map();
   let connected = false;
   let current = null; // { card, others } : résultat affiché
+  const pile = loadPile(catalog); // rafale
+  let fromPhoto = false; // reconnaissance d'une photo choisie (et non de la caméra)
+  let lastTaken = null; // rafale : ids de la dernière carte prise (et de ses rééditions), à ne pas reprendre aussitôt
+  let openEntry = null; // rafale : entrée de la pile dont on affiche les autres possibilités
   const indexReady = loadFingerprints().then((i) => { index = i; }, () => {});
 
   store.listHoldings()
-    .then((rows) => { owned = new Map(rows.map((r) => [r.id_product, r.qty])); connected = true; if (current) drawResult(); })
+    .then((rows) => { owned = new Map(rows.map((r) => [r.id_product, r.qty])); connected = true; if (prefs.mode === 'burst') drawPile(); else if (current) drawResult(); })
     .catch(() => {});
 
   const price = (card) => priceOf(snapshot.cards[card.id]);
@@ -244,6 +268,7 @@ export async function render(root, { catalog, snapshot, store, param }) {
   /** Une carte vient d'être reconnue : on fige l'image et on affiche la carte, avec les autres possibilités. */
   function detected(cards, alternatives = ALTERNATIVES, check = null) {
     if (!cards.length || paused) return;
+    if (prefs.mode === 'burst') return burstDetected(cards, alternatives, check);
     navigator.vibrate?.(60);
     paused = true;
     video.pause();
@@ -257,20 +282,159 @@ export async function render(root, { catalog, snapshot, store, param }) {
   }
 
   /** Relance la recherche pour une autre carte. */
-  function resume() {
-    current = null;
+  function resetReading() {
     tracker.reset();
     imageTracker.reset();
     evidence.clear();
     lastRead = [];
     lastNumber = null;
+  }
+
+  function resume() {
+    current = null;
+    resetReading();
     frame.classList.remove('hit');
     paused = false;
     if (stream) video.play().catch(() => {});
     pill.textContent = stream ? 'Recherche d’une carte…' : pill.textContent;
-    resultBox.innerHTML = HINT;
+    if (prefs.mode === 'burst') drawPile();
+    else resultBox.innerHTML = HINT;
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }
+
+  // ---------- Rafale ----------
+  /**
+   * Une carte reconnue en rafale : elle rejoint la pile, l'image reste figée le temps de lire son numéro (qui confirme
+   * ou corrige la carte), puis la caméra repart pour la suivante. La carte qui vient d'être prise, encore dans le
+   * cadre, n'est pas reprise : pour un deuxième exemplaire, + dans la pile.
+   */
+  async function burstDetected(cards, alternatives, check) {
+    const [card, ...others] = cards;
+    if (lastTaken?.includes(card.id)) return;
+    paused = true;
+    video.pause();
+    frame.classList.add('hit');
+    navigator.vibrate?.(60);
+    const entry = pushToPile(pile, { id: card.id, others: others.slice(0, alternatives).map((c) => c.id), check });
+    lastTaken = [entry.id, ...entry.others];
+    showToast(`+ ${displayName(card)} · ${formatEuro(price(card))}`);
+    pill.textContent = check || fromPhoto ? 'Carte prise' : 'Carte prise · lecture du numéro…';
+    savePile(pile);
+    drawPile();
+    if (!check && !fromPhoto && stream) await burstCheck(entry);
+    await new Promise((resolve) => setTimeout(resolve, BURST_PAUSE_MS));
+    if (!alive || prefs.mode !== 'burst') return;
+    resetReading();
+    frame.classList.remove('hit');
+    paused = false;
+    if (stream) video.play().catch(() => {});
+    pill.textContent = stream ? 'Carte suivante…' : pill.textContent;
+  }
+
+  /** Lecture du numéro sur l'image figée : corrige une réédition prise pour une autre. */
+  async function burstCheck(entry) {
+    const result = await read(video, { rect: GUIDE }).catch(() => null);
+    if (!pile.includes(entry) || entry.picked) return; // retirée ou choisie à la main entre-temps
+    const readCards = result?.candidates ?? [];
+    const ranked = index && lastHash && readCards.length ? rankByImage(index, lastHash, readCards) : [];
+    const out = checkWithNumber([entry.id, ...entry.others], readCards.map((c) => c.id), ranked, { maxDistance: SCAN_MAX_DISTANCE_WITH_NUMBER });
+    const [id, ...others] = out.ids;
+    entry.check = out.status;
+    if (id !== entry.id) {
+      entry.others = [entry.id, ...others.filter((o) => o !== entry.id)].slice(0, ALTERNATIVES);
+      entry.id = id;
+      mergeDuplicate(entry);
+      showToast(`Corrigée : ${displayName(catalog.byId.get(id))}`);
+    }
+    lastTaken = [...new Set([...(lastTaken ?? []), id])];
+    savePile(pile);
+    drawPile();
+  }
+
+  /** Après un changement de carte, une entrée qui en double une autre s'y ajoute. */
+  function mergeDuplicate(entry) {
+    const twin = pile.find((e) => e !== entry && e.id === entry.id);
+    if (!twin) return;
+    twin.qty += entry.qty;
+    pile.splice(pile.indexOf(entry), 1);
+  }
+
+  let toastTimer = null;
+  function showToast(text) {
+    toast.textContent = text;
+    toast.hidden = false;
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => { toast.hidden = true; }, 1600);
+  }
+
+  function drawPile(message = '') {
+    const total = pileTotal(pile, (id) => price(catalog.byId.get(id)));
+    const hint = '<div class="muted" style="text-align:center">Présentez les cartes l’une après l’autre dans le cadre : chacune rejoint la pile, sans rien toucher. Deux fois la même carte de suite : touchez + dans la pile.</div>';
+    if (!pile.length) {
+      resultBox.innerHTML = `${message ? `<div class="banner">${esc(message)}</div>` : ''}${hint}`;
+      return;
+    }
+    const rows = pile.map((entry, i) => {
+      const card = catalog.byId.get(entry.id);
+      const have = owned.get(entry.id) ?? 0;
+      const status = entry.check === 'checking' ? '' : entry.check === 'corrected' ? ' · <span class="up">corrigée</span>' : entry.check === 'confirmed' ? ' · <span class="up">✓ n°</span>' : '';
+      const alternatives = openEntry === entry && entry.others.length ? `<div class="grid pile-alts">${entry.others.map((id) => {
+        const c = catalog.byId.get(id);
+        return c ? `<button type="button" class="tile choice" data-act="swap" data-i="${i}" data-id="${id}">
+          ${cardImg(c, catalog.sets)}<div class="muted"><b>${esc(c.s)} ${esc(c.n)}</b></div><div class="muted">${formatEuro(price(c))}</div></button>` : '';
+      }).join('')}</div>` : '';
+      return `<div class="row pile-row">
+        ${cardImg(card, catalog.sets)}
+        <div class="name"><b>${esc(displayName(card))}</b>
+          <div class="muted">${esc(card.s)} ${esc(card.n)}${status}${have ? ` · déjà ×${have}` : ''}</div>
+          ${entry.others.length ? `<button type="button" class="link" data-act="alts" data-i="${i}">${openEntry === entry ? 'Masquer' : 'Pas la bonne ?'}</button>` : ''}</div>
+        <div class="price">${formatEuro(price(card) === null ? null : price(card) * entry.qty)}
+          <span class="stepper"><button type="button" data-act="less" data-i="${i}" aria-label="Un exemplaire de moins">−</button><b>${entry.qty}</b><button type="button" data-act="more" data-i="${i}" aria-label="Un exemplaire de plus">+</button></span></div>
+      </div>${alternatives}`;
+    }).join('');
+    resultBox.innerHTML = `
+      <div class="pile-head"><span><b>${total.count} carte${total.count > 1 ? 's' : ''}</b> · ${formatEuro(total.cents)}${total.unpriced ? ` <span class="muted">(${total.unpriced} sans prix)</span>` : ''}</span>
+        <button type="button" class="link" data-act="clear">Vider la pile</button></div>
+      ${message ? `<div class="banner">${esc(message)}</div>` : ''}
+      ${rows}
+      ${connected
+        ? `<button type="button" class="btn" data-act="addall">Tout ajouter à ma collection</button>`
+        : '<a class="btn" href="#/connexion">Se connecter pour ajouter la pile à ma collection</a>'}
+      ${hint}`;
+  }
+
+  /** Ajoute toute la pile à la collection ; en cas d'échec, ce qui n'est pas enregistré reste dans la pile. */
+  async function addPile(button) {
+    button.disabled = true;
+    const done = pileTotal([...pile], (id) => price(catalog.byId.get(id)));
+    while (pile.length) {
+      const entry = pile[pile.length - 1]; // dans l'ordre où les cartes ont été prises
+      const next = (owned.get(entry.id) ?? 0) + entry.qty;
+      try {
+        await store.setHolding(entry.id, next);
+      } catch (err) {
+        savePile(pile);
+        return drawPile(`Non enregistré : ${err.message}. Les cartes restantes sont toujours dans la pile.`);
+      }
+      owned.set(entry.id, next);
+      pile.pop();
+      savePile(pile);
+    }
+    lastTaken = null;
+    drawPile(`✓ ${done.count} carte${done.count > 1 ? 's' : ''} ajoutée${done.count > 1 ? 's' : ''} à votre collection (${formatEuro(done.cents)}).`);
+  }
+
+  onChip(root.querySelector('#modes'), (group, value) => {
+    if (group !== 'mode' || value === prefs.mode) return;
+    prefs.mode = value;
+    savePrefs('scan', prefs);
+    for (const chip of root.querySelectorAll('#modes .chip')) {
+      chip.classList.toggle('on', chip.dataset.value === value);
+      chip.setAttribute('aria-pressed', String(chip.dataset.value === value));
+    }
+    lastTaken = null;
+    resume();
+  });
 
   function drawResult(message = '') {
     const again = '<button type="button" class="btn sec" data-act="again">Scanner une autre carte</button>';
@@ -312,6 +476,35 @@ export async function render(root, { catalog, snapshot, store, param }) {
     if (!button) return;
     const act = button.dataset.act;
     if (act === 'again') return resume();
+    const entry = pile[Number(button.dataset.i)];
+    if (act === 'clear') {
+      pile.length = 0;
+      lastTaken = null;
+      savePile(pile);
+      return drawPile();
+    }
+    if (act === 'addall') return addPile(button);
+    if (entry && (act === 'more' || act === 'less')) {
+      entry.qty += act === 'more' ? 1 : -1;
+      if (entry.qty <= 0) pile.splice(pile.indexOf(entry), 1);
+      savePile(pile);
+      return drawPile();
+    }
+    if (entry && act === 'alts') {
+      openEntry = openEntry === entry ? null : entry;
+      return drawPile();
+    }
+    if (entry && act === 'swap') {
+      const id = Number(button.dataset.id);
+      entry.others = [entry.id, ...entry.others.filter((o) => o !== id)];
+      entry.id = id;
+      entry.picked = true;
+      entry.check = null;
+      openEntry = null;
+      mergeDuplicate(entry);
+      savePile(pile);
+      return drawPile();
+    }
     if (act === 'pick') {
       // La carte choisie prend la place de la proposition principale, qui passe dans les autres possibilités.
       const card = current.others.find((c) => c.id === Number(button.dataset.id));
@@ -342,6 +535,7 @@ export async function render(root, { catalog, snapshot, store, param }) {
     const file = event.target.files?.[0];
     event.target.value = '';
     if (!file) return;
+    fromPhoto = true;
     const image = new Image();
     image.src = URL.createObjectURL(file);
     const before = pill.textContent;
@@ -366,9 +560,12 @@ export async function render(root, { catalog, snapshot, store, param }) {
       pill.textContent = before;
       resultBox.innerHTML = '<div class="banner">Cette photo n’a pas pu être lue.</div>';
     } finally {
+      fromPhoto = false;
       URL.revokeObjectURL(image.src);
     }
   };
+
+  if (prefs.mode === 'burst') drawPile(); else resultBox.innerHTML = HINT;
 
   root._start = () => { prepare().catch(() => {}); startCamera(); };
 }

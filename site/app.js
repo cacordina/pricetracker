@@ -3,6 +3,8 @@ import { loadCatalog, loadSnapshot } from './lib/data.js';
 import { esc } from './lib/ui.js';
 import * as store from './lib/store.js';
 import { beginNavigation, placePage, endNavigation, addingPage } from './lib/nav.js';
+import { wireLongPress, openQuickSheet } from './lib/quick.js';
+import { wireCardList } from './lib/cardnav.js';
 import { skeleton, refreshWishDot, refreshStale, refreshOffline, registerServiceWorker } from './lib/shell.js';
 
 const ROUTES = {
@@ -62,6 +64,22 @@ async function render() {
     if (id === renderId) endNavigation(); // une navigation plus récente garde la main
   }
 }
+
+// Appui long sur une carte, dans n'importe quel écran : ajout rapide à la collection ou aux envies.
+// Le scanner n'est pas redessiné (il perdrait la caméra et sa pile de cartes).
+wireLongPress(view, async (id) => {
+  const [catalog, snapshot] = await Promise.all([loadCatalog(), loadSnapshot()]);
+  openQuickSheet({
+    id, catalog, snapshot, store,
+    onClose: (changed) => {
+      if (!changed) return;
+      window.dispatchEvent(new Event('wishes-changed'));
+      if (!location.hash.startsWith('#/scan')) render();
+    },
+  });
+});
+
+wireCardList(view);
 
 const updateReady = registerServiceWorker();
 window.addEventListener('hashchange', () => (updateReady() ? location.reload() : render()));
