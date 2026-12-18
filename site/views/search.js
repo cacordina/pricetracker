@@ -1,8 +1,12 @@
-// Recherche d'une carte par nom (japonais ou anglais), extension ou numéro, filtrée par rareté.
+// Recherche d'une carte par nom (japonais ou anglais), extension ou numéro, filtrée par rareté, prix et possession,
+// triée par pertinence, prix ou variation.
 import { COL, priceOf } from '../lib/model.js';
-import { searchCards } from '../lib/market.js';
-import { cardRow, chips, onChip, esc, loadPrefs, savePrefs, loadMine } from '../lib/ui.js';
+import { searchCards, refineSearch } from '../lib/market.js';
+import { cardRow, chips, onChip, esc, loadPrefs, savePrefs, loadMine, OWN_CHIPS, ownFilter, MAX_CHIPS, maxCents } from '../lib/ui.js';
+import { filterPanel, trackPanel } from '../lib/cardgrid.js';
 
+const LIMIT = 60;
+const SORT_CHIPS = [{ value: 'relevance', label: 'Pertinence', quiet: true }, { value: 'desc', label: 'Prix ↓' }, { value: 'asc', label: 'Prix ↑' }, { value: 'up', label: 'Hausse 7 j' }, { value: 'down', label: 'Baisse 7 j' }];
 const RARITY_CHIPS = [{ value: 'AR', label: 'AR' }, { value: 'SAR', label: 'SAR' }, { value: 'secret', label: 'Secrètes' }, { value: 'promo', label: 'Promos' }, { value: 'all', label: 'Tout' }];
 
 let lastQuery = '';
@@ -18,28 +22,44 @@ export async function render(root, { catalog, snapshot, store }) {
   const input = root.querySelector('#q');
   const filters = root.querySelector('#filters');
   const results = root.querySelector('#results');
-  const prefs = loadPrefs('search', { rarities: null }); // null = toutes les raretés
+  const prefs = loadPrefs('search', { rarities: null, sort: 'relevance', maxEuros: 0, own: 'all' }); // rarities null = toutes
+  if (!mine) prefs.own = 'all'; // hors connexion : pas de filtre sur la collection
+  const panel = { open: false };
+  trackPanel(root, panel);
 
   function draw() {
     lastQuery = input.value;
-    filters.innerHTML = chips('rarity', RARITY_CHIPS, prefs.rarities ?? 'all');
+    filters.innerHTML = chips('rarity', RARITY_CHIPS, prefs.rarities ?? 'all') + filterPanel([
+      { key: 'sort', label: 'Trier', options: SORT_CHIPS, value: prefs.sort },
+      { key: 'max', label: 'Prix maximum', options: MAX_CHIPS, value: String(prefs.maxEuros) },
+      ...(mine ? [{ key: 'own', label: 'Ma collection', options: OWN_CHIPS, value: prefs.own }] : []),
+    ], { open: panel.open });
     if (!input.value.trim()) {
       const count = prefs.rarities ? catalog.cards.filter((c) => prefs.rarities.includes(c.r)).length : catalog.cards.length;
       results.innerHTML = `<p class="state">${count.toLocaleString('fr-FR')} cartes japonaises${prefs.rarities ? ` ${prefs.rarities.map((r) => RARITY_CHIPS.find((c) => c.value === r).label).join(', ')}` : ''} dans ${Object.keys(catalog.sets).length} extensions.<br><span class="muted">Tapez un nom, une extension ou un numéro.</span></p>`;
       return;
     }
-    const found = searchCards(catalog, input.value, 60, { rarities: prefs.rarities });
+    // Toutes les cartes trouvées sont filtrées et triées, puis on n'en affiche que les premières.
+    const all = refineSearch(
+      searchCards(catalog, input.value, Infinity, { rarities: prefs.rarities, keep: ownFilter(mine, prefs.own) }),
+      snapshot, { maxCents: maxCents(prefs.maxEuros), sort: prefs.sort },
+    );
+    const found = all.slice(0, LIMIT);
+    const filtered = prefs.rarities || prefs.maxEuros || prefs.own !== 'all';
     results.innerHTML = found.length
-      ? found.map((card) => {
+      ? `<p class="muted" style="margin:10px 0 0">${all.length.toLocaleString('fr-FR')} carte${all.length > 1 ? 's' : ''}</p>` + found.map((card) => {
         const row = snapshot.cards[card.id];
         return cardRow(card, catalog.sets, { trend: priceOf(row), change: row?.[COL.d7] ?? null, mine });
-      }).join('') + (found.length === 60 ? '<p class="muted" style="text-align:center;margin-top:12px">60 premiers résultats : précisez la recherche.</p>' : '')
-      : `<p class="state">Aucune carte trouvée${prefs.rarities ? ' avec ce filtre de rareté' : ''}.</p>`;
+      }).join('') + (all.length > LIMIT ? `<p class="muted" style="text-align:center;margin-top:12px">${LIMIT} premiers résultats : précisez la recherche ou les filtres.</p>` : '')
+      : `<p class="state">Aucune carte trouvée${filtered ? ' avec ces filtres' : ''}.</p>`;
   }
   input.addEventListener('input', draw);
   onChip(root, (group, value) => {
-    if (group !== 'rarity') return;
-    if (value === 'all') prefs.rarities = null;
+    if (group === 'sort') prefs.sort = value;
+    else if (group === 'max') prefs.maxEuros = Number(value);
+    else if (group === 'own') prefs.own = value;
+    else if (group !== 'rarity') return;
+    else if (value === 'all') prefs.rarities = null;
     else {
       const current = new Set(prefs.rarities ?? []);
       current.has(value) ? current.delete(value) : current.add(value);

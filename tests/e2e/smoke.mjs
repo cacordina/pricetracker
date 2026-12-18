@@ -248,6 +248,32 @@ await check('scanner en rafale : la pile s’affiche et s’ajoute d’un coup',
   await page.click('#modes [data-value=one]');
 });
 
+await check('filtres : possédées, prix maximum, tri de la recherche', async () => {
+  const owned = await page.evaluate(() => [...window.__store.holdings.keys()]);
+  const rowIds = () => page.locator('#results .row').evaluateAll((rows) => rows.map((r) => Number(r.getAttribute('href').split('/').pop())));
+  const prices = () => page.locator('#results .row .price').evaluateAll((els) => els.map((e) => Number(e.firstChild.textContent.replace(/[^\d,]/g, '').replace(',', '.'))));
+  await go('#/recherche'); await page.fill('#q', someSet); await page.waitForTimeout(200);
+  await page.click('details.filters summary');
+  await page.click('[data-group=own] [data-value=owned]'); await page.waitForTimeout(200);
+  const mine = await rowIds();
+  expect(mine.every((id) => owned.includes(id)), `carte non possédée affichée : ${mine}`);
+  await page.click('[data-group=own] [data-value=missing]'); await page.waitForTimeout(200);
+  expect((await rowIds()).every((id) => !owned.includes(id)), 'carte possédée affichée dans « Non possédées »');
+  await page.click('[data-group=own] [data-value=all]');
+  await page.click('[data-group=sort] [data-value=desc]'); await page.waitForTimeout(200);
+  const desc = (await prices()).filter((p) => !Number.isNaN(p) && p > 0);
+  expect(desc.length > 1 && desc.every((p, i) => !i || p <= desc[i - 1]), `tri par prix décroissant : ${desc.slice(0, 5)}`);
+  await page.click('[data-group=max] [data-value="20"]'); await page.waitForTimeout(200);
+  expect((await prices()).every((p) => p <= 20), 'prix au-dessus du maximum');
+  await page.click('[data-group=max] [data-value="0"]'); await page.click('[data-group=sort] [data-value=relevance]');
+  await go('#/marche'); await page.click('details.filters summary');
+  await page.click('[data-group=max] [data-value="20"]'); await page.waitForTimeout(200);
+  const market = await page.locator('#view .row .price').evaluateAll((els) => els.map((e) => Number(e.firstChild.textContent.replace(/[^\d,]/g, '').replace(',', '.'))));
+  expect(market.every((p) => p <= 20), `marché : prix au-dessus du maximum (${market.find((p) => p > 20)})`);
+  expect(await page.locator('[data-group=own] .chip').count() === 3, 'filtre « Ma collection » absent du marché');
+  await page.click('[data-group=max] [data-value="0"]');
+});
+
 await browser.close();
 server.close();
 console.log(failures.length ? `\n${failures.length} écran(s) en échec : ${failures.join(', ')}` : '\nTous les écrans s’ouvrent sans erreur.');

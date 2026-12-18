@@ -96,6 +96,26 @@ test('marché : prix minimum (sur le prix retenu) et limite', () => {
   assert.equal(m.marketList(catalog, snapshot, { ...base, limit: 2 }).length, 2);
 });
 
+test('marché : prix maximum et filtre de plus (possédées…), avant la limite', () => {
+  assert.deepEqual(ids(m.marketList(catalog, snapshot, { ...base, minCents: 1000, maxCents: 6000 })), [3, 5]);
+  assert.deepEqual(ids(m.marketList(catalog, snapshot, { ...base, keep: (card) => card.id !== 3, limit: 1 })), [5]);
+  assert.deepEqual(ids(m.marketList(catalog, snapshot, { ...base, maxCents: null })), ids(m.marketList(catalog, snapshot, base)));
+});
+test('recherche : filtre de plus, puis prix maximum et tri (cartes sans prix ou sans variation en dernier)', () => {
+  const all = catalog.cards;
+  assert.deepEqual(m.searchCards(catalog, 'sv8a', 60, { keep: (card) => card.r !== 'AR' }).map((c) => c.id), [803325, 3]);
+  const sorted = (sort, opts = {}) => m.refineSearch(all, snapshot, { sort, ...opts }).map((c) => c.id);
+  assert.deepEqual(sorted('relevance'), [803325, 803303, 3, 4, 5]);
+  assert.deepEqual(sorted('desc'), [803325, 5, 3, 4, 803303]);
+  assert.deepEqual(sorted('asc'), [803303, 3, 4, 5, 803325]);
+  assert.deepEqual(sorted('up'), [803325, 803303, 5, 3, 4]);
+  assert.deepEqual(sorted('down'), [3, 5, 803303, 803325, 4]);
+  assert.deepEqual(sorted('relevance', { maxCents: 1000 }), [803303, 3, 4]);
+  const unpriced = { ...snapshot, cards: { ...snapshot.cards, 4: undefined } };
+  assert.deepEqual(m.refineSearch(all, unpriced, { sort: 'asc' }).map((c) => c.id), [803303, 3, 5, 803325, 4]);
+  assert.deepEqual(m.refineSearch(all, unpriced, { maxCents: 100000 }).map((c) => c.id), [803325, 803303, 3, 5]);
+});
+
 test('collection : valeur totale, cartes sans prix ou inconnues comptées à part', () => {
   const holdings = [{ id_product: 803325, qty: 2 }, { id_product: 803303, qty: 1 }, { id_product: 999999, qty: 3 }];
   assert.deepEqual(m.collectionValue(holdings, snapshot), { totalCents: 2 * 11576 + 163, unpriced: 1, count: 6 });
