@@ -46,10 +46,11 @@ jobs:
       - name: Installer sharp (décodage des images)
         run: npm install --no-save sharp@0.33.5
       # Images des cartes gardées d'une exécution à l'autre : seules les nouvelles cartes sont téléchargées.
+      # Une entrée de cache par version du catalogue (et non par exécution) : pas de copie en double.
       - uses: actions/cache@v6
         with:
           path: .images
-          key: card-images-${{ github.run_id }}
+          key: card-images-${{ hashFiles('data/catalog.json') }}
           restore-keys: card-images-
       - name: Calculer les empreintes
         run: node scripts/build-fingerprints.mjs --data data --cache .images --out out

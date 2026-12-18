@@ -17,13 +17,13 @@ Chaque jour (GitHub Actions)                 Chaque lundi
 - **Cartes que TCGdex ne relie pas à Cardmarket** : elles sont rattachées par recoupement des noms anglais entre le catalogue TCGplayer Japon et l'export Cardmarket (`scripts/lib/fill.mjs`). Quand Cardmarket a plusieurs versions d'une extension (une par langue), elle n'est pas complétée tant que `overrides/expansions.json` ne dit pas laquelle prendre ; la reconstruction du catalogue les liste.
 - **Sources de secours** : le catalogue TCGplayer « Pokémon Japan » (via tcgcsv.com) fournit l'image et la rareté quand TCGdex ne les a pas ; les noms français des Pokémon viennent de la table d'espèces PokeAPI (`scripts/data/species-fr.json`). Les cartes Dresseur gardent leur nom anglais.
 - **Filtre japonais** : une carte est suivie si TCGdex la connaît en japonais avec un identifiant Cardmarket. Tout le reste de l'export est ignoré.
-- **Prix TCGplayer (États-Unis)** : chaque jour, après Cardmarket, le prix de marché TCGplayer (calculé sur les ventes récentes, cartes non gradées) de chaque carte reliée au catalogue TCGplayer Japon, via tcgcsv.com, converti en euros au taux de référence de la BCE (`scripts/ingest-us.mjs`). Fichiers à part dans `data/us/` (prix en centimes de dollar et taux du jour) ; une panne de cette étape ne touche pas aux prix Cardmarket. La fiche carte affiche le prix, l'écart avec Cardmarket et la courbe en euros ; le Marché a un onglet « Moins cher qu'aux US ».
-- **Données** : branche `data` du dépôt — `catalog.json`, `snapshot.json` (prix du jour et variations) et un fichier d'historique par extension (`history/`), prix en centimes.
+- **Prix TCGplayer (États-Unis)** : chaque jour, après Cardmarket, le prix de marché TCGplayer (calculé sur les ventes récentes, cartes non gradées) de chaque carte reliée au catalogue TCGplayer Japon, via tcgcsv.com, converti en euros au taux de référence de la BCE (`scripts/ingest-us.mjs`). Fichiers à part dans `data/us/` (prix en centimes de dollar et taux du jour) ; rien n'est retéléchargé tant que tcgcsv n'a pas publié de nouvelle mise à jour ; une panne de cette étape ne touche pas aux prix Cardmarket. La fiche carte affiche le prix, l'écart avec Cardmarket et la courbe en euros ; le Marché a un onglet « Moins cher qu'aux US ».
+- **Données** : branche `data` du dépôt — `catalog.json`, `snapshot.json` (prix du jour et variations) et un fichier d'historique par extension et par année (`history/<année>/<extension>.json`, idem `us/history/`), prix en centimes. Seule l'année en cours est réécrite chaque jour ; le site recolle les années. Le site publié reçoit un catalogue allégé des champs qui ne servent qu'à le construire (`t`, `q`, `q2`).
 - **Collection et envies** : dans Supabase, derrière une connexion. Rien de personnel n'est dans ce dépôt.
 
 ## Au quotidien
 
-Rien à faire. Les prix arrivent chaque matin ; un second passage à la mi-journée rattrape une publication tardive.
+Rien à faire. Les prix arrivent chaque matin ; trois autres passages (mi-journée, soir, 23 h 47 UTC) rattrapent une publication tardive. Un passage sans rien de nouveau ne republie pas le site.
 
 **Prix suivi** : partout (fiches, marché, collection, alertes), le site retient la moyenne des ventes Cardmarket sur 7 jours, qui ne compte que les états Excellent ou mieux ; à défaut la moyenne 30 jours, puis la tendance. La tendance Cardmarket reste affichée sur la fiche pour information : sur les cartes peu échangées, elle peut tomber sous toutes les ventes récentes et sous l'annonce la moins chère (exemple : Tiplouf M-P 112, tendance 0,75 € pour des ventes autour de 2 €).
 
@@ -34,6 +34,7 @@ Les variations 7 j et 30 j sont calculées sur l'historique propre du site (moye
 GitHub envoie un e-mail. Le site reste en ligne avec les dernières données valides, l'historique n'est jamais modifié par une exécution en échec.
 
 - Onglet **Actions** du dépôt → *Mise à jour quotidienne* → ouvrir l'exécution en rouge : la ligne `ÉCHEC : …` dit pourquoi.
+- Prix en retard : si les derniers prix Cardmarket ont plus d'un jour, l'étape *Vérifier que les prix Cardmarket sont à jour* passe en rouge (le site et TCGplayer sont tout de même traités). Cardmarket n'a pas publié de nouveau fichier : il n'y a rien à faire, sinon relancer plus tard. Un jour enregistré après un trou laisse aussi un avertissement dans le résumé de l'exécution.
 - Causes prévues : fichier Cardmarket pas encore publié ou incomplet (moins de 80 % des cartes cotées par rapport à la veille), date du fichier antérieure au dernier jour enregistré.
 - Pour relancer : *Run workflow*. Rejouer est sans risque, un jour déjà enregistré est simplement sauté.
 - Un jour réellement manqué reste un trou dans les courbes ; aucune valeur n'est inventée.
@@ -80,6 +81,7 @@ Sur GitHub, il tourne à chaque modification du code du site (*Test des écrans*
 ### Organisation du code
 
 - `scripts/` : la chaîne de données, en fonctions pures testées (`scripts/lib/`) ; `assemble-site.mjs` prépare le site publié.
+- `site/lib/years.js` : historiques découpés par année (découpe et recollage, partagés par le site et les scripts ; lecture et écriture sur disque dans `scripts/lib/history-store.mjs`).
 - `site/lib/model.js` : ce que le site et les scripts partagent (colonnes de l'instantané, règle du prix retenu, noms de fichiers et noms affichés) ; une seule source pour ces règles.
 - `site/lib/` côté site : `format.js` (montants), `links.js` (images, Cardmarket, eBay, Vinted), `series.js` (courbes), `market.js` (recherche, marché, TCGplayer), `collection.js` (collection, envies), `sets.js` (extensions, séries, album) ; `nav.js` (défilement, bouton retour) et `shell.js` (silhouettes, bandeaux, service worker) autour des écrans de `site/views/`.
 - Les écrans construisent leur HTML en texte : toute valeur venue des données passe par `esc()` (`site/lib/ui.js`).

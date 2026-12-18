@@ -5,11 +5,13 @@ on:
     - cron: '17 5 * * *'    # Cardmarket publie pendant la nuit ; second passage en rattrapage
     - cron: '17 11 * * *'
     - cron: '17 20 * * *'   # passage du soir : rattrape une publication tardive (GitHub retarde souvent ces lancements)
+    - cron: '47 23 * * *'   # dernier passage : un fichier publié en fin de soirée peut être remplacé avant le matin
   workflow_dispatch:
-  # Republie le site après une reconstruction du catalogue (noms, raretés, images à jour sans attendre le lendemain)
-  # et après une publication des empreintes du scanner.
+  # Republie le site après une publication des empreintes du scanner, qui suit elle-même chaque reconstruction du
+  # catalogue (noms, raretés, images à jour sans attendre le lendemain). Le catalogue ne déclenche pas cette tâche
+  # directement : elle tournerait deux fois.
   workflow_run:
-    workflows: ['Catalogue japonais (hebdomadaire)', 'Empreintes des cartes (scanner)']
+    workflows: ['Empreintes des cartes (scanner)']
     types: [completed]
   push:
     branches: [main]
@@ -26,7 +28,12 @@ concurrency:
 
 jobs:
   update:
-    if: github.event_name != 'workflow_run' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'main')
+    # Après les empreintes : en cas de succès, ou d'échec des empreintes lancées par le catalogue (le nouveau catalogue
+    # doit quand même être publié).
+    if: >-
+      github.event_name != 'workflow_run' || (github.event.workflow_run.head_branch == 'main' &&
+      (github.event.workflow_run.conclusion == 'success' ||
+      (github.event.workflow_run.conclusion == 'failure' && github.event.workflow_run.event == 'workflow_run')))
     runs-on: ubuntu-latest
     environment:
       name: github-pages
@@ -65,6 +72,7 @@ jobs:
           else
             # « nouveau jour » = nouveaux prix Cardmarket, pas une simple mise à jour TCGplayer (alertes envoyées une fois)
             git diff --cached --quiet -- snapshot.json || echo "new=true" >> "$GITHUB_OUTPUT"
+            echo "changed=true" >> "$GITHUB_OUTPUT"
             git commit -q -m "données du $(node -p "require('./snapshot.json').date")"
             git push
           fi
@@ -82,14 +90,19 @@ jobs:
           VAPID_SUBJECT: ${{ vars.VAPID_SUBJECT }}
         run: node scripts/notify.mjs --data data
 
+      # Un passage planifié sans rien de nouveau ne republie pas le site (les autres déclenchements le republient).
       - name: Assembler le site
+        id: assemble
+        if: github.event_name != 'schedule' || steps.save.outputs.changed == 'true'
         run: node scripts/assemble-site.mjs data _site
       - uses: actions/upload-pages-artifact@v5
+        if: steps.assemble.outcome == 'success'
         with:
           path: _site
       # GitHub ne retrouve parfois pas tout de suite le site qui vient d'être envoyé (« No artifacts named
       # github-pages were found ») : une seconde tentative, un peu plus tard, suffit en général.
       - id: deploy
+        if: steps.assemble.outcome == 'success'
         uses: actions/deploy-pages@v5
         continue-on-error: true
       - name: Attendre avant une seconde tentative de publication
@@ -105,3 +118,9 @@ jobs:
         run: |
           curl -sS -m 20 -o /dev/null -w "auth %{http_code}\n" "${{ vars.SUPABASE_URL }}/auth/v1/health" -H "apikey: ${{ vars.SUPABASE_KEY }}"
           curl -sS -m 20 -o /dev/null -w "rest %{http_code}\n" "${{ vars.SUPABASE_URL }}/rest/v1/holdings?select=id_product&limit=1" -H "apikey: ${{ vars.SUPABASE_KEY }}"
+
+      # En dernier : des prix Cardmarket de plus d'un jour mettent l'exécution en rouge (et GitHub envoie un e-mail),
+      # au lieu de sauter le jour en silence. Le site et les prix TCGplayer ont déjà été traités.
+      - name: Vérifier que les prix Cardmarket sont à jour
+        if: github.event_name == 'schedule'
+        run: node scripts/check-fresh.mjs --data data

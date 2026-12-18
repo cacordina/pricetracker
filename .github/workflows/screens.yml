@@ -26,6 +26,11 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 24
+      # Chromium gardé d'une exécution à l'autre (le téléchargement est sauté s'il est déjà là).
+      - uses: actions/cache@v6
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-1.48.2-${{ runner.os }}
       # Playwright n'est qu'un outil de test : installé ici, jamais ajouté au site ni au dépôt.
       - name: Installer Playwright et Chromium
         run: |

@@ -7,7 +7,7 @@
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
-import { historyFile } from '../site/lib/model.js';
+import { historyYears, readHistory } from './lib/history-store.mjs';
 import { wishEvents, messages } from './lib/alerts.mjs';
 import { isNewWeek, weeklySummaries } from './lib/weekly.mjs';
 import { sendPush } from './lib/webpush.mjs';
@@ -60,8 +60,10 @@ try {
   // 1. Alertes sur les envies : passage sous la cible, plus bas depuis 30/90 jours, baisse de 15 % en 7 jours.
   const wishes = await rest('wishes?select=user_id,id_product,target_cents'); // avec ou sans cible
   const sets = [...new Set(wishes.map((w) => byId.get(w.id_product)?.s).filter(Boolean))];
+  const historyDir = join(values.data, 'history');
+  const years = await historyYears(historyDir);
   const histories = {};
-  for (const set of sets) histories[set] = await readJson(join(values.data, 'history', historyFile(set))).catch(() => null);
+  for (const set of sets) histories[set] = await readHistory(historyDir, set, years);
   const alerts = messages(wishEvents({ wishes, byId, histories, date: snapshot.date }));
   if (alerts.size) failed += (await sendToUsers(`${snapshot.date}, alertes`, alerts, vapid)).failed;
   else console.log(`${snapshot.date} : aucune alerte sur les envies.`);
@@ -69,7 +71,7 @@ try {
   // 2. Résumé hebdomadaire de la collection, au premier relevé d'une nouvelle semaine.
   // Toutes les extensions cotées ont les mêmes dates : celle de la première carte cotée suffit.
   const anySet = byId.get(Number(Object.keys(snapshot.cards)[0]))?.s;
-  const dates = anySet ? (await readJson(join(values.data, 'history', historyFile(anySet))).catch(() => null))?.dates ?? [] : [];
+  const dates = anySet ? (await readHistory(historyDir, anySet, years))?.dates ?? [] : [];
   const previous = dates.filter((d) => d < snapshot.date).at(-1) ?? null;
   if (isNewWeek(snapshot.date, previous)) {
     // Seulement les comptes qui ont activé les notifications sur au moins un appareil.

@@ -28,3 +28,12 @@ test('aucune carte cotée : refus même le premier jour', () => {
 test('date illisible : refus', () => {
   assert.equal(checkDay({ date: undefined, lastDate: null, pricedCount: 5, lastPricedCount: null }).ok, false);
 });
+
+test('fraîcheur : la veille est normale, au-delà c’est un retard signalé', async () => {
+  const { checkFresh } = await import('../scripts/lib/guards.mjs');
+  assert.equal(checkFresh({ date: '2026-12-18', today: '2026-12-18' }), null);
+  assert.equal(checkFresh({ date: '2026-12-17', today: '2026-12-18' }), null);
+  assert.match(checkFresh({ date: '2026-12-12', today: '2026-12-14' }), /du 2026-12-12, il y a 2 jours/);
+  assert.match(checkFresh({ date: null, today: '2026-12-14' }), /Aucun prix/);
+  assert.equal(checkFresh({ date: '2026-12-31', today: '2027-01-01' }), null); // passage d'année
+});
