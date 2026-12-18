@@ -2,7 +2,7 @@
 import { formatEuro } from '../lib/format.js';
 import { marketList, cheaperInEurope } from '../lib/market.js';
 import { loadUsSnapshot } from '../lib/data.js';
-import { cardRow, chips, onChip, loadPrefs, savePrefs, esc, exploreTabs } from '../lib/ui.js';
+import { cardRow, chips, onChip, loadPrefs, savePrefs, esc, exploreTabs, loadMine } from '../lib/ui.js';
 import { frDate } from '../lib/chart.js';
 import { filterPanel, trackPanel } from '../lib/cardgrid.js';
 
@@ -16,9 +16,9 @@ const WINDOW_CHIPS = [{ value: '7', label: '7 j' }, { value: '30', label: '30 j'
 const MIN_CHIPS = [0, 5, 10, 50].map((v) => ({ value: String(v), label: v ? `≥ ${v} €` : 'Tous prix' }));
 const DEAL_CHIPS = [10, 15, 25].map((v) => ({ value: String(v), label: `−${v} % ou plus` }));
 
-export async function render(root, { catalog, snapshot }) {
+export async function render(root, { catalog, snapshot, store }) {
   const prefs = loadPrefs('market', DEFAULTS);
-  const us = await loadUsSnapshot();
+  const [us, mine] = await Promise.all([loadUsSnapshot(), loadMine(store)]);
   if (prefs.tab === 'us' && !us?.rate) prefs.tab = 'up'; // prix TCGplayer pas encore publiés
   const panel = { open: false };
   trackPanel(root, panel);
@@ -63,7 +63,7 @@ export async function render(root, { catalog, snapshot }) {
       ${lowWaiting ? `<div class="banner">Ce critère demande ${lowDays} jours d’historique${readyOn ? ` : disponible vers le ${esc(frDate(readyOn))}` : ''}. En attendant, choisissez « Sous la moyenne 30 j » dans les filtres.</div>` : ''}
       ${approx ? `<div class="banner">Les variations sur ${prefs.window} jours apparaîtront après ${prefs.window} jours de relevés de la moyenne des ventes 7 j (prix suivi par le site depuis le changement). En attendant, voyez les bonnes affaires.</div>` : ''}
       ${list.length
-        ? list.map(({ card, trend, change, usEur }) => cardRow(card, catalog.sets, { trend, change, ...(usEur !== undefined ? { sub: `TCGplayer ≈ ${formatEuro(usEur)}` } : {}) })).join('')
+        ? list.map(({ card, trend, change, usEur }) => cardRow(card, catalog.sets, { trend, change, mine, ...(usEur !== undefined ? { sub: `TCGplayer ≈ ${formatEuro(usEur)}` } : {}) })).join('')
         : `<p class="state">${empty}</p>`}
       ${list.length === 100 ? '<p class="muted" style="text-align:center;margin-top:12px">100 premières cartes affichées.</p>' : ''}`;
   }

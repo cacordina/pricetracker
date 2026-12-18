@@ -21,6 +21,13 @@ Chaque jour (GitHub Actions)                 Chaque lundi
 - **Données** : branche `data` du dépôt — `catalog.json`, `snapshot.json` (prix du jour et variations) et un fichier d'historique par extension et par année (`history/<année>/<extension>.json`, idem `us/history/`), prix en centimes. Seule l'année en cours est réécrite chaque jour ; le site recolle les années. Le site publié reçoit un catalogue allégé des champs qui ne servent qu'à le construire (`t`, `q`, `q2`).
 - **Collection et envies** : dans Supabase, derrière une connexion. Rien de personnel n'est dans ce dépôt.
 
+## Gestes
+
+- **Appui long sur une carte** (liste, mosaïque, rangée de l'accueil ; clic droit à la souris) : feuille d'ajout rapide, avec quantité, prix et date d'achat, envie et prix cible, sans ouvrir la fiche.
+- **Fiche carte** : glisser à gauche ou à droite (ou les flèches) passe à la carte voisine de la liste d'où l'on vient ; « Retour » ramène à la liste.
+- **Scanner en rafale** : chaque carte reconnue rejoint une pile, gardée sur l'appareil ; « Tout ajouter » l'enregistre d'un coup. Sans connexion, la pile sert à estimer un lot.
+- Les listes du marché, de la recherche et de l'accueil marquent les cartes possédées (✓, ×quantité) et les envies (★).
+
 ## Au quotidien
 
 Rien à faire. Les prix arrivent chaque matin ; trois autres passages (mi-journée, soir, 23 h 47 UTC) rattrapent une publication tardive. Un passage sans rien de nouveau ne republie pas le site.

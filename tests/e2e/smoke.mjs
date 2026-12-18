@@ -174,6 +174,80 @@ await check('retour arrière au même endroit de la liste, puis bouton retour', 
   expect(hash() === '#/extensions', `second retour vers ${hash()}`);
 });
 
+await check('cartes possédées et envies signalées dans le marché et la recherche', async () => {
+  const owned = await page.evaluate(() => [...window.__store.holdings.keys()]);
+  await go('#/recherche'); await page.fill('#q', someSet); await page.waitForTimeout(200);
+  const ids = await page.locator('#results .row').evaluateAll((rows) => rows.map((r) => Number(r.getAttribute('href').split('/').pop())));
+  const mine = ids.filter((id) => owned.includes(id));
+  if (mine.length) expect(await page.locator(`#results .row[href="#/carte/${mine[0]}"] .mine.own`).count() === 1, 'pastille « possédée » absente');
+  const other = ids.find((id) => !owned.includes(id));
+  if (other) expect(await page.locator(`#results .row[href="#/carte/${other}"] .mine.own`).count() === 0, 'pastille sur une carte non possédée');
+  await go('#/envies');
+  expect(await page.locator('#view .row .mine.wish').count() === 0, 'étoile « envie » inutile dans la liste des envies');
+});
+
+await check('appui long sur une carte : ajout rapide sans ouvrir la fiche', async () => {
+  await go(`#/extension/${encodeURIComponent(someSet)}`);
+  const owned = await page.evaluate(() => [...window.__store.holdings.keys()]);
+  const tiles = page.locator('.grid .tile');
+  let index = 0;
+  for (const id of await tiles.evaluateAll((ts) => ts.map((t) => Number((t.dataset.id ?? t.getAttribute('href')).split('/').pop())))) {
+    if (!owned.includes(id)) break;
+    index += 1;
+  }
+  const tile = tiles.nth(index);
+  await tile.scrollIntoViewIfNeeded();
+  const box = await tile.boundingBox();
+  const before = hash();
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 3);
+  await page.mouse.down(); await page.waitForTimeout(700); await page.mouse.up();
+  await page.waitForTimeout(300);
+  expect(hash() === before, `la fiche s’est ouverte (${hash()})`);
+  expect(await page.locator('dialog.sheet[open]').count() === 1, 'feuille d’ajout rapide absente');
+  const size = await page.evaluate(() => window.__store.holdings.size);
+  await page.click('dialog.sheet [data-act=plus]'); await page.waitForTimeout(200);
+  expect(await page.evaluate(() => window.__store.holdings.size) === size + 1, 'exemplaire non ajouté');
+  await page.click('dialog.sheet button.btn[data-close]'); await page.waitForTimeout(800);
+  expect(await page.locator('dialog.sheet').count() === 0, 'feuille non refermée');
+  expect(await page.locator('.grid .tile.owned').count() > 0, 'écran non redessiné');
+});
+
+await check('fiche : passer à la carte suivante puis précédente, « Retour » ramène à la liste', async () => {
+  await go('#/recherche'); await page.fill('#q', someSet); await page.waitForTimeout(200);
+  const hrefs = await page.locator('#results .row').evaluateAll((rows) => rows.slice(0, 3).map((r) => r.getAttribute('href')));
+  expect(hrefs.length === 3, 'pas assez de résultats');
+  await page.click(`#results .row[href="${hrefs[0]}"]`); await page.waitForTimeout(1000);
+  expect(await page.locator('.cardnav').count() === 1, 'barre de navigation absente');
+  await page.click('.cardnav [data-nav=next]'); await page.waitForTimeout(1000);
+  expect(hash() === hrefs[1], `carte suivante : ${hash()} au lieu de ${hrefs[1]}`);
+  await page.keyboard.press('ArrowRight'); await page.waitForTimeout(1000);
+  expect(hash() === hrefs[2], `flèche du clavier : ${hash()} au lieu de ${hrefs[2]}`);
+  await page.click('.cardnav [data-nav=prev]'); await page.waitForTimeout(1000);
+  expect(hash() === hrefs[1], `carte précédente : ${hash()}`);
+  await page.click('#back'); await page.waitForTimeout(1000);
+  expect(hash() === '#/recherche', `retour vers ${hash()}`);
+});
+
+await check('scanner en rafale : la pile s’affiche et s’ajoute d’un coup', async () => {
+  const ids = catalog.cards.filter((c) => c.s === someSet).slice(-2).map((c) => c.id);
+  await page.evaluate((ids) => {
+    localStorage.setItem('scan', JSON.stringify({ mode: 'burst' }));
+    localStorage.setItem('carnet:scanpile', JSON.stringify([{ id: ids[0], qty: 2, others: [] }, { id: ids[1], qty: 1, others: [] }]));
+  }, ids);
+  await go('#/scan'); await page.waitForTimeout(500);
+  expect((await page.locator('#modes .chip.on').innerText()) === 'En rafale', 'mode rafale non retenu');
+  expect(await page.locator('.pile-row').count() === 2, 'pile non affichée');
+  expect((await page.locator('.pile-head').innerText()).includes('3 cartes'), 'total de la pile');
+  await page.click('.pile-row >> nth=1 >> [data-act=more]');
+  expect((await page.locator('.pile-head').innerText()).includes('4 cartes'), '+ dans la pile');
+  const before = await page.evaluate((ids) => ids.map((id) => window.__store.holdings.get(id)?.qty ?? 0), ids);
+  await page.click('[data-act=addall]'); await page.waitForTimeout(300);
+  const after = await page.evaluate((ids) => ids.map((id) => window.__store.holdings.get(id)?.qty ?? 0), ids);
+  expect(after[0] === before[0] + 2 && after[1] === before[1] + 2, `quantités : ${before} → ${after}`);
+  expect(await page.locator('.pile-row').count() === 0, 'pile non vidée');
+  await page.click('#modes [data-value=one]');
+});
+
 await browser.close();
 server.close();
 console.log(failures.length ? `\n${failures.length} écran(s) en échec : ${failures.join(', ')}` : '\nTous les écrans s’ouvrent sans erreur.');

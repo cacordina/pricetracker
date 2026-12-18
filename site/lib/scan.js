@@ -228,3 +228,34 @@ export function lookFrame(index, rgba, width, height, crops = CROPS, { glare = f
   }
   return best;
 }
+
+// ---------- Rafale ----------
+
+/**
+ * Ajoute une carte reconnue à la pile : une carte déjà dans la pile y prend un exemplaire de plus et remonte en tête.
+ * Renvoie l'entrée concernée.
+ */
+export function pushToPile(pile, { id, others = [], check = null }) {
+  const at = pile.findIndex((e) => e.id === id);
+  if (at >= 0) {
+    const [entry] = pile.splice(at, 1);
+    entry.qty += 1;
+    pile.unshift(entry);
+    return entry;
+  }
+  const entry = { id, qty: 1, others, check };
+  pile.unshift(entry);
+  return entry;
+}
+
+/** Nombre de cartes, valeur (centimes) et nombre de cartes sans prix d'une pile. */
+export function pileTotal(pile, priceOfId) {
+  let count = 0, cents = 0, unpriced = 0;
+  for (const { id, qty } of pile) {
+    count += qty;
+    const price = priceOfId(id);
+    if (price === null || price === undefined) unpriced += qty;
+    else cents += price * qty;
+  }
+  return { count, cents, unpriced };
+}

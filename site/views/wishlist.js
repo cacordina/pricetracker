@@ -2,7 +2,7 @@
 import { COL, priceOf } from '../lib/model.js';
 import { formatEuro } from '../lib/format.js';
 import { wishStatus, sortWishes } from '../lib/collection.js';
-import { cardRow, cardImg, esc, storeProblem } from '../lib/ui.js';
+import { cardRow, cardImg, esc, storeProblem, loadMine } from '../lib/ui.js';
 import { staleBanner, wireStale } from '../lib/migrate.js';
 import { pushSupport, currentSubscription, enablePush, disablePush } from '../lib/push.js';
 
@@ -21,6 +21,7 @@ export async function render(root, { catalog, snapshot, store, refresh }) {
     return;
   }
 
+  const mine = await loadMine(store); // une envie déjà possédée (autre exemplaire) le dit
   const items = sortWishes(wishes.map((wish) => {
     const card = catalog.byId.get(wish.id_product) ?? null;
     const row = snapshot.cards[wish.id_product];
@@ -52,7 +53,7 @@ export async function render(root, { catalog, snapshot, store, refresh }) {
     const sub = wish.target_cents === null
       ? 'Pas de prix cible'
       : `Cible ${formatEuro(wish.target_cents)}${status.gapCents > 0 ? ` · encore ${formatEuro(status.gapCents)} au-dessus` : ''}`;
-    return cardRow(card, catalog.sets, { trend: priceOf(row), change: row?.[COL.d7] ?? null, sub, tagsHtml: tags });
+    return cardRow(card, catalog.sets, { trend: priceOf(row), change: row?.[COL.d7] ?? null, sub, tagsHtml: tags, mine, wishTag: false });
   }
 }
 
