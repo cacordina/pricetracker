@@ -1,12 +1,13 @@
 #!/usr/bin/env node
 // Ingestion quotidienne : node scripts/ingest.mjs --data data [--prices fichier.json]
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
+import { readFile, rename, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { toCents } from './lib/money.mjs';
-import { historyFile, mainPrice } from '../site/lib/model.js';
+import { mainPrice } from '../site/lib/model.js';
 import { appendDay } from './lib/history.mjs';
+import { historyYears, readHistory, writeHistory } from './lib/history-store.mjs';
 import { checkDay } from './lib/guards.mjs';
 import { buildSnapshot } from './lib/snapshot.mjs';
 
@@ -50,19 +51,22 @@ export async function ingest({ dataDir, priceGuide, catalog }) {
   // Tout est calculé en mémoire avant la première écriture.
   const bySet = Map.groupBy(catalog.cards, (c) => c.s);
   const histories = {};
+  const historyDir = join(dataDir, 'history');
+  const years = await historyYears(historyDir);
   for (const [setId, cards] of bySet) {
-    const current = await readJson(join(dataDir, 'history', historyFile(setId)));
+    const current = await readHistory(historyDir, setId, years);
     histories[setId] = appendDay(current, date, prices, cards.map((c) => c.id));
   }
   const snapshot = buildSnapshot({ date, prices, histories, catalog });
 
-  await mkdir(join(dataDir, 'history'), { recursive: true });
   for (const [setId, history] of Object.entries(histories)) {
     if (Object.keys(history.cards).length === 0) continue; // extension jamais cotée
-    await writeAtomic(join(dataDir, 'history', historyFile(setId)), history);
+    await writeHistory(historyDir, setId, history);
   }
   await writeAtomic(join(dataDir, 'snapshot.json'), snapshot); // en dernier : marque le jour comme terminé
-  return { status: 'written', date };
+  // Jours que Cardmarket n'a jamais publiés (ou remplacés avant notre passage) : ils restent des trous.
+  const gap = previous?.date ? Math.round((Date.parse(`${date}T00:00:00Z`) - Date.parse(`${previous.date}T00:00:00Z`)) / 86400000) - 1 : 0;
+  return { status: 'written', date, missed: Math.max(0, gap) };
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
@@ -77,9 +81,13 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       const res = await fetch(PRICES_URL);
       if (!res.ok) throw new Error(`Téléchargement des prix : HTTP ${res.status}`);
       priceGuide = await res.json();
+      // Pour savoir à quelle heure Cardmarket publie réellement son fichier.
+      console.log(`Fichier Cardmarket : créé le ${priceGuide?.createdAt ?? '?'}, mis en ligne le ${res.headers.get('last-modified') ?? '?'}`);
     }
     const result = await ingest({ dataDir: values.data, priceGuide, catalog });
     console.log(`${result.status} ${result.date}`);
+    // Annotation GitHub : visible dans le résumé de l'exécution sans la mettre en échec.
+    if (result.missed) console.log(`::warning::${result.missed} jour(s) sans fichier Cardmarket avant le ${result.date} : ils resteront des trous dans les courbes.`);
   } catch (err) {
     console.error(`ÉCHEC : ${err.message}`);
     process.exit(1);

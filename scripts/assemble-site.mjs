@@ -1,22 +1,47 @@
 #!/usr/bin/env node
-// Assemble le site publié : le code (site/), les données utiles au site (catalogue, instantané, historiques,
-// prix TCGplayer, empreintes du scanner) et le service worker prêt pour le hors connexion.
+// Assemble le site publié : le code (site/), les données utiles au site (catalogue allégé, instantané, historiques
+// découpés par année, prix TCGplayer, empreintes du scanner) et le service worker prêt pour le hors connexion.
 // Usage : node scripts/assemble-site.mjs <dossier des données> <dossier de sortie>
-import { cp, mkdir, rm, stat } from 'node:fs/promises';
+import { cp, mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildSw } from './build-sw.mjs';
+import { historyYears, readHistory, writeHistory } from './lib/history-store.mjs';
 
 const exists = (path) => stat(path).then(() => true, () => false);
+
+// Champs du catalogue qui ne servent qu'à le construire (identifiant TCGdex, raretés d'origine) : le site s'en passe.
+export const BUILD_ONLY = ['t', 'q', 'q2'];
+
+/** Catalogue publié : sans les champs de construction (environ un quart du poids en moins). */
+export const slimCatalog = (catalog) => ({
+  ...catalog,
+  cards: catalog.cards.map((card) => Object.fromEntries(Object.entries(card).filter(([key]) => !BUILD_ONLY.includes(key)))),
+});
+
+/** Recopie les historiques au format annuel, quel que soit le format de la source. */
+async function copyHistories(src, dst, setIds) {
+  const years = await historyYears(src);
+  for (const setId of setIds) {
+    const history = await readHistory(src, setId, years);
+    if (history) await writeHistory(dst, setId, history);
+  }
+}
 
 export async function assembleSite(dataDir, outDir) {
   const site = fileURLToPath(new URL('../site', import.meta.url));
   await rm(outDir, { recursive: true, force: true });
   await cp(site, outDir, { recursive: true, filter: (src) => !src.startsWith(join(site, 'data')) }); // site/data : lien local éventuel
   await mkdir(join(outDir, 'data'), { recursive: true });
-  for (const file of ['catalog.json', 'snapshot.json']) await cp(join(dataDir, file), join(outDir, 'data', file));
-  await cp(join(dataDir, 'history'), join(outDir, 'data', 'history'), { recursive: true });
-  if (await exists(join(dataDir, 'us'))) await cp(join(dataDir, 'us'), join(outDir, 'data', 'us'), { recursive: true });
+  const catalog = JSON.parse(await readFile(join(dataDir, 'catalog.json'), 'utf8'));
+  await writeFile(join(outDir, 'data', 'catalog.json'), JSON.stringify(slimCatalog(catalog)));
+  await cp(join(dataDir, 'snapshot.json'), join(outDir, 'data', 'snapshot.json'));
+  const setIds = [...new Set(catalog.cards.map((c) => c.s))];
+  await copyHistories(join(dataDir, 'history'), join(outDir, 'data', 'history'), setIds);
+  if (await exists(join(dataDir, 'us', 'snapshot.json'))) {
+    await cp(join(dataDir, 'us', 'snapshot.json'), join(outDir, 'data', 'us', 'snapshot.json'));
+    await copyHistories(join(dataDir, 'us', 'history'), join(outDir, 'data', 'us', 'history'), setIds);
+  }
   if (await exists(join(dataDir, 'fingerprints.bin'))) await cp(join(dataDir, 'fingerprints.bin'), join(outDir, 'data', 'fingerprints.bin'));
   return buildSw(outDir);
 }

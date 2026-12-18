@@ -1,6 +1,7 @@
 // Chargement des fichiers de données publiés (catalogue, instantané, historiques).
 import { DATA_URL } from '../config.js';
 import { historyFile } from './model.js';
+import { mergeYears, yearsBetween } from './years.js';
 
 const cache = new Map();
 
@@ -41,8 +42,26 @@ export const loadSnapshot = () => {
   return cache.get('snapshot.json#clean');
 };
 
+/**
+ * Années à charger : de la première date connue (snapshot.since) à l'année en cours. Une année absente pour une
+ * extension répond 404 et est simplement omise.
+ */
+async function historyYears() {
+  const snapshot = await loadSnapshot();
+  const last = [snapshot.date, new Date().toISOString().slice(0, 10)].filter(Boolean).sort().at(-1);
+  return yearsBetween(snapshot.since ?? snapshot.date ?? last, last);
+}
+
+/** Historique d'une extension (années recollées), ou null. */
+async function loadYears(dir, setId) {
+  const file = historyFile(setId);
+  // Hors connexion, une année jamais reçue manque : on montre les autres plutôt que rien.
+  const parts = await Promise.all((await historyYears()).map((year) => getJson(`${dir}/${year}/${file}`, { optional: true }).catch(() => null)));
+  return mergeYears(parts);
+}
+
 /** Historique d'une extension, ou null si elle n'a jamais été cotée. */
-export const loadHistory = (setId) => getJson(`history/${historyFile(setId)}`, { optional: true });
+export const loadHistory = (setId) => loadYears('history', setId);
 
 /** Historiques de plusieurs extensions : { [setId]: history } (les absents sont omis). */
 export async function loadHistories(setIds) {
@@ -55,7 +74,7 @@ export async function loadHistories(setIds) {
 export const loadUsSnapshot = () => getJson('us/snapshot.json', { optional: true }).catch(() => null);
 
 /** Historique TCGplayer d'une extension ({ dates, rates, cards }), ou null. */
-export const loadUsHistory = (setId) => getJson(`us/history/${historyFile(setId)}`, { optional: true }).catch(() => null);
+export const loadUsHistory = (setId) => loadYears('us/history', setId).catch(() => null);
 
 /**
  * Empreintes d'image des cartes, pour le scanner (Uint8Array, voir fingerprint.js), ou null si elles ne sont pas

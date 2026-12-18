@@ -15,3 +15,16 @@ export function checkDay({ date, lastDate, pricedCount, lastPricedCount }) {
   }
   return { ok: true };
 }
+
+/**
+ * Fraîcheur des prix : Cardmarket publie son fichier chaque nuit. La veille est normale (le fichier du jour n'est
+ * pas encore sorti) ; au-delà, un jour est en train d'être perdu. Renvoie null si tout va bien, sinon le message.
+ */
+export const MAX_AGE_DAYS = 1;
+
+export function checkFresh({ date, today }) {
+  if (!date) return 'Aucun prix enregistré';
+  const age = Math.round((Date.parse(`${today}T00:00:00Z`) - Date.parse(`${date}T00:00:00Z`)) / 86400000);
+  if (age <= MAX_AGE_DAYS) return null;
+  return `Derniers prix Cardmarket du ${date}, il y a ${age} jours : Cardmarket n'a pas publié de nouveau fichier depuis. Les jours manquants resteront des trous dans les courbes.`;
+}

@@ -29,8 +29,8 @@ const nextDay = (guide, date, mutate = (x) => x) => ({ ...guide, createdAt: `${d
 test('écrit historique + instantané, uniquement pour le catalogue japonais', async () => {
   const dataDir = await fresh();
   const r = await ingest({ dataDir, priceGuide, catalog });
-  assert.deepEqual(r, { status: 'written', date: '2026-11-09' });
-  const h = JSON.parse(await readFile(join(dataDir, 'history/SV8a.json'), 'utf8'));
+  assert.deepEqual(r, { status: 'written', date: '2026-11-09', missed: 0 });
+  const h = JSON.parse(await readFile(join(dataDir, 'history/2026/SV8a.json'), 'utf8'));
   assert.deepEqual(h.dates, ['2026-11-09']);
   assert.deepEqual(h.cards[803325], { p: [11576], t: [10324], l: [6200], a: [10500] }); // p = moyenne 7 j
   assert.ok(!('271439' in h.cards));
@@ -53,7 +53,7 @@ test('jour suivant : séries allongées', async () => {
   const dataDir = await fresh();
   await ingest({ dataDir, priceGuide, catalog });
   await ingest({ dataDir, priceGuide: nextDay(priceGuide, '2026-11-10'), catalog });
-  const h = JSON.parse(await readFile(join(dataDir, 'history/SV8a.json'), 'utf8'));
+  const h = JSON.parse(await readFile(join(dataDir, 'history/2026/SV8a.json'), 'utf8'));
   assert.deepEqual(h.dates, ['2026-11-09', '2026-11-10']);
   assert.deepEqual(h.cards[803325].t, [10324, 10324]);
 });
@@ -84,8 +84,8 @@ test('reprise après écriture partielle : historique déjà à jour, instantan�
   await ingest({ dataDir: done, priceGuide, catalog });
   await ingest({ dataDir: done, priceGuide: day2, catalog });
   // simule un arrêt entre l'écriture de l'historique et celle de l'instantané
-  await mkdir(join(dataDir, 'history'), { recursive: true });
-  await writeFile(join(dataDir, 'history/SV8a.json'), await readFile(join(done, 'history/SV8a.json')));
+  await mkdir(join(dataDir, 'history/2026'), { recursive: true });
+  await writeFile(join(dataDir, 'history/2026/SV8a.json'), await readFile(join(done, 'history/2026/SV8a.json')));
   assert.equal((await ingest({ dataDir, priceGuide: day2, catalog })).status, 'written');
   assert.deepEqual(await tree(dataDir), await tree(done));
 });

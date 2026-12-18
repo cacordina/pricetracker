@@ -46,9 +46,9 @@ test('tcgplayer : garde-fous', () => {
 });
 
 /** tcgcsv et BCE simulés ; `down` liste les adresses en panne. */
-function fakeFetch({ down = [] } = {}) {
+function fakeFetch({ down = [], stamp = '2026-11-10T20:07:31+0000' } = {}) {
   const routes = {
-    'https://tcgcsv.com/last-updated.txt': '2026-11-10T20:07:31+0000',
+    'https://tcgcsv.com/last-updated.txt': stamp,
     'https://tcgcsv.com/tcgplayer/85/groups': { results: [{ groupId: 501, abbreviation: 'SV8a' }, { groupId: 502, abbreviation: 'M2' }, { groupId: 503, abbreviation: 'XX' }] },
     'https://tcgcsv.com/tcgplayer/85/501/prices': { results: [{ productId: 9001, subTypeName: 'Holofoil', marketPrice: 110.5 }, { productId: 9002, subTypeName: 'Normal', marketPrice: 1.99 }] },
     'https://tcgcsv.com/tcgplayer/85/502/prices': { results: [{ productId: 9005, subTypeName: 'Holofoil', marketPrice: 60 }] },
@@ -71,22 +71,27 @@ test('ingestUs : relevé complet, fichiers à part, rejouable', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'us-'));
   const r = await ingestUs({ dataDir: dir, catalog, fetchImpl: fakeFetch(), delayMs: 0 });
   assert.deepEqual(r, { date: '2026-11-10', priced: 3, groups: 2, failed: 0, rate: 0.925926 });
-  assert.deepEqual(await read(dir, 'snapshot.json'), { date: '2026-11-10', rate: 0.925926, rateDate: '2026-11-10', cards: { 803325: 11050, 803303: 199, 5: 6000 } });
-  assert.deepEqual(await read(dir, 'history', 'SV8a.json'), { dates: ['2026-11-10'], rates: [0.925926], cards: { 803325: [11050], 803303: [199] } });
-  await ingestUs({ dataDir: dir, catalog, fetchImpl: fakeFetch(), delayMs: 0 }); // passage de rattrapage
-  assert.deepEqual((await read(dir, 'history', 'M2.json')).dates, ['2026-11-10']);
+  assert.deepEqual(await read(dir, 'snapshot.json'), { date: '2026-11-10', updated: '2026-11-10T20:07:31+0000', rate: 0.925926, rateDate: '2026-11-10', cards: { 803325: 11050, 803303: 199, 5: 6000 } });
+  assert.deepEqual(await read(dir, 'history', '2026', 'SV8a.json'), { dates: ['2026-11-10'], rates: [0.925926], cards: { 803325: [11050], 803303: [199] } });
+  // passage de rattrapage : tcgcsv inchangé, rien n'est retéléchargé
+  const calls = [];
+  const spy = fakeFetch();
+  const again = await ingestUs({ dataDir: dir, catalog, fetchImpl: (url) => { calls.push(url); return spy(url); }, delayMs: 0 });
+  assert.equal(again.unchanged, true);
+  assert.deepEqual(calls, ['https://tcgcsv.com/last-updated.txt']);
+  assert.deepEqual((await read(dir, 'history', '2026', 'M2.json')).dates, ['2026-11-10']);
 });
 
 test('ingestUs : sans BCE, le taux précédent est gardé ; tcgcsv en panne, rien n’est écrit', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'us-'));
   await ingestUs({ dataDir: dir, catalog, fetchImpl: fakeFetch(), delayMs: 0 });
-  const noEcb = fakeFetch({ down: ['https://www.ecb.europa.eu/stats/eurofxref/eurofxref-daily.xml'] });
+  const noEcb = fakeFetch({ stamp: '2026-11-10T23:00:00+0000', down: ['https://www.ecb.europa.eu/stats/eurofxref/eurofxref-daily.xml'] });
   const r = await ingestUs({ dataDir: dir, catalog, fetchImpl: noEcb, delayMs: 0 });
   assert.equal(r.rate, 0.925926);
   const before = await read(dir, 'snapshot.json');
-  const noPrices = fakeFetch({ down: ['https://tcgcsv.com/tcgplayer/85/501/prices', 'https://tcgcsv.com/tcgplayer/85/502/prices'] });
+  const noPrices = fakeFetch({ stamp: '2026-11-10T23:30:00+0000', down: ['https://tcgcsv.com/tcgplayer/85/501/prices', 'https://tcgcsv.com/tcgplayer/85/502/prices'] });
   await assert.rejects(ingestUs({ dataDir: dir, catalog, fetchImpl: noPrices, delayMs: 0 }), /Aucun prix TCGplayer/);
   assert.deepEqual(await read(dir, 'snapshot.json'), before);
-  const half = fakeFetch({ down: ['https://tcgcsv.com/tcgplayer/85/501/prices'] }); // 1 carte sur 3 : refusé
+  const half = fakeFetch({ stamp: '2026-11-10T23:30:00+0000', down: ['https://tcgcsv.com/tcgplayer/85/501/prices'] }); // 1 carte sur 3 : refusé
   await assert.rejects(ingestUs({ dataDir: dir, catalog, fetchImpl: half, delayMs: 0 }), /Seulement 1/);
 });

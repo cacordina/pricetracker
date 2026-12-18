@@ -1,12 +1,12 @@
 #!/usr/bin/env node
 // Prix de marché TCGplayer (États-Unis) : node scripts/ingest-us.mjs --data data
 // Complément des prix Cardmarket : fichiers à part (data/us/), une panne ici ne touche pas aux prix Cardmarket.
-// Rejouable : un même jour est simplement réécrit.
+// Rejouable : un même jour est simplement réécrit ; rien n'est retéléchargé si tcgcsv n'a pas changé depuis.
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-import { historyFile } from '../site/lib/model.js';
+import { historyYears, readHistory, writeHistory } from './lib/history-store.mjs';
 import { matchGroups } from './lib/tcgcsv.mjs';
 import { marketPrices, parseEcbRate, pricesByCard, putDay, checkUsDay } from './lib/tcgplayer.mjs';
 
@@ -30,8 +30,14 @@ export async function ingestUs({ dataDir, catalog, fetchImpl = fetch, delayMs = 
   };
 
   // Date des prix : dernière mise à jour de tcgcsv (une fois par jour), sinon aujourd'hui.
-  const stamp = await get(`${TCGCSV}/last-updated.txt`, 'text').catch(() => '');
-  const date = /^\d{4}-\d{2}-\d{2}/.exec(stamp.trim())?.[0] ?? today;
+  const stamp = (await get(`${TCGCSV}/last-updated.txt`, 'text').catch(() => '')).trim();
+  const date = /^\d{4}-\d{2}-\d{2}/.exec(stamp)?.[0] ?? today;
+
+  // tcgcsv n'a rien publié depuis le dernier relevé : inutile de tout retélécharger.
+  const previous = await readJson(join(dataDir, 'us', 'snapshot.json'));
+  if (stamp && previous?.updated === stamp && previous.rate) {
+    return { date: previous.date, priced: Object.keys(previous.cards).length, groups: 0, failed: 0, rate: previous.rate, unchanged: true };
+  }
 
   const setIds = [...new Set(catalog.cards.filter((c) => c.g).map((c) => c.s))];
   const groups = matchGroups((await get(`${TCGCSV}/tcgplayer/85/groups`)).results ?? [], setIds);
@@ -48,7 +54,6 @@ export async function ingestUs({ dataDir, catalog, fetchImpl = fetch, delayMs = 
   }
   const prices = pricesByCard(catalog, byProduct);
 
-  const previous = await readJson(join(dataDir, 'us', 'snapshot.json'));
   const problem = checkUsDay({ date, lastDate: previous?.date ?? null, count: prices.size, lastCount: previous ? Object.keys(previous.cards).length : null });
   if (problem) throw new Error(problem);
 
@@ -63,18 +68,18 @@ export async function ingestUs({ dataDir, catalog, fetchImpl = fetch, delayMs = 
 
   const bySet = Map.groupBy(catalog.cards.filter((c) => c.g), (c) => c.s);
   const histories = {};
+  const historyDir = join(dataDir, 'us', 'history');
+  const years = await historyYears(historyDir);
   for (const [setId, cards] of bySet) {
-    const current = await readJson(join(dataDir, 'us', 'history', historyFile(setId)));
+    const current = await readHistory(historyDir, setId, years);
     const next = putDay(current, date, fx?.rate ?? null, prices, cards.map((c) => c.id));
     if (Object.keys(next.cards).length) histories[setId] = next;
   }
 
-  await mkdir(join(dataDir, 'us', 'history'), { recursive: true });
-  for (const [setId, history] of Object.entries(histories)) {
-    await writeAtomic(join(dataDir, 'us', 'history', historyFile(setId)), history);
-  }
+  for (const [setId, history] of Object.entries(histories)) await writeHistory(historyDir, setId, history);
+  await mkdir(join(dataDir, 'us'), { recursive: true });
   await writeAtomic(join(dataDir, 'us', 'snapshot.json'), {
-    date, rate: fx?.rate ?? null, rateDate: fx?.date ?? null, cards: Object.fromEntries(prices),
+    date, ...(stamp ? { updated: stamp } : {}), rate: fx?.rate ?? null, rateDate: fx?.date ?? null, cards: Object.fromEntries(prices),
   });
   return { date, priced: prices.size, groups: groups.size, failed, rate: fx?.rate ?? null };
 }
@@ -85,6 +90,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     const catalog = await readJson(join(values.data, 'catalog.json'));
     if (!catalog) throw new Error(`Catalogue introuvable dans ${values.data}/catalog.json`);
     const r = await ingestUs({ dataDir: values.data, catalog, log: (m) => console.log(m) });
+    if (r.unchanged) { console.log(`TCGplayer ${r.date} : tcgcsv inchangé depuis le dernier relevé, rien à faire`); process.exit(0); }
     console.log(`TCGplayer ${r.date} : ${r.priced} cartes cotées (${r.groups} extensions, ${r.failed} en erreur), 1 $ = ${r.rate ?? '?'} €`);
   } catch (err) {
     console.error(`ÉCHEC : ${err.message}`);
