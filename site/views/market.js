@@ -2,34 +2,36 @@
 import { formatEuro } from '../lib/format.js';
 import { marketList, cheaperInEurope } from '../lib/market.js';
 import { loadUsSnapshot } from '../lib/data.js';
-import { cardRow, chips, onChip, loadPrefs, savePrefs, esc, exploreTabs, loadMine } from '../lib/ui.js';
+import { cardRow, chips, onChip, loadPrefs, savePrefs, esc, exploreTabs, loadMine, OWN_CHIPS, ownFilter, MAX_CHIPS, maxCents } from '../lib/ui.js';
 import { frDate } from '../lib/chart.js';
 import { filterPanel, trackPanel } from '../lib/cardgrid.js';
 
-const DEFAULTS = { rarities: ['AR', 'SAR'], tab: 'up', window: 7, minEuros: 10, dealPct: 15, usPct: 20, deal: 'low30' };
+const DEFAULTS = { rarities: ['AR', 'SAR'], tab: 'up', window: 7, minEuros: 10, maxEuros: 0, own: 'all', dealPct: 15, usPct: 20, deal: 'low30' };
 // Bonnes affaires : au plus bas sur l'historique du site (le plus fiable), ou moyenne 7 j sous la moyenne 30 j.
 const DEAL_KIND_CHIPS = [{ value: 'low30', label: 'Au plus bas 30 j' }, { value: 'low90', label: 'Au plus bas 90 j' }, { value: 'avg', label: 'Sous la moyenne 30 j' }];
 const RARITY_CHIPS = [{ value: 'AR', label: 'AR' }, { value: 'SAR', label: 'SAR' }, { value: 'secret', label: 'Secrètes' }, { value: 'promo', label: 'Promos' }, { value: 'all', label: 'Tout' }];
 const TAB_CHIPS = [{ value: 'up', label: 'Hausses' }, { value: 'down', label: 'Baisses' }, { value: 'deals', label: 'Bonnes affaires' }, { value: 'us', label: 'Écart US' }];
 const US_CHIPS = [10, 20, 40].map((v) => ({ value: String(v), label: `+${v} % ou plus` }));
 const WINDOW_CHIPS = [{ value: '7', label: '7 j' }, { value: '30', label: '30 j' }];
-const MIN_CHIPS = [0, 5, 10, 50].map((v) => ({ value: String(v), label: v ? `≥ ${v} €` : 'Tous prix' }));
+const MIN_CHIPS = [0, 5, 10, 50].map((v) => ({ value: String(v), label: v ? `≥ ${v} €` : 'Pas de minimum', quiet: !v }));
 const DEAL_CHIPS = [10, 15, 25].map((v) => ({ value: String(v), label: `−${v} % ou plus` }));
 
 export async function render(root, { catalog, snapshot, store }) {
   const prefs = loadPrefs('market', DEFAULTS);
   const [us, mine] = await Promise.all([loadUsSnapshot(), loadMine(store)]);
   if (prefs.tab === 'us' && !us?.rate) prefs.tab = 'up'; // prix TCGplayer pas encore publiés
+  if (!mine) prefs.own = 'all'; // hors connexion : pas de filtre sur la collection
   const panel = { open: false };
   trackPanel(root, panel);
 
   function draw() {
     const all = prefs.rarities === null;
+    const range = { minCents: prefs.minEuros * 100, maxCents: maxCents(prefs.maxEuros), keep: ownFilter(mine, prefs.own) };
     const list = prefs.tab === 'us'
-      ? cheaperInEurope(catalog, snapshot, us, { rarities: prefs.rarities, minCents: prefs.minEuros * 100, minGap: prefs.usPct })
+      ? cheaperInEurope(catalog, snapshot, us, { rarities: prefs.rarities, ...range, minGap: prefs.usPct })
       : marketList(catalog, snapshot, {
         rarities: prefs.rarities, tab: prefs.tab, window: prefs.window,
-        minCents: prefs.minEuros * 100, dealRatio: 1 - prefs.dealPct / 100, deal: prefs.deal,
+        ...range, dealRatio: 1 - prefs.dealPct / 100, deal: prefs.deal,
       });
     // « Au plus bas » demande 30 (ou 90) jours d'historique : en attendant, on le dit, avec la date.
     const lowDays = prefs.deal === 'low90' ? 90 : 30;
@@ -58,6 +60,8 @@ export async function render(root, { catalog, snapshot, store }) {
           ? [{ key: 'deal', label: 'Moyenne 7 j sous la moyenne 30 j d’au moins', options: DEAL_CHIPS, value: String(prefs.dealPct) }] : []),
         { key: 'rarity', label: 'Rareté', options: RARITY_CHIPS, value: all ? 'all' : prefs.rarities },
         { key: 'min', label: 'Prix minimum', options: MIN_CHIPS, value: String(prefs.minEuros) },
+        { key: 'max', label: 'Prix maximum', options: MAX_CHIPS, value: String(prefs.maxEuros) },
+        ...(mine ? [{ key: 'own', label: 'Ma collection', options: OWN_CHIPS, value: prefs.own }] : []),
       ], { open: panel.open })}
       ${prefs.tab === 'deals' && prefs.deal !== 'avg' ? `<div class="muted" style="font-size:13px">Cartes dont le prix est le plus bas depuis ${lowDays} jours et nettement sous leur médiane sur la période ; écart à cette médiane à droite.</div>` : ''}
       ${lowWaiting ? `<div class="banner">Ce critère demande ${lowDays} jours d’historique${readyOn ? ` : disponible vers le ${esc(frDate(readyOn))}` : ''}. En attendant, choisissez « Sous la moyenne 30 j » dans les filtres.</div>` : ''}
@@ -79,6 +83,8 @@ export async function render(root, { catalog, snapshot, store }) {
     } else if (group === 'tab') prefs.tab = value;
     else if (group === 'window') prefs.window = Number(value);
     else if (group === 'min') prefs.minEuros = Number(value);
+    else if (group === 'max') prefs.maxEuros = Number(value);
+    else if (group === 'own') prefs.own = value;
     else if (group === 'deal') prefs.dealPct = Number(value);
     else if (group === 'dealKind') prefs.deal = value;
     else if (group === 'us') prefs.usPct = Number(value);

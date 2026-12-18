@@ -77,6 +77,19 @@ export async function loadMine(store) {
   }
 }
 
+/** Filtre « possédées ou non » : choix proposés, et filtre correspondant (null : pas de filtre). */
+export const OWN_CHIPS = [{ value: 'all', label: 'Possédées ou non', quiet: true }, { value: 'owned', label: 'Possédées' }, { value: 'missing', label: 'Non possédées' }];
+export function ownFilter(mine, value) {
+  if (!mine) return null;
+  if (value === 'owned') return (card) => mine.owned.has(card.id);
+  if (value === 'missing') return (card) => !mine.owned.has(card.id);
+  return null;
+}
+
+/** Prix maximum : choix proposés (0 = pas de plafond) ; en euros. */
+export const MAX_CHIPS = [{ value: '0', label: 'Pas de maximum', quiet: true }, ...[20, 50, 100, 200].map((v) => ({ value: String(v), label: `≤ ${v} €` }))];
+export const maxCents = (euros) => (euros > 0 ? euros * 100 : null);
+
 /** Pastilles « possédée ×N » et « envie » d'une carte (rien sans `mine`, voir loadMine). */
 export function mineTags(id, mine, { wish = true } = {}) {
   if (!mine) return '';

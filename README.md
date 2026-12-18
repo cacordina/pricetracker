@@ -27,6 +27,7 @@ Chaque jour (GitHub Actions)                 Chaque lundi
 - **Fiche carte** : glisser à gauche ou à droite (ou les flèches) passe à la carte voisine de la liste d'où l'on vient ; « Retour » ramène à la liste.
 - **Scanner en rafale** : chaque carte reconnue rejoint une pile, gardée sur l'appareil ; « Tout ajouter » l'enregistre d'un coup. Sans connexion, la pile sert à estimer un lot.
 - Les listes du marché, de la recherche et de l'accueil marquent les cartes possédées (✓, ×quantité) et les envies (★).
+- **Filtres** du marché et de la recherche : possédées ou non, prix minimum (marché) et maximum ; la recherche se trie par pertinence, prix ou variation 7 j.
 
 ## Au quotidien
 
