@@ -1,6 +1,6 @@
 // Interprétation du texte lu au bas d'une carte : « SV8a 212/187 SAR » → cartes candidates du catalogue.
 // Fonctions pures (testées avec node --test) ; la lecture de l'image elle-même est dans ocr.js.
-import { scanHash, nearest, cropRGBA } from './fingerprint.js';
+import { scanHash, nearest, cropRGBA, rotateQuarter, tiltRGBA, CARD_RATIO } from './fingerprint.js';
 
 const fixDigits = (text) => text.replace(/[Oo]/g, '0').replace(/[Il|]/g, '1');
 const key = (n) => (/^\d+$/.test(n) ? String(Number(n)) : String(n).toLowerCase());
@@ -213,20 +213,86 @@ export const GUIDE = { x: 0.1, y: 0.1, w: 0.8, h: 0.8 };
 // la carte (table, main) éloigne beaucoup l'empreinte de celle de la carte : mieux vaut couper un peu dans la carte.
 export const CROPS = [0.02, 0, -0.02, -0.04].map((m) => ({ x: GUIDE.x - m, y: GUIDE.y - m, w: GUIDE.w + 2 * m, h: GUIDE.h + 2 * m }));
 
+// ---------- Sens de la carte ----------
+// La carte n'est pas toujours posée droite dans le cadre : à l'envers (pile retournée, carte vue depuis l'autre côté de
+// la table), de côté (téléphone tenu en paysage) ou un peu de travers. Une « pose » dit comment la remettre droite :
+// `turn` quarts de tour dans le sens des aiguilles d'une montre, puis `tilt` degrés. L'empreinte n'est calculée que sur la
+// carte redressée : les empreintes du catalogue restent les mêmes.
+export const UPRIGHT = { turn: 0, tilt: 0 };
+export const POSES = [UPRIGHT, { turn: 2, tilt: 0 }, { turn: 0, tilt: 8 }, { turn: 0, tilt: -8 }, { turn: 1, tilt: 0 }, { turn: 3, tilt: 0 }];
+export const poseName = ({ turn, tilt }) => (turn === 2 ? 'à l’envers' : turn % 2 ? 'de côté' : tilt ? `penchée ${tilt > 0 ? '+' : ''}${tilt}°` : 'droite');
+
 /**
- * Image de l'aperçu (RGBA) → { hash, top } du découpage dont la carte la plus proche l'est le plus (`top` :
- * [{ id, distance }], la plus proche d'abord). `crops` : découpages à essayer ([{ x, y, w, h }] en fractions) ;
- * `glare` : neutraliser les reflets (voir maskGlare).
+ * Carte posée de côté dans l'aperçu (aux proportions d'une carte, en portrait) : elle y occupe la largeur du découpage
+ * `rect`, et sa hauteur est celle d'une carte couchée, centrée.
  */
-export function lookFrame(index, rgba, width, height, crops = CROPS, { glare = false } = {}) {
+export function sideways(rect) {
+  const h = rect.w * CARD_RATIO * CARD_RATIO;
+  return { x: rect.x, w: rect.w, y: 0.5 - h / 2, h };
+}
+
+/** Empreinte de la partie `rect` (fractions) d'une image, redressée selon `pose` : { hash, top }. */
+export function lookRect(index, rgba, width, height, rect, pose = UPRIGHT, { glare = false } = {}) {
+  let part = cropRGBA(rgba, width, height, rect);
+  if (pose.tilt) part = tiltRGBA(part.rgba, part.width, part.height, pose.tilt);
+  if (pose.turn) part = rotateQuarter(part.rgba, part.width, part.height, pose.turn);
+  const hash = scanHash(part.rgba, part.width, part.height, { glare });
+  return { hash, top: nearest(index, hash, { limit: 8 }) };
+}
+
+const closer = (a, b) => a.top[0] && (!b.top[0] || a.top[0].distance < b.top[0].distance);
+
+/**
+ * Image de l'aperçu (RGBA) → { hash, top, pose } du découpage dont la carte la plus proche l'est le plus (`top` :
+ * [{ id, distance }], la plus proche d'abord). `crops` : découpages à essayer ([{ x, y, w, h }] en fractions, pour une
+ * carte droite ; adaptés à une carte de côté) ; `pose` : sens supposé de la carte ; `glare` : neutraliser les reflets
+ * (voir maskGlare).
+ */
+export function lookFrame(index, rgba, width, height, crops = CROPS, { glare = false, pose = UPRIGHT } = {}) {
   let best = null;
   for (const rect of crops) {
-    const part = cropRGBA(rgba, width, height, rect);
-    const hash = scanHash(part.rgba, part.width, part.height, { glare });
-    const top = nearest(index, hash, { limit: 8 });
-    if (!best || (top[0] && (!best.top[0] || top[0].distance < best.top[0].distance))) best = { hash, top };
+    const look = lookRect(index, rgba, width, height, pose.turn % 2 ? sideways(rect) : rect, pose, { glare });
+    if (!best || closer(look, best)) best = look;
   }
-  return best;
+  return { ...best, pose };
+}
+
+// Découpage unique des sondages (un peu à l'intérieur du cadre, le plus sûr d'après la mesure des découpages).
+export const PROBE_CROP = CROPS[2];
+
+/**
+ * Recherche du sens de la carte, image après image, sans ralentir le cas courant (carte droite). Chaque image est
+ * analysée dans le sens retenu (tous les découpages), et `probes` autres sens sont sondés (un seul découpage), à tour de
+ * rôle. Un sens sondé nettement meilleur (`margin` bits de mieux) devient le sens retenu, et l'image est réanalysée
+ * dedans. Une carte retournée est donc reconnue en une ou deux images de plus ; le sens reste celui de la carte
+ * précédente (en rafale, les cartes d'une pile sont dans le même sens).
+ */
+export function createPoseSearch({ poses = POSES, probes = 2, margin = 10 } = {}) {
+  let pose = poses[0];
+  let cursor = 0;
+  return {
+    get pose() { return pose; },
+    look(index, rgba, width, height, { glare = false, crops = CROPS } = {}) {
+      let best = lookFrame(index, rgba, width, height, crops, { glare, pose });
+      const others = poses.filter((p) => p !== pose);
+      let found = null;
+      for (let k = 0; k < Math.min(probes, others.length); k++) {
+        const p = others[(cursor + k) % others.length];
+        const look = { ...lookFrame(index, rgba, width, height, [PROBE_CROP], { glare, pose: p }) };
+        if (look.top[0] && (!best.top[0] || look.top[0].distance + margin < best.top[0].distance)
+          && (!found || closer(look, found))) found = look;
+      }
+      cursor = (cursor + probes) % Math.max(1, others.length);
+      if (found) {
+        pose = found.pose;
+        cursor = 0;
+        const full = lookFrame(index, rgba, width, height, crops, { glare, pose });
+        best = closer(found, full) ? found : full;
+      }
+      return best;
+    },
+    reset() { pose = poses[0]; cursor = 0; },
+  };
 }
 
 // ---------- Rafale ----------

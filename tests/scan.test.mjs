@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { parseScan, pushToPile, pileTotal } from '../site/lib/scan.js';
+import { encodeIndex, rotateQuarter, tiltRGBA, scanHash } from '../site/lib/fingerprint.js';
+import { createPoseSearch, lookFrame, sideways, GUIDE, POSES } from '../site/lib/scan.js';
 
 const catalog = {
   sets: { SV8a: { official: 187, date: '2024-12-06' }, M2: { official: 80, date: '2026-01-01' }, SV2a: { official: 165, date: '2023-06-16' }, OLD: { official: 187, date: '2019-01-01' }, 'SV-P': { official: null } },
@@ -199,4 +201,69 @@ test('rafale : total de la pile, cartes sans prix comptées à part', () => {
   const total = pileTotal([{ id: 1, qty: 2 }, { id: 2, qty: 1 }, { id: 3, qty: 1 }], (id) => prices[id]);
   assert.deepEqual(total, { count: 4, cents: 1500, unpriced: 1 });
   assert.deepEqual(pileTotal([], () => 0), { count: 0, cents: 0, unpriced: 0 });
+});
+
+// ---------- Sens de la carte ----------
+
+/** « Carte » fabriquée (taches de couleur tirées d'une graine), w×h RGBA. */
+function fakeCard(seed, w = 120, h = 168) {
+  let s = seed;
+  const rnd = () => { s = (s * 16807) % 2147483647; return s / 2147483647; };
+  const blobs = Array.from({ length: 7 }, () => ({ x: rnd(), y: rnd(), r: 0.08 + rnd() * 0.3, c: [rnd() * 255, rnd() * 255, rnd() * 255] }));
+  const px = new Uint8ClampedArray(w * h * 4);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    let c = [40, 40, 60];
+    for (const b of blobs) if ((x / w - b.x) ** 2 + ((y / h - b.y) * 1.4) ** 2 < b.r ** 2) c = b.c;
+    px.set([...c, 255], (y * w + x) * 4);
+  }
+  return { rgba: px, width: w, height: h };
+}
+/** Aperçu 250×349 (proportions d'une carte), fond uni, la carte collée au rectangle `rect` (fractions). */
+function frameWith(card, rect) {
+  const W = 250, H = Math.round(250 * 88 / 63), out = new Uint8ClampedArray(W * H * 4);
+  for (let i = 0; i < W * H; i++) out.set([200, 190, 170, 255], i * 4);
+  const x0 = Math.round(rect.x * W), y0 = Math.round(rect.y * H), w = Math.round(rect.w * W), h = Math.round(rect.h * H);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const sx = Math.floor((x * card.width) / w), sy = Math.floor((y * card.height) / h), i = (sy * card.width + sx) * 4;
+    if (card.rgba[i + 3] >= 128) out.set(card.rgba.subarray(i, i + 4), ((y0 + y) * W + x0 + x) * 4);
+  }
+  return { rgba: out, width: W, height: H };
+}
+const cards = Array.from({ length: 40 }, (_, i) => fakeCard(i + 1));
+const poseIndex = encodeIndex(cards.map((c, i) => ({ id: i + 1, hash: scanHash(c.rgba, c.width, c.height) })));
+const run = (search, f, n = 4) => { let r; for (let k = 0; k < n; k++) r = search.look(poseIndex, f.rgba, f.width, f.height); return r; };
+
+test('sens de la carte : une carte droite est trouvée dès la première image, sans changer de sens', () => {
+  const search = createPoseSearch();
+  const r = search.look(poseIndex, ...Object.values(frameWith(cards[6], GUIDE)));
+  assert.equal(r.top[0].id, 7);
+  assert.equal(search.pose, POSES[0]);
+});
+test('sens de la carte : à l’envers puis de côté, trouvée en quelques images', () => {
+  const search = createPoseSearch();
+  const upside = rotateQuarter(cards[11].rgba, cards[11].width, cards[11].height, 2);
+  const flat = lookFrame(poseIndex, ...Object.values(frameWith(upside, GUIDE)));
+  assert.ok(flat.top[0].id !== 12 || flat.top[0].distance > 40, 'sans redressement, la carte retournée est mal vue');
+  const r = run(search, frameWith(upside, GUIDE));
+  assert.equal(r.top[0].id, 12);
+  assert.equal(search.pose.turn, 2);
+  assert.ok(r.top[0].distance <= 20);
+  // carte couchée, haut vers la droite : un quart de tour en sens inverse la redresse
+  const side = rotateQuarter(cards[20].rgba, cards[20].width, cards[20].height, 1);
+  const r2 = run(search, frameWith(side, sideways(GUIDE)), 5);
+  assert.equal(r2.top[0].id, 21);
+  assert.equal(search.pose.turn, 3);
+});
+test('sens de la carte : penchée de 8°, mieux vue redressée', () => {
+  const c = cards[3];
+  const pad = { rgba: new Uint8ClampedArray(160 * 210 * 4), width: 160, height: 210 };
+  for (let y = 0; y < c.height; y++) pad.rgba.set(c.rgba.subarray(y * c.width * 4, (y + 1) * c.width * 4), ((y + 21) * 160 + 20) * 4);
+  const tilted = tiltRGBA(pad.rgba, 160, 210, -8);
+  const f = frameWith(tilted, { x: GUIDE.x - 0.12, y: GUIDE.y - 0.1, w: GUIDE.w + 0.24, h: GUIDE.h + 0.2 });
+  const straight = lookFrame(poseIndex, f.rgba, f.width, f.height);
+  const search = createPoseSearch();
+  const r = run(search, f);
+  assert.equal(r.top[0].id, 4);
+  assert.equal(search.pose.tilt, 8);
+  assert.ok(r.top[0].distance < straight.top[0].distance);
 });
