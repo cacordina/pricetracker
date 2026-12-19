@@ -52,13 +52,15 @@ function median(bytes) {
 }
 
 /**
- * Les `limit` meilleurs contours candidats (voir findCard), du plus grand au plus petit, chacun déjà descendu vers son
- * candidat emboîté. Plusieurs sont essayés : un rectangle intérieur de la carte (illustration et texte) peut avoir les
- * proportions d'une carte quand ses vrais bords se fondent dans le fond ; c'est l'empreinte qui départage.
+ * Les `limit` meilleurs contours candidats (voir findCard), du plus grand au plus petit.
+ * Réglages par défaut choisis sur les vraies images (mesure « Réglages du contour », 6 situations × 150 cartes) :
+ * Canny fixe 40/120 (le seuil automatique perdait 5 à 15 points sur les cartes penchées, de biais ou petites),
+ * un seul candidat (3 candidats : +1,5 point mais 1,4 % de fausses reconnaissances au lieu de 0,3 %), sans descente vers
+ * un contour emboîté (aucun gain mesuré, et c'est ce qui prenait l'intérieur de la carte pour la carte).
  */
 export function findCards(cv, rgba, width, height, {
-  limit = 3, minArea = 0.08, maxArea = 0.97, slack = 0.2, nested = 0.72, zone = { x: 0.1, y: 0.1, w: 0.8, h: 0.8 },
-  retr = 'list', canny = 'auto', fill = 0.85,
+  limit = 1, minArea = 0.08, maxArea = 0.97, slack = 0.2, nested = 1, zone = { x: 0.1, y: 0.1, w: 0.8, h: 0.8 },
+  retr = 'list', canny = [40, 120], fill = 0.85,
 } = {}) {
   const src = cv.matFromImageData({ data: rgba, width, height });
   const gray = new cv.Mat(), edges = new cv.Mat(), contours = new cv.MatVector(), hierarchy = new cv.Mat();
