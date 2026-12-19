@@ -1,0 +1,57 @@
+// Analyse des images de l'aperçu : dans un worker quand le navigateur le permet (modules dans les workers), sinon sur le
+// fil principal, avec le même code (createPoseSearch). `look(rgba, width, height)` → { hash, top, pose, glare, ms }.
+import { createPoseSearch, GUIDE } from './scan.js';
+import { cropRGBA, glareShare } from './fingerprint.js';
+
+export function createAnalyzer(index) {
+  const inline = () => {
+    const search = createPoseSearch();
+    return {
+      threaded: false,
+      async look(rgba, width, height) {
+        const t0 = performance.now();
+        const look = search.look(index, rgba, width, height);
+        const guide = cropRGBA(rgba, width, height, GUIDE);
+        return { ...look, glare: glareShare(guide.rgba, guide.width, guide.height), ms: performance.now() - t0 };
+      },
+      reset() { search.reset(); },
+      close() {},
+    };
+  };
+  let worker;
+  try {
+    worker = new Worker(new URL('./scan-worker.js', import.meta.url), { type: 'module' });
+  } catch {
+    return inline();
+  }
+  let fallback = null; // worker refusé (navigateur sans modules dans les workers) : analyse sur le fil principal
+  let next = 1;
+  const waiting = new Map();
+  const fail = () => {
+    fallback ??= inline();
+    worker.terminate();
+    for (const [, { reject }] of waiting) reject(new Error('worker indisponible'));
+    waiting.clear();
+  };
+  worker.onerror = fail;
+  worker.onmessage = ({ data }) => {
+    const job = waiting.get(data.id);
+    if (!job) return;
+    waiting.delete(data.id);
+    if (data.error) job.reject(new Error(data.error)); else job.resolve(data);
+  };
+  worker.postMessage({ type: 'index', index });
+  return {
+    get threaded() { return !fallback; },
+    look(rgba, width, height) {
+      if (fallback) return fallback.look(rgba, width, height);
+      const id = next++;
+      return new Promise((resolve, reject) => {
+        waiting.set(id, { resolve, reject });
+        worker.postMessage({ type: 'frame', id, buffer: rgba.buffer, width, height }, [rgba.buffer]);
+      });
+    },
+    reset() { if (fallback) fallback.reset(); else worker.postMessage({ type: 'reset' }); },
+    close() { worker.terminate(); fallback?.close(); },
+  };
+}

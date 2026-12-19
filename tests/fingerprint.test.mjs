@@ -137,3 +137,21 @@ test('quart de tour exact, inclinaison de 90° identique au quart de tour', asyn
   for (let i = 0; i < 9; i++) { sq[i * 4] = i + 1; sq[i * 4 + 3] = 255; }
   assert.deepEqual(reds(tiltRGBA(sq, 3, 3, 90)), reds(rotateQuarter(sq, 3, 3, 1)));
 });
+
+test('recherche rapide : mêmes cartes, mêmes distances, même ordre que le calcul octet par octet', async () => {
+  const { nearestBytes } = await import('../site/lib/fingerprint.js');
+  let s = 3;
+  const rnd = () => { s = (s * 16807) % 2147483647; return s & 255; };
+  const entries = Array.from({ length: 3000 }, (_, i) => ({ id: i + 1, hash: Uint8Array.from({ length: SCAN_BYTES }, rnd) }));
+  const index = encodeIndex(entries);
+  for (let k = 0; k < 60; k++) {
+    const q = entries[(k * 47) % entries.length].hash.slice();
+    q[k % SCAN_BYTES] ^= 0x3c; q[(k * 7) % SCAN_BYTES] ^= 0x81;
+    for (const opts of [{ limit: 8 }, { limit: 1 }, { limit: 12, only: new Set([5, 77, 300, 2999]) }]) {
+      assert.deepEqual(nearest(index, q, opts), nearestBytes(index, q, opts));
+    }
+  }
+  // égalités : la carte la plus haut placée dans l'index passe devant, comme avant
+  const twins = encodeIndex([{ id: 9, hash: entries[0].hash }, { id: 4, hash: entries[0].hash }]);
+  assert.deepEqual(nearest(twins, entries[0].hash, { limit: 2 }).map((r) => r.id), [9, 4]);
+});
