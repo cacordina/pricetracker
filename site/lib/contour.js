@@ -152,11 +152,16 @@ export function warpCard(cv, rgba, width, height, corners, { inset = 0.015 } = {
 /**
  * Reconnaissance par le contour : { hash, top, corners, upsideDown } ou null si aucune carte n'est trouvée. La carte
  * redressée est comparée au catalogue à l'endroit et à l'envers ; le meilleur des deux est gardé.
+ * `full` (facultatif) : la même image en plus grand ({ rgba, width, height }) ; le contour est cherché sur l'image réduite
+ * (rapide), mais la carte est découpée dans la grande (plus de détails quand elle est petite dans l'aperçu).
  */
-export function lookCard(cv, index, rgba, width, height, opts = {}) {
+export function lookCard(cv, index, rgba, width, height, opts = {}, full = null) {
   let best = null;
+  const k = full ? full.width / width : 1;
+  const src = full ?? { rgba, width, height };
   for (const corners of findCards(cv, rgba, width, height, opts)) {
-    const card = warpCard(cv, rgba, width, height, corners);
+    const scaled = k === 1 ? corners : corners.map((p) => ({ x: p.x * k, y: p.y * k }));
+    const card = warpCard(cv, src.rgba, src.width, src.height, scaled);
     for (const turn of [0, 2]) {
       const img = turn ? rotateQuarter(card.rgba, card.width, card.height, 2) : card;
       const hash = scanHash(img.rgba, img.width, img.height);
@@ -183,8 +188,8 @@ export function poseFromCorners(corners, upsideDown) {
  * Sinon les découpages du cadre dans les différents sens (`search`, voir createPoseSearch), et le meilleur des deux.
  * Renvoie { hash, top, pose, contour } (`contour` : coins de la carte trouvée, ou null).
  */
-export function lookAny(cv, index, search, rgba, width, height, { rule, accept, contour = {} }) {
-  const card = cv ? lookCard(cv, index, rgba, width, height, contour) : null;
+export function lookAny(cv, index, search, rgba, width, height, { rule, accept, contour = {}, full = null }) {
+  const card = cv ? lookCard(cv, index, rgba, width, height, contour, full) : null;
   if (card && accept(card.top, rule)) return { hash: card.hash, top: card.top, pose: poseFromCorners(card.corners, card.upsideDown), contour: card.corners };
   const look = search.look(index, rgba, width, height);
   if (card && card.top[0] && (!look.top[0] || card.top[0].distance < look.top[0].distance)) {
