@@ -35,7 +35,7 @@ const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
  * Bords (Canny) épaissis puis contours extérieurs ; on garde le plus grand quadrilatère convexe qui couvre de `minArea` à
  * `maxArea` de l'image et dont les côtés ont à peu près les proportions d'une carte (dans un sens ou dans l'autre).
  */
-export function findCard(cv, rgba, width, height, { minArea = 0.2, maxArea = 0.97, slack = 0.22 } = {}) {
+export function findCard(cv, rgba, width, height, { minArea = 0.08, maxArea = 0.97, slack = 0.22 } = {}) {
   const src = cv.matFromImageData({ data: rgba, width, height });
   const gray = new cv.Mat(), edges = new cv.Mat(), contours = new cv.MatVector(), hierarchy = new cv.Mat();
   const kernel = cv.getStructuringElement(cv.MORPH_RECT, new cv.Size(3, 3));
