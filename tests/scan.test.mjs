@@ -267,3 +267,14 @@ test('sens de la carte : penchée de 8°, mieux vue redressée', () => {
   assert.equal(search.pose.tilt, 8);
   assert.ok(r.top[0].distance < straight.top[0].distance);
 });
+test('analyse des images : sans worker (Node), même résultat que la recherche du sens', async () => {
+  const { createAnalyzer } = await import('../site/lib/analyzer.js');
+  const analyzer = createAnalyzer(poseIndex);
+  assert.equal(analyzer.threaded, false);
+  const f = frameWith(rotateQuarter(cards[11].rgba, cards[11].width, cards[11].height, 2), GUIDE);
+  let r;
+  for (let k = 0; k < 4; k++) r = await analyzer.look(f.rgba, f.width, f.height);
+  assert.equal(r.top[0].id, 12);
+  assert.equal(r.pose.turn, 2);
+  assert.equal(typeof r.glare, 'number');
+});

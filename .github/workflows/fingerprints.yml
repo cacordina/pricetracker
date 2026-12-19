@@ -44,7 +44,7 @@ jobs:
         with:
           node-version: 24
       - name: Installer sharp (décodage des images)
-        run: npm install --no-save sharp@0.33.5
+        run: npm install --no-save sharp@0.33.5 @techstark/opencv-js@4.10.0-release.1
       # Images des cartes gardées d'une exécution à l'autre : seules les nouvelles cartes sont téléchargées.
       # Une entrée de cache par version du catalogue (et non par exécution) : pas de copie en double.
       - uses: actions/cache@v6

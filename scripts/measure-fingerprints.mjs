@@ -11,6 +11,8 @@ import { parseArgs } from 'node:util';
 import { scanHash, nearest, RECORD, SCAN_BYTES, SCAN_BITS, SCAN_MAX_DISTANCE, SCAN_MIN_GAP } from '../site/lib/fingerprint.js';
 import { acceptMatch, lookFrame, createPoseSearch } from '../site/lib/scan.js';
 import { decode } from './build-fingerprints.mjs';
+import { lookAny } from '../site/lib/contour.js';
+import { createRequire } from 'node:module';
 import { degradations } from './lib/degrade.mjs';
 
 const { values } = parseArgs({ options: {
@@ -18,6 +20,12 @@ const { values } = parseArgs({ options: {
   out: { type: 'string', default: 'out' }, sample: { type: 'string', default: '1500' },
 } });
 const sharp = (await import('sharp')).default;
+// OpenCV (contour de la carte) : paquet npm installé à côté de sharp ; mesure du contour sautée s'il manque.
+let cv = null;
+try {
+  cv = createRequire(import.meta.url)('@techstark/opencv-js');
+  if (!cv.Mat) await new Promise((resolve) => { cv.onRuntimeInitialized = resolve; });
+} catch { cv = null; }
 const catalog = JSON.parse(await readFile(join(values.data, 'catalog.json'), 'utf8'));
 const index = new Uint8Array(await readFile(join(values.out, 'fingerprints.bin')));
 const alt = new Uint8Array(await readFile(join(values.out, 'fingerprints-alt.bin')));
@@ -211,17 +219,17 @@ function glareSvg(w, h) {
 }
 // `turn` : carte tournée de quarts de tour (2 : à l'envers ; 1 : couchée, alors à la largeur du cadre) ; `angle` : inclinaison
 // en degrés (par défaut entre −5 et +5).
-async function scene(buf, { glare = false, turn = 0, angle = null } = {}) {
-  const scale = 0.7 + rnd() * 0.16;
+async function scene(buf, { glare = false, turn = 0, angle = null, scale = 0.7 + rnd() * 0.16, shift = 0.04, shear = 0 } = {}) {
   angle ??= (rnd() - 0.5) * 10;
   const cw = Math.round(FW * scale * (turn % 2 ? 63 / 88 : 1)), chh = Math.round(cw * 88 / 63);
   let cardImg = sharp(buf).resize(cw, chh, { fit: 'fill' });
   if (glare) cardImg = sharp(await cardImg.png().toBuffer()).composite([{ input: glareSvg(cw, chh) }]);
+  if (shear) cardImg = sharp(await cardImg.png().toBuffer()).affine([[1, shear], [0, 1 - Math.abs(shear) / 2]], { background: { r: 0, g: 0, b: 0, alpha: 0 } });
   let card = await sharp(await cardImg.png().toBuffer()).rotate(turn * 90 + angle, { background: { r: 0, g: 0, b: 0, alpha: 0 } }).png().toBuffer();
   let m = await sharp(card).metadata();
   // très penchée, la carte peut déborder de l'aperçu : réduite pour y tenir
   if (m.width > FW || m.height > FH) { card = await sharp(card).resize(FW, FH, { fit: 'inside' }).png().toBuffer(); m = await sharp(card).metadata(); }
-  const left = Math.round((FW - m.width) / 2 + (rnd() - 0.5) * FW * 0.04), top = Math.round((FH - m.height) / 2 + (rnd() - 0.5) * FH * 0.04);
+  const left = Math.round((FW - m.width) / 2 + (rnd() - 0.5) * FW * shift), top = Math.round((FH - m.height) / 2 + (rnd() - 0.5) * FH * shift);
   let img = (await texture()).composite([{ input: card, left: Math.max(0, left), top: Math.max(0, top) }]);
   img = sharp(await img.png().toBuffer()).modulate({ brightness: 0.75 + rnd() * 0.45 });
   if (rnd() < 0.5) img = img.linear([1 + rnd() * 0.15, 1, 1 - rnd() * 0.15], [0, 0, 0]);
@@ -305,12 +313,14 @@ const SITUATIONS = [
   { name: 'penchée (8 à 15°)', opts: () => ({ angle: (rnd() < 0.5 ? -1 : 1) * (8 + rnd() * 7) }) },
   { name: 'à l’envers', opts: () => ({ turn: 2 }) },
   { name: 'couchée', opts: () => ({ turn: rnd() < 0.5 ? 1 : 3 }) },
+  { name: 'de biais (perspective)', opts: () => ({ shear: (rnd() < 0.5 ? -1 : 1) * (0.1 + rnd() * 0.12) }) },
+  { name: 'petite et décalée', opts: () => ({ scale: 0.45 + rnd() * 0.15, shift: 0.25 }) },
 ];
 const raw = async (img) => decode(sharp, await img.png().toBuffer());
 const poseRows = [];
-const timing = { plain: [], search: [] };
+const timing = { plain: [], search: [], any: [] };
 for (const sit of SITUATIONS) {
-  const res = { plain: [], search: [] };
+  const res = { plain: [], search: [], any: [] };
   for (const r of sample.slice(0, 300)) {
     const f = await raw(await scene(await readFile(join(values.cache, fileOf(r.id))), sit.opts()));
     let t = performance.now();
@@ -320,12 +330,18 @@ for (const sit of SITUATIONS) {
     let top = [];
     for (let k = 0; k < 4; k++) { t = performance.now(); top = search.look(index, f.rgba, f.width, f.height).top; timing.search.push(performance.now() - t); }
     res.search.push({ id: r.id, top });
+    if (cv) {
+      const s2 = createPoseSearch();
+      let top2 = [];
+      for (let k = 0; k < 4; k++) { t = performance.now(); top2 = lookAny(cv, index, s2, f.rgba, f.width, f.height, { rule: RULE, accept: acceptMatch }).top; timing.any.push(performance.now() - t); }
+      res.any.push({ id: r.id, top: top2 });
+    }
   }
   const rate = (list) => ({
     top1: list.filter((q) => q.top[0]?.id === q.id).length / list.length,
     ok: list.filter((q) => acceptMatch(q.top, RULE) && q.top.slice(0, 3).some((x) => x.id === q.id)).length / list.length,
   });
-  poseRows.push({ name: sit.name, plain: rate(res.plain), search: rate(res.search) });
+  poseRows.push({ name: sit.name, plain: rate(res.plain), search: rate(res.search), any: res.any.length ? rate(res.any) : null });
 }
 const poseNeg = [];
 for (let k = 0; k < 150; k++) poseNeg.push(await raw(await texture()));
@@ -338,13 +354,18 @@ const fpSearch = negRate((f) => {
   const search = createPoseSearch();
   return Array.from({ length: 4 }, () => search.look(index, f.rgba, f.width, f.height).top).some((top) => acceptMatch(top, RULE));
 });
-const mean = (xs) => xs.reduce((a, b) => a + b, 0) / xs.length;
+const fpAny = cv ? negRate((f) => {
+  const search = createPoseSearch();
+  return Array.from({ length: 4 }, () => lookAny(cv, index, search, f.rgba, f.width, f.height, { rule: RULE, accept: acceptMatch }).top).some((top) => acceptMatch(top, RULE));
+}) : null;
+const mean = (xs) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : NaN);
 lines.push('## Sens de la carte', '',
   `300 cartes par situation, scènes caméra. reconnues : acceptée (distance ≤ ${SCAN_MAX_DISTANCE}, écart ≥ ${SCAN_MIN_GAP}) et bonne carte parmi les 3. Avec recherche du sens : 4 images successives.`, '',
-  '| situation | en tête sans | reconnues sans | en tête avec | reconnues avec |', '|---|---:|---:|---:|---:|',
-  ...poseRows.map((r) => `| ${r.name} | ${pct(r.plain.top1)} | ${pct(r.plain.ok)} | ${pct(r.search.top1)} | ${pct(r.search.ok)} |`), '',
-  `Scènes sans carte (${poseNeg.length}) faussement acceptées : ${pct(fpPlain)} sans recherche du sens, ${pct(fpSearch)} avec (sur l'une des 4 images).`,
-  `Durée d'analyse d'une image (sur le serveur de mesure) : ${mean(timing.plain).toFixed(1)} ms sans, ${mean(timing.search).toFixed(1)} ms avec.`, '');
+  `Troisième méthode : contour de la carte (OpenCV) puis, s'il ne suffit pas, recherche du sens${cv ? '' : ' (OpenCV absent : non mesurée)'}.`, '',
+  '| situation | en tête sans | reconnues sans | en tête sens | reconnues sens | en tête contour | reconnues contour |', '|---|---:|---:|---:|---:|---:|---:|',
+  ...poseRows.map((r) => `| ${r.name} | ${pct(r.plain.top1)} | ${pct(r.plain.ok)} | ${pct(r.search.top1)} | ${pct(r.search.ok)} | ${pct(r.any?.top1 ?? null)} | ${pct(r.any?.ok ?? null)} |`), '',
+  `Scènes sans carte (${poseNeg.length}) faussement acceptées : ${pct(fpPlain)} sans recherche du sens, ${pct(fpSearch)} avec, ${pct(fpAny)} avec contour (sur l'une des 4 images).`,
+  `Durée d'analyse d'une image (sur le serveur de mesure) : ${mean(timing.plain).toFixed(1)} ms sans, ${mean(timing.search).toFixed(1)} ms avec le sens, ${mean(timing.any).toFixed(1)} ms avec contour.`, '');
 console.log(`sens de la carte : ${((Date.now() - t0) / 1000).toFixed(0)} s`);
 await writeFile(join(values.out, 'measure.md'), lines.join('\n'));
 console.log(lines.join('\n'));
