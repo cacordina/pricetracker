@@ -75,7 +75,7 @@ jobs:
           # Même commande que plus haut (sinon npm retire sharp), puis le script d'installation de tfjs-node (bibliothèque
           # TensorFlow native), que npm ne lance plus de lui-même.
           npm install --no-save sharp@0.33.5 @techstark/opencv-js@4.10.0-release.1 @tensorflow/tfjs-node@4.22.0 @tensorflow-models/mobilenet@2.1.1
-          (cd node_modules/@tensorflow/tfjs-node && node scripts/install.js)
+          (cd node_modules/@tensorflow/tfjs-node && PATH="$PWD/../../.bin:$PATH" node scripts/install.js)
           node scripts/experiment-embeddings.mjs --data data --cache .images --out out --sample 400
           cat out/embeddings.md >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v7
