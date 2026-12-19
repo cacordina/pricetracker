@@ -27,7 +27,7 @@ on:
         type: boolean
         default: false
       embeddings:
-        description: 'Comparer un réseau de neurones (MobileNet) à l\'empreinte (environ 20 minutes)'
+        description: 'Comparer un réseau de neurones (MobileNet) à l''empreinte (environ 20 minutes)'
         type: boolean
         default: false
 
