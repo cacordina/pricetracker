@@ -8,6 +8,7 @@ export function createAnalyzer(index) {
     const search = createPoseSearch();
     return {
       threaded: false,
+      bitmaps: false,
       async look(rgba, width, height) {
         const t0 = performance.now();
         const look = search.look(index, rgba, width, height);
@@ -26,6 +27,7 @@ export function createAnalyzer(index) {
   }
   let fallback = null; // worker refusé (navigateur sans modules dans les workers) : analyse sur le fil principal
   let next = 1;
+  let bitmaps = false; // le worker sait lire des ImageBitmap (OffscreenCanvas)
   const waiting = new Map();
   const fail = () => {
     fallback ??= inline();
@@ -35,6 +37,7 @@ export function createAnalyzer(index) {
   };
   worker.onerror = fail;
   worker.onmessage = ({ data }) => {
+    if (data.type === 'ready') { bitmaps = data.bitmaps; return; }
     const job = waiting.get(data.id);
     if (!job) return;
     waiting.delete(data.id);
@@ -43,6 +46,15 @@ export function createAnalyzer(index) {
   worker.postMessage({ type: 'index', index });
   return {
     get threaded() { return !fallback; },
+    get bitmaps() { return !fallback && bitmaps; },
+    /** Image déjà réduite par le navigateur (createImageBitmap), lue dans le worker : rien à faire sur le fil principal. */
+    lookBitmap(bitmap) {
+      const id = next++;
+      return new Promise((resolve, reject) => {
+        waiting.set(id, { resolve, reject });
+        worker.postMessage({ type: 'frame', id, bitmap }, [bitmap]);
+      });
+    },
     look(rgba, width, height) {
       if (fallback) return fallback.look(rgba, width, height);
       const id = next++;

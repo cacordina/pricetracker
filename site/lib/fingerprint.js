@@ -264,6 +264,13 @@ export const SCAN_MIN_GAP = 12;
 // Distance maximale quand le numéro a été lu sur la carte : on ne choisit plus que parmi les quelques cartes qui le portent
 // (mesure : la bonne carte en tête 99 % du temps), on peut donc être moins strict.
 export const SCAN_MAX_DISTANCE_WITH_NUMBER = 85;
+// Carte nette (règle plus stricte) : reconnue dès deux images de suite au lieu de 3 sur 5 (voir createImageTracker).
+export const SCAN_FAST = { maxDistance: 55, minGap: 20, wide: { maxDistance: 90, minGap: 32 } };
+// Seconde règle d'acceptation (voir acceptMatch) : distance jusqu'à 100 si la carte se détache d'au moins 24 bits. Mesure
+// (scènes caméra) : aucune fausse reconnaissance à 100/24 comme à 70/12 ; sur téléphone, une carte brillante sous
+// pochette ressortait à 74 avec 31 bits d'écart et était refusée par la seule règle 70/12.
+export const SCAN_WIDE = { maxDistance: 100, minGap: 24 };
+export const SCAN_RULE = { maxDistance: SCAN_MAX_DISTANCE, minGap: SCAN_MIN_GAP, wide: SCAN_WIDE };
 
 /**
  * Empreinte de scan (38 octets) d'une image RGBA qui montre une carte, avec ou sans un peu de fond autour.

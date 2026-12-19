@@ -8,7 +8,7 @@
 import { readFile, writeFile, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
-import { scanHash, nearest, RECORD, SCAN_BYTES, SCAN_BITS, SCAN_MAX_DISTANCE, SCAN_MIN_GAP } from '../site/lib/fingerprint.js';
+import { scanHash, nearest, RECORD, SCAN_BYTES, SCAN_BITS, SCAN_MAX_DISTANCE, SCAN_MIN_GAP, SCAN_RULE } from '../site/lib/fingerprint.js';
 import { acceptMatch, lookFrame, createPoseSearch } from '../site/lib/scan.js';
 import { decode } from './build-fingerprints.mjs';
 import { lookAny } from '../site/lib/contour.js';
@@ -307,7 +307,7 @@ lines.push('## Reflets', '',
 // Cartes posées droites (±5°), penchées (8 à 15°), à l'envers ou couchées ; analyse sans recherche du sens (comme avant)
 // et avec (createPoseSearch, 4 images successives de la même scène, comme sur le téléphone). Scènes sans carte : fausses
 // reconnaissances avec recherche du sens (plus de sens essayés, plus de risques).
-const RULE = { maxDistance: SCAN_MAX_DISTANCE, minGap: SCAN_MIN_GAP };
+const RULE = SCAN_RULE;
 const SITUATIONS = [
   { name: 'droite (±5°)', opts: () => ({}) },
   { name: 'penchée (8 à 15°)', opts: () => ({ angle: (rnd() < 0.5 ? -1 : 1) * (8 + rnd() * 7) }) },
@@ -360,7 +360,7 @@ const fpAny = cv ? negRate((f) => {
 }) : null;
 const mean = (xs) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : NaN);
 lines.push('## Sens de la carte', '',
-  `300 cartes par situation, scènes caméra. reconnues : acceptée (distance ≤ ${SCAN_MAX_DISTANCE}, écart ≥ ${SCAN_MIN_GAP}) et bonne carte parmi les 3. Avec recherche du sens : 4 images successives.`, '',
+  `300 cartes par situation, scènes caméra. reconnues : acceptée (distance ≤ ${SCAN_MAX_DISTANCE} et écart ≥ ${SCAN_MIN_GAP}, ou distance ≤ ${SCAN_RULE.wide.maxDistance} et écart ≥ ${SCAN_RULE.wide.minGap}) et bonne carte parmi les 3. Avec recherche du sens : 4 images successives.`, '',
   `Troisième méthode : contour de la carte (OpenCV) puis, s'il ne suffit pas, recherche du sens${cv ? '' : ' (OpenCV absent : non mesurée)'}.`, '',
   '| situation | en tête sans | reconnues sans | en tête sens | reconnues sens | en tête contour | reconnues contour |', '|---|---:|---:|---:|---:|---:|---:|',
   ...poseRows.map((r) => `| ${r.name} | ${pct(r.plain.top1)} | ${pct(r.plain.ok)} | ${pct(r.search.top1)} | ${pct(r.search.ok)} | ${pct(r.any?.top1 ?? null)} | ${pct(r.any?.ok ?? null)} |`), '',
