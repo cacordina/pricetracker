@@ -1,0 +1,145 @@
+// Contour de la carte (OpenCV) : la carte est cherchée dans l'image (bords nets, quadrilatère aux proportions d'une
+// carte), puis redressée par une transformation de perspective. Une carte penchée, de travers, vue un peu de biais ou
+// mal placée dans le cadre redevient une image droite de la carte seule : une seule empreinte suffit. OpenCV (`cv`) est
+// passé en paramètre : chargé à la demande dans le navigateur (voir loadOpenCV), depuis npm pour les tests et la mesure.
+import { scanHash, nearest, rotateQuarter, CARD_RATIO } from './fingerprint.js';
+
+export const OPENCV_URL = 'https://cdn.jsdelivr.net/npm/@techstark/opencv-js@4.10.0-release.1/dist/opencv.js';
+export const WARP_W = 252, WARP_H = 352; // carte redressée (proportions 63 × 88)
+
+/**
+ * OpenCV dans un worker en module (importScripts y est interdit) : le script est téléchargé puis exécuté comme un module
+ * CommonJS. Environ 10 Mo (3 Mo compressés) au premier usage, gardés en cache par le navigateur.
+ */
+export async function loadOpenCV(url = OPENCV_URL, fetchImpl = fetch) {
+  const res = await fetchImpl(url);
+  if (!res.ok) throw new Error(`OpenCV indisponible (HTTP ${res.status})`);
+  const module = { exports: {} };
+  new Function('module', 'exports', await res.text())(module, module.exports); // eslint-disable-line no-new-func
+  const cv = module.exports;
+  // Ne pas attendre `cv` lui-même : l'objet d'Emscripten a une méthode then qui se résout en lui-même (boucle sans fin).
+  if (!cv.Mat) await new Promise((resolve) => { cv.onRuntimeInitialized = resolve; });
+  return { cv };
+}
+
+/** Coins dans l'ordre haut-gauche, haut-droit, bas-droit, bas-gauche (repère de l'image). */
+function orderCorners(pts) {
+  const bySum = [...pts].sort((a, b) => (a.x + a.y) - (b.x + b.y));
+  const byDiff = [...pts].sort((a, b) => (a.x - a.y) - (b.x - b.y));
+  return [bySum[0], byDiff[3], bySum[3], byDiff[0]];
+}
+const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+
+/**
+ * La carte dans l'image RGBA : ses 4 coins [{ x, y }] (haut-gauche, haut-droit, bas-droit, bas-gauche), ou null.
+ * Bords (Canny) épaissis puis contours extérieurs ; on garde le plus grand quadrilatère convexe qui couvre de `minArea` à
+ * `maxArea` de l'image et dont les côtés ont à peu près les proportions d'une carte (dans un sens ou dans l'autre).
+ */
+export function findCard(cv, rgba, width, height, { minArea = 0.2, maxArea = 0.97, slack = 0.22 } = {}) {
+  const src = cv.matFromImageData({ data: rgba, width, height });
+  const gray = new cv.Mat(), edges = new cv.Mat(), contours = new cv.MatVector(), hierarchy = new cv.Mat();
+  const kernel = cv.getStructuringElement(cv.MORPH_RECT, new cv.Size(3, 3));
+  let best = null;
+  try {
+    cv.cvtColor(src, gray, cv.COLOR_RGBA2GRAY);
+    cv.GaussianBlur(gray, gray, new cv.Size(5, 5), 0);
+    cv.Canny(gray, edges, 40, 120);
+    cv.dilate(edges, edges, kernel);
+    cv.findContours(edges, contours, hierarchy, cv.RETR_EXTERNAL, cv.CHAIN_APPROX_SIMPLE);
+    const total = width * height;
+    for (let i = 0; i < contours.size(); i++) {
+      const c = contours.get(i);
+      const area = cv.contourArea(c);
+      if (area < minArea * total || area > maxArea * total || (best && area <= best.area)) { c.delete(); continue; }
+      const approx = new cv.Mat();
+      cv.approxPolyDP(c, approx, 0.03 * cv.arcLength(c, true), true);
+      let pts = null;
+      if (approx.rows === 4 && cv.isContourConvex(approx)) {
+        pts = Array.from({ length: 4 }, (_, k) => ({ x: approx.data32S[k * 2], y: approx.data32S[k * 2 + 1] }));
+      } else {
+        // contour presque rectangulaire mais coins arrondis ou un doigt dessus : son rectangle minimal, s'il le remplit bien
+        const box = cv.minAreaRect(c);
+        if (area / (box.size.width * box.size.height) > 0.85) pts = cv.RotatedRect.points(box).map((p) => ({ x: p.x, y: p.y }));
+      }
+      approx.delete();
+      c.delete();
+      if (!pts) continue;
+      const q = orderCorners(pts);
+      const w = (dist(q[0], q[1]) + dist(q[3], q[2])) / 2, h = (dist(q[0], q[3]) + dist(q[1], q[2])) / 2;
+      const ratio = Math.min(w, h) / Math.max(w, h);
+      if (Math.abs(ratio - CARD_RATIO) > slack) continue;
+      best = { area, corners: q };
+    }
+  } finally {
+    [src, gray, edges, contours, hierarchy, kernel].forEach((m) => m.delete());
+  }
+  return best?.corners ?? null;
+}
+
+/**
+ * Carte redressée (WARP_W × WARP_H, en portrait) à partir de ses coins. Une carte couchée (côté le plus long à
+ * l'horizontale) est mise en portrait d'un quart de tour ; elle peut alors être à l'endroit ou à l'envers.
+ */
+export function warpCard(cv, rgba, width, height, corners, { inset = 0.015 } = {}) {
+  // Le contour passe sur le bord des bords (épaissis) : coins rapprochés du centre, pour que la carte redressée commence
+  // dans son propre bord (uni, retiré ensuite par trimBorders comme sur les images du catalogue) et pas sur la table.
+  const cx = corners.reduce((t, p) => t + p.x, 0) / 4, cy = corners.reduce((t, p) => t + p.y, 0) / 4;
+  let q = corners.map((p) => ({ x: p.x + (cx - p.x) * inset * 2, y: p.y + (cy - p.y) * inset * 2 }));
+  const w = (dist(q[0], q[1]) + dist(q[3], q[2])) / 2, h = (dist(q[0], q[3]) + dist(q[1], q[2])) / 2;
+  if (w > h) q = [q[3], q[0], q[1], q[2]]; // couchée : le bord gauche devient le haut
+  const src = cv.matFromImageData({ data: rgba, width, height });
+  const from = cv.matFromArray(4, 1, cv.CV_32FC2, q.flatMap((p) => [p.x, p.y]));
+  const to = cv.matFromArray(4, 1, cv.CV_32FC2, [0, 0, WARP_W, 0, WARP_W, WARP_H, 0, WARP_H]);
+  const m = cv.getPerspectiveTransform(from, to);
+  const out = new cv.Mat();
+  try {
+    cv.warpPerspective(src, out, m, new cv.Size(WARP_W, WARP_H), cv.INTER_LINEAR, cv.BORDER_REPLICATE);
+    return { rgba: new Uint8ClampedArray(out.data), width: WARP_W, height: WARP_H };
+  } finally {
+    [src, from, to, m, out].forEach((x) => x.delete());
+  }
+}
+
+/**
+ * Reconnaissance par le contour : { hash, top, corners, upsideDown } ou null si aucune carte n'est trouvée. La carte
+ * redressée est comparée au catalogue à l'endroit et à l'envers ; le meilleur des deux est gardé.
+ */
+export function lookCard(cv, index, rgba, width, height) {
+  const corners = findCard(cv, rgba, width, height);
+  if (!corners) return null;
+  const card = warpCard(cv, rgba, width, height, corners);
+  let best = null;
+  for (const turn of [0, 2]) {
+    const img = turn ? rotateQuarter(card.rgba, card.width, card.height, 2) : card;
+    const hash = scanHash(img.rgba, img.width, img.height);
+    const top = nearest(index, hash, { limit: 8 });
+    if (!best || (top[0] && top[0].distance < best.top[0].distance)) best = { hash, top, corners, upsideDown: turn === 2 };
+  }
+  return best;
+}
+
+/** Sens approximatif d'une carte d'après ses coins (pour lire son numéro sur l'aperçu) : { turn, tilt }, voir POSES. */
+export function poseFromCorners(corners, upsideDown) {
+  const [tl, tr, , bl] = corners;
+  const w = dist(tl, tr), h = dist(tl, bl);
+  // bord qui devient le haut de la carte redressée : le haut, ou le bord gauche pour une carte couchée
+  const [a, b] = w > h ? [bl, tl] : [tl, tr];
+  const angle = (Math.atan2(b.y - a.y, b.x - a.x) * 180) / Math.PI; // 0 : carte droite ; −90 : couchée, haut à gauche
+  const turn = ((w > h ? 1 : 0) + (upsideDown ? 2 : 0)) % 4;
+  return { turn, tilt: Math.round(-(angle + (w > h ? 90 : 0))) || 0 };
+}
+
+/**
+ * Une image de l'aperçu : contour d'abord (si OpenCV est prêt), et s'il donne une carte acceptée par `rule`, rien d'autre.
+ * Sinon les découpages du cadre dans les différents sens (`search`, voir createPoseSearch), et le meilleur des deux.
+ * Renvoie { hash, top, pose, contour } (`contour` : coins de la carte trouvée, ou null).
+ */
+export function lookAny(cv, index, search, rgba, width, height, { rule, accept }) {
+  const card = cv ? lookCard(cv, index, rgba, width, height) : null;
+  if (card && accept(card.top, rule)) return { hash: card.hash, top: card.top, pose: poseFromCorners(card.corners, card.upsideDown), contour: card.corners };
+  const look = search.look(index, rgba, width, height);
+  if (card && card.top[0] && (!look.top[0] || card.top[0].distance < look.top[0].distance)) {
+    return { hash: card.hash, top: card.top, pose: poseFromCorners(card.corners, card.upsideDown), contour: card.corners };
+  }
+  return { ...look, contour: null };
+}

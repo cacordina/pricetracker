@@ -249,7 +249,7 @@ export async function render(root, { catalog, snapshot, store, param }) {
       const { hash, top, glare } = look;
       lastHash = hash;
       pose = look.pose;
-      if (diag) showDiag(top, look.ms, glare, pose, analyzer.threaded);
+      if (diag) showDiag(top, look.ms, glare, pose, analyzer.threaded ? (look.contour ? 'contour' : look.opencv ? 'cadre' : 'cadre, OpenCV en chargement') : 'sans worker');
       // Grand reflet sur la carte : en l'inclinant un peu, le reflet se déplace et l'image suivante passe.
       else if (!paused) pill.textContent = glare > GLARE_HINT ? 'Reflet sur la carte : inclinez-la un peu' : lastNumber ? pill.textContent : 'Recherche d’une carte…';
       // Numéro déjà lu : l'image n'a plus qu'à choisir parmi les cartes qui le portent, avec un seuil plus souple.
@@ -272,14 +272,14 @@ export async function render(root, { catalog, snapshot, store, param }) {
 
   // Mode diagnostic : distance de la carte la plus proche, écart avec la 5e, durée d'analyse et cadence.
   let frames = [];
-  function showDiag(top, ms, glare = 0, pose = UPRIGHT, threaded = false) {
+  function showDiag(top, ms, glare = 0, pose = UPRIGHT, how = '') {
     const now = performance.now();
     frames = [...frames.filter((t) => now - t < 2000), now];
     const d = top[0]?.distance ?? '—';
     const gap = top.length > 4 ? top[4].distance - top[0].distance : '—';
     const ok = acceptMatch(top, RULE) ? '✓' : '✗';
     const card = top[0] ? catalog.byId.get(top[0].id) : null;
-    pill.textContent = `${ok} d ${d}/${SCAN_MAX_DISTANCE} · écart ${gap}/${SCAN_MIN_GAP} · ${Math.round(ms)} ms · ${(frames.length / 2).toFixed(1)} img/s${threaded ? '' : ' (sans worker)'} · reflet ${Math.round(glare * 100)} % · ${poseName(pose)}${card ? ` · ${card.s} ${card.n}` : ''}`;
+    pill.textContent = `${ok} d ${d}/${SCAN_MAX_DISTANCE} · écart ${gap}/${SCAN_MIN_GAP} · ${Math.round(ms)} ms · ${(frames.length / 2).toFixed(1)} img/s · ${how} · reflet ${Math.round(glare * 100)} % · ${poseName(pose)}${card ? ` · ${card.s} ${card.n}` : ''}`;
   }
 
   const cardsOf = (ids) => ids.map((id) => catalog.byId.get(id)).filter(Boolean);
