@@ -133,6 +133,49 @@ export function cropRGBA(rgba, width, height, { x = 0, y = 0, w = 1, h = 1 }) {
 }
 
 /**
+ * Image RGBA tournée de `turns` quarts de tour dans le sens des aiguilles d'une montre (0 à 3) : { rgba, width, height }.
+ * Exact (aucun pixel recalculé) : une carte posée à l'envers ou de côté redevient droite.
+ */
+export function rotateQuarter(rgba, width, height, turns) {
+  const t = ((turns % 4) + 4) % 4;
+  if (!t) return { rgba, width, height };
+  const w = t % 2 ? height : width;
+  const out = new Uint8ClampedArray(width * height * 4);
+  const src = new Uint32Array(rgba.buffer, rgba.byteOffset, width * height);
+  const dst = new Uint32Array(out.buffer);
+  for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
+    const v = src[y * width + x];
+    if (t === 1) dst[x * w + (height - 1 - y)] = v;
+    else if (t === 2) dst[(height - 1 - y) * w + (width - 1 - x)] = v;
+    else dst[(width - 1 - x) * w + y] = v;
+  }
+  return { rgba: out, width: w, height: t % 2 ? width : height };
+}
+
+/**
+ * Image RGBA tournée de `degrees` (sens des aiguilles d'une montre) autour de son centre, aux mêmes dimensions ; les
+ * coins découverts sont transparents (du fond pour trimBorders). Pour redresser une carte posée de travers.
+ */
+export function tiltRGBA(rgba, width, height, degrees) {
+  if (!degrees) return { rgba, width, height };
+  const a = (degrees * Math.PI) / 180, cos = Math.cos(a), sin = Math.sin(a);
+  const cx = (width - 1) / 2, cy = (height - 1) / 2;
+  const out = new Uint8ClampedArray(width * height * 4);
+  const src = new Uint32Array(rgba.buffer, rgba.byteOffset, width * height);
+  const dst = new Uint32Array(out.buffer);
+  for (let y = 0; y < height; y++) {
+    const dy = y - cy;
+    for (let x = 0; x < width; x++) {
+      const dx = x - cx;
+      // pixel source : le point d'arrivée tourné en sens inverse
+      const sx = Math.round(cx + dx * cos + dy * sin), sy = Math.round(cy - dx * sin + dy * cos);
+      if (sx >= 0 && sy >= 0 && sx < width && sy < height) dst[y * width + x] = src[sy * width + sx];
+    }
+  }
+  return { rgba: out, width, height };
+}
+
+/**
  * Contenu de la carte dans une image qui en montre plus ou moins (fond de table, marge blanche, bord de la carte) :
  * rectangle en fractions. Une passe retire les bandes uniformes du pourtour : leur couleur est la moyenne du pourtour,
  * et une ligne (ou colonne) est gardée dès que plus de la moitié de ses pixels s'en écartent nettement. Plusieurs

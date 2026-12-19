@@ -123,3 +123,17 @@ test('reflets : la tache blanche est bouchée avec la couleur de la zone', async
   // Sans reflet : image inchangée.
   assert.equal(maskGlare(a.px, a.w, a.h).rgba, a.px);
 });
+
+test('quart de tour exact, inclinaison de 90° identique au quart de tour', async () => {
+  const { rotateQuarter, tiltRGBA } = await import('../site/lib/fingerprint.js');
+  const px = new Uint8ClampedArray(3 * 2 * 4);
+  for (let i = 0; i < 6; i++) { px[i * 4] = i + 1; px[i * 4 + 3] = 255; }
+  const reds = (r) => Array.from({ length: r.width * r.height }, (_, i) => r.rgba[i * 4]);
+  // 1 2 3 / 4 5 6, tourné d'un quart de tour (sens horaire) : 4 1 / 5 2 / 6 3
+  assert.deepEqual(reds(rotateQuarter(px, 3, 2, 1)), [4, 1, 5, 2, 6, 3]);
+  assert.deepEqual(reds(rotateQuarter(px, 3, 2, 2)), [6, 5, 4, 3, 2, 1]);
+  assert.deepEqual(reds(rotateQuarter(px, 3, 2, 3)), [3, 6, 2, 5, 1, 4]);
+  const sq = new Uint8ClampedArray(9 * 4);
+  for (let i = 0; i < 9; i++) { sq[i * 4] = i + 1; sq[i * 4 + 3] = 255; }
+  assert.deepEqual(reds(tiltRGBA(sq, 3, 3, 90)), reds(rotateQuarter(sq, 3, 3, 1)));
+});

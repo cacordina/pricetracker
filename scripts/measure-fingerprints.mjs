@@ -9,7 +9,7 @@ import { readFile, writeFile, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 import { scanHash, nearest, RECORD, SCAN_BYTES, SCAN_BITS, SCAN_MAX_DISTANCE, SCAN_MIN_GAP } from '../site/lib/fingerprint.js';
-import { acceptMatch, lookFrame } from '../site/lib/scan.js';
+import { acceptMatch, lookFrame, createPoseSearch } from '../site/lib/scan.js';
 import { decode } from './build-fingerprints.mjs';
 import { degradations } from './lib/degrade.mjs';
 
@@ -209,13 +209,18 @@ function glareSvg(w, h) {
   }).join('');
   return Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}"><defs><radialGradient id="g"><stop offset="0" stop-color="#fff" stop-opacity="1"/><stop offset="0.6" stop-color="#fff" stop-opacity="0.95"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></radialGradient></defs>${spots}</svg>`);
 }
-async function scene(buf, { glare = false } = {}) {
-  const scale = 0.7 + rnd() * 0.16, angle = (rnd() - 0.5) * 10;
-  const cw = Math.round(FW * scale), chh = Math.round(cw * 88 / 63);
+// `turn` : carte tournée de quarts de tour (2 : à l'envers ; 1 : couchée, alors à la largeur du cadre) ; `angle` : inclinaison
+// en degrés (par défaut entre −5 et +5).
+async function scene(buf, { glare = false, turn = 0, angle = null } = {}) {
+  const scale = 0.7 + rnd() * 0.16;
+  angle ??= (rnd() - 0.5) * 10;
+  const cw = Math.round(FW * scale * (turn % 2 ? 63 / 88 : 1)), chh = Math.round(cw * 88 / 63);
   let cardImg = sharp(buf).resize(cw, chh, { fit: 'fill' });
   if (glare) cardImg = sharp(await cardImg.png().toBuffer()).composite([{ input: glareSvg(cw, chh) }]);
-  const card = await sharp(await cardImg.png().toBuffer()).rotate(angle, { background: { r: 0, g: 0, b: 0, alpha: 0 } }).png().toBuffer();
-  const m = await sharp(card).metadata();
+  let card = await sharp(await cardImg.png().toBuffer()).rotate(turn * 90 + angle, { background: { r: 0, g: 0, b: 0, alpha: 0 } }).png().toBuffer();
+  let m = await sharp(card).metadata();
+  // très penchée, la carte peut déborder de l'aperçu : réduite pour y tenir
+  if (m.width > FW || m.height > FH) { card = await sharp(card).resize(FW, FH, { fit: 'inside' }).png().toBuffer(); m = await sharp(card).metadata(); }
   const left = Math.round((FW - m.width) / 2 + (rnd() - 0.5) * FW * 0.04), top = Math.round((FH - m.height) / 2 + (rnd() - 0.5) * FH * 0.04);
   let img = (await texture()).composite([{ input: card, left: Math.max(0, left), top: Math.max(0, top) }]);
   img = sharp(await img.png().toBuffer()).modulate({ brightness: 0.75 + rnd() * 0.45 });
@@ -290,5 +295,56 @@ lines.push('## Reflets', '',
   `Scènes caméra avec reflets (${glarePos.length}) et sans (${plainPos.length}) ; scènes sans carte : ${glareNeg.length}. reconnues : acceptée et bonne carte parmi les 3.`, '',
   '| règle | reflets neutralisés | reconnues avec reflets | en tête avec reflets | reconnues sans reflet | table seule | produit scellé |', '|---|---|---:|---:|---:|---:|---:|',
   ...glareRows.map((g) => `| ≤ ${g.rule.maxDistance}, écart ≥ ${g.rule.minGap} | ${g.mode === 'on' ? 'oui' : 'non'} | ${pct(g.glare)} | ${pct(g.top1)} | ${pct(g.plain)} | ${pct(g.table)} | ${pct(g.box)} |`), '');
+// ---------- Sens de la carte ----------
+// Cartes posées droites (±5°), penchées (8 à 15°), à l'envers ou couchées ; analyse sans recherche du sens (comme avant)
+// et avec (createPoseSearch, 4 images successives de la même scène, comme sur le téléphone). Scènes sans carte : fausses
+// reconnaissances avec recherche du sens (plus de sens essayés, plus de risques).
+const RULE = { maxDistance: SCAN_MAX_DISTANCE, minGap: SCAN_MIN_GAP };
+const SITUATIONS = [
+  { name: 'droite (±5°)', opts: () => ({}) },
+  { name: 'penchée (8 à 15°)', opts: () => ({ angle: (rnd() < 0.5 ? -1 : 1) * (8 + rnd() * 7) }) },
+  { name: 'à l’envers', opts: () => ({ turn: 2 }) },
+  { name: 'couchée', opts: () => ({ turn: rnd() < 0.5 ? 1 : 3 }) },
+];
+const raw = async (img) => decode(sharp, await img.png().toBuffer());
+const poseRows = [];
+const timing = { plain: [], search: [] };
+for (const sit of SITUATIONS) {
+  const res = { plain: [], search: [] };
+  for (const r of sample.slice(0, 300)) {
+    const f = await raw(await scene(await readFile(join(values.cache, fileOf(r.id))), sit.opts()));
+    let t = performance.now();
+    res.plain.push({ id: r.id, top: lookFrame(index, f.rgba, f.width, f.height).top });
+    timing.plain.push(performance.now() - t);
+    const search = createPoseSearch();
+    let top = [];
+    for (let k = 0; k < 4; k++) { t = performance.now(); top = search.look(index, f.rgba, f.width, f.height).top; timing.search.push(performance.now() - t); }
+    res.search.push({ id: r.id, top });
+  }
+  const rate = (list) => ({
+    top1: list.filter((q) => q.top[0]?.id === q.id).length / list.length,
+    ok: list.filter((q) => acceptMatch(q.top, RULE) && q.top.slice(0, 3).some((x) => x.id === q.id)).length / list.length,
+  });
+  poseRows.push({ name: sit.name, plain: rate(res.plain), search: rate(res.search) });
+}
+const poseNeg = [];
+for (let k = 0; k < 150; k++) poseNeg.push(await raw(await texture()));
+for (const box of boxes) {
+  try { poseNeg.push(await raw(await scene(await readFile(join(values.cache, `box-${box}.jpg`)), { turn: Math.floor(rnd() * 4) }))); } catch { /* absente */ }
+}
+const negRate = (fn) => poseNeg.filter(fn).length / poseNeg.length;
+const fpPlain = negRate((f) => acceptMatch(lookFrame(index, f.rgba, f.width, f.height).top, RULE));
+const fpSearch = negRate((f) => {
+  const search = createPoseSearch();
+  return Array.from({ length: 4 }, () => search.look(index, f.rgba, f.width, f.height).top).some((top) => acceptMatch(top, RULE));
+});
+const mean = (xs) => xs.reduce((a, b) => a + b, 0) / xs.length;
+lines.push('## Sens de la carte', '',
+  `300 cartes par situation, scènes caméra. reconnues : acceptée (distance ≤ ${SCAN_MAX_DISTANCE}, écart ≥ ${SCAN_MIN_GAP}) et bonne carte parmi les 3. Avec recherche du sens : 4 images successives.`, '',
+  '| situation | en tête sans | reconnues sans | en tête avec | reconnues avec |', '|---|---:|---:|---:|---:|',
+  ...poseRows.map((r) => `| ${r.name} | ${pct(r.plain.top1)} | ${pct(r.plain.ok)} | ${pct(r.search.top1)} | ${pct(r.search.ok)} |`), '',
+  `Scènes sans carte (${poseNeg.length}) faussement acceptées : ${pct(fpPlain)} sans recherche du sens, ${pct(fpSearch)} avec (sur l'une des 4 images).`,
+  `Durée d'analyse d'une image (sur le serveur de mesure) : ${mean(timing.plain).toFixed(1)} ms sans, ${mean(timing.search).toFixed(1)} ms avec.`, '');
+console.log(`sens de la carte : ${((Date.now() - t0) / 1000).toFixed(0)} s`);
 await writeFile(join(values.out, 'measure.md'), lines.join('\n'));
 console.log(lines.join('\n'));
