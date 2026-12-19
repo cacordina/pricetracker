@@ -135,6 +135,7 @@ export async function render(root, { catalog, snapshot, store, param }) {
       <svg class="scan-outline" id="outline" aria-hidden="true" preserveAspectRatio="none" hidden><polygon></polygon></svg>
       <div class="scan-pill" id="pill" aria-live="polite">Démarrage de la caméra…</div>
       <button type="button" class="scan-torch" id="torch" hidden aria-pressed="false">Lampe</button>
+      <button type="button" class="scan-torch scan-zoom" id="zoom" hidden aria-pressed="false">Zoom ×2</button>
       <div class="scan-toast" id="toast" hidden></div>
     </div>
     <div id="result"></div>
@@ -145,6 +146,7 @@ export async function render(root, { catalog, snapshot, store, param }) {
   const pill = root.querySelector('#pill');
   const toast = root.querySelector('#toast');
   const torch = root.querySelector('#torch');
+  const zoomBtn = root.querySelector('#zoom');
   const resultBox = root.querySelector('#result');
   const outline = root.querySelector('#outline');
 
@@ -208,6 +210,25 @@ export async function render(root, { catalog, snapshot, store, param }) {
       // Mise au point continue quand l'appareil la propose : une carte approchée de près reste nette (image floue :
       // empreinte trop éloignée pour être reconnue).
       if (track.getCapabilities?.().focusMode?.includes('continuous')) track.applyConstraints({ advanced: [{ focusMode: 'continuous' }] }).catch(() => {});
+      // Zoom ×2 (activé par défaut quand l'appareil le propose) : la carte remplit le cadre avec le téléphone tenu deux
+      // fois plus loin, au-delà de la distance minimale de mise au point, là où l'image reste nette. La caméra filme en
+      // 1080p et l'analyse se fait sur 375 px : le zoom numérique ne fait rien perdre.
+      const zoomCap = track.getCapabilities?.().zoom;
+      if (zoomCap && zoomCap.max >= 1.5) {
+        const level = Math.min(2, zoomCap.max);
+        const setZoom = async (on) => {
+          try {
+            await track.applyConstraints({ advanced: [{ zoom: on ? level : Math.max(1, zoomCap.min ?? 1) }] });
+            zoomBtn.setAttribute('aria-pressed', String(on));
+            zoomBtn.classList.toggle('on', on);
+            localStorage.setItem('scanZoom', on ? '1' : '0');
+          } catch { zoomBtn.hidden = true; }
+        };
+        zoomBtn.textContent = `Zoom ×${Math.round(level * 10) / 10}`;
+        zoomBtn.hidden = false;
+        zoomBtn.onclick = () => setZoom(zoomBtn.getAttribute('aria-pressed') !== 'true');
+        setZoom(localStorage.getItem('scanZoom') !== '0');
+      }
       if (track.getCapabilities?.().torch) {
         torch.hidden = false;
         torch.onclick = async () => {

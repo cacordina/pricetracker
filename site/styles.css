@@ -295,6 +295,7 @@ p .link, .muted .link { text-decoration: underline; text-underline-offset: 3px; 
   position: absolute; right: 10px; bottom: 10px; border: 1px solid #ffffff66; background: #0f1226d9; color: #fff;
   border-radius: 99px; padding: 7px 13px; font-size: 13px; font-weight: 700; cursor: pointer;
 }
+.scan-zoom { right: auto; left: 10px; }
 .scan-torch.on { background: var(--gold); color: var(--on-gold); border-color: var(--gold); }
 .scan-toast { position: absolute; left: 8px; right: 8px; top: 48px; background: #5bd6a8; color: #06281a; font-weight: 700; border-radius: 10px; padding: 9px 12px; font-size: 14px; text-align: center; }
 
