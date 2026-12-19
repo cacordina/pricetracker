@@ -278,3 +278,24 @@ test('analyse des images : sans worker (Node), même résultat que la recherche 
   assert.equal(r.pose.turn, 2);
   assert.equal(typeof r.glare, 'number');
 });
+test('acceptation : seconde règle, plus loin mais nettement détachée', async () => {
+  const { acceptMatch } = await import('../site/lib/scan.js');
+  const top = (d, gap) => [{ id: 1, distance: d }, { id: 2, distance: d + 2 }, { id: 3, distance: d + 3 }, { id: 4, distance: d + 4 }, { id: 5, distance: d + gap }];
+  const rule = { maxDistance: 70, minGap: 12, wide: { maxDistance: 100, minGap: 24 } };
+  assert.equal(acceptMatch(top(74, 31), rule), true);   // carte brillante sous pochette, photo réelle
+  assert.equal(acceptMatch(top(74, 31), { maxDistance: 70, minGap: 12 }), false);
+  assert.equal(acceptMatch(top(96, 5), rule), false);   // image floue : rien ne se détache
+  assert.equal(acceptMatch(top(60, 14), rule), true);
+  assert.equal(acceptMatch(top(101, 40), rule), false);
+});
+test('reconnaissance par l’image : carte nette sur deux images de suite, sans attendre la troisième', async () => {
+  const { createImageTracker } = await import('../site/lib/scan.js');
+  const top = (id, d, gap) => [{ id, distance: d }, { id: id + 1, distance: d + 2 }, { id: id + 2, distance: d + 3 }, { id: id + 3, distance: d + 4 }, { id: id + 4, distance: d + gap }];
+  const t = createImageTracker({ maxDistance: 70, minGap: 12, fast: { maxDistance: 55, minGap: 20 } });
+  assert.equal(t.push(top(10, 40, 30)), null);
+  assert.deepEqual(t.push(top(10, 42, 30))?.ids.slice(0, 1), [10]);
+  const slow = createImageTracker({ maxDistance: 70, minGap: 12, fast: { maxDistance: 55, minGap: 20 } });
+  assert.equal(slow.push(top(10, 65, 14)), null);
+  assert.equal(slow.push(top(10, 65, 14)), null);           // pas assez nette : la règle 3 sur 5 s'applique
+  assert.ok(slow.push(top(10, 65, 14)));
+});

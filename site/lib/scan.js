@@ -151,20 +151,25 @@ export function createTracker({ missesToReset = 3 } = {}) {
  * les suivantes de la dernière image (les autres possibilités). Sinon null. Une carte signalée ne l'est plus tant
  * qu'elle reste en tête ; reset() pour la carte suivante.
  */
-export function createImageTracker({ frames = 5, need = 3, ...rule }) {
+export function createImageTracker({ frames = 5, need = 3, fast = null, ...rule }) {
   let recent = [];
+  let lastFast = null; // carte nettement reconnue sur l'image précédente (règle `fast`)
   let reported = null;
   return {
     push(top) {
       const first = acceptMatch(top, rule) ? top[0].id : null;
+      const sure = fast && first !== null && acceptMatch(top, fast) ? first : null;
+      const twice = sure !== null && sure === lastFast;
+      lastFast = sure;
       recent = [...recent, first].slice(-frames);
       if (first === null) { if (recent.every((id) => id === null)) reported = null; return null; }
       if (first === reported) return null;
-      if (recent.filter((id) => id === first).length < need) return null;
+      // Carte nette (règle `fast`, plus stricte) sur deux images de suite : reconnue sans attendre la troisième.
+      if (!twice && recent.filter((id) => id === first).length < need) return null;
       reported = first;
       return { ids: [first, ...top.map((r) => r.id).filter((id) => id !== first)] };
     },
-    reset() { recent = []; reported = null; },
+    reset() { recent = []; lastFast = null; reported = null; },
   };
 }
 
@@ -174,10 +179,14 @@ export function createImageTracker({ frames = 5, need = 3, ...rule }) {
  * rééditions de la même illustration sont toujours à égalité). Devant une table ou un objet, toutes les cartes du
  * catalogue sont à peu près aussi loin : rien ne se détache.
  */
-export function acceptMatch(top, { maxDistance, minGap = 0, gapRank = 4 }) {
-  if (!top.length || top[0].distance > maxDistance) return false;
+export function acceptMatch(top, { maxDistance, minGap = 0, gapRank = 4, wide = null }) {
+  if (!top.length) return false;
   const ref = top[Math.min(gapRank, top.length - 1)];
-  return top.length === 1 || ref.distance - top[0].distance >= minGap;
+  const gap = top.length === 1 ? Infinity : ref.distance - top[0].distance;
+  if (top[0].distance <= maxDistance && gap >= minGap) return true;
+  // Seconde règle : plus loin, mais qui se détache encore plus nettement (photo réelle d'une carte brillante ou sous
+  // pochette, plus éloignée de l'image du catalogue que les photos simulées).
+  return !!wide && top[0].distance <= wide.maxDistance && gap >= wide.minGap;
 }
 
 /** Ordre des propositions : celles dont le numéro a été lu (OCR) passent devant, sans changer l'ordre sinon. */

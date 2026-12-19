@@ -10,7 +10,7 @@ import {
   parseScan, mergeScans, pushToPile, pileTotal, createTracker, createEvidence, createImageTracker, preferRead, acceptMatch, checkWithNumber, lookRect, sideways, poseName, GUIDE, POSES, UPRIGHT,
 } from '../lib/scan.js';
 import { prepare, readCardPasses, PASSES } from '../lib/ocr.js';
-import { nearest, SCAN_MAX_DISTANCE, SCAN_MIN_GAP, SCAN_MAX_DISTANCE_WITH_NUMBER } from '../lib/fingerprint.js';
+import { nearest, SCAN_MAX_DISTANCE, SCAN_MIN_GAP, SCAN_MAX_DISTANCE_WITH_NUMBER, SCAN_FAST, SCAN_RULE } from '../lib/fingerprint.js';
 import { loadFingerprints } from '../lib/data.js';
 import { createAnalyzer } from '../lib/analyzer.js';
 import { displayName, priceOf } from '../lib/model.js';
@@ -39,17 +39,33 @@ function savePile(pile) {
   try { localStorage.setItem(PILE_KEY, JSON.stringify(pile)); } catch { /* stockage bloqué : la pile vit le temps de l'écran */ }
 }
 
-/**
- * Recadre la source aux proportions d'une carte (comme l'aperçu à l'écran), puis à `rect` (fractions de cet aperçu,
- * par exemple le cadre de visée), et renvoie un canvas, réduit à `width`.
- */
-function frameCanvas(source, width = null, rect = null, ratio = CARD_RATIO, reuse = null) {
+/** Partie centrale de la source aux proportions `ratio` (celle que montre l'aperçu à l'écran), en pixels. */
+function cropBox(source, ratio = CARD_RATIO) {
   const sw = source.videoWidth || source.naturalWidth || source.width;
   const sh = source.videoHeight || source.naturalHeight || source.height;
   let w = sw;
   let h = Math.round(sw / ratio);
   if (h > sh) { h = sh; w = Math.round(sh * ratio); }
-  let x = (sw - w) / 2, y = (sh - h) / 2;
+  return { x: (sw - w) / 2, y: (sh - h) / 2, w, h };
+}
+
+/**
+ * Image de l'aperçu réduite par le navigateur (createImageBitmap), sans passer par un canvas du fil principal : lue
+ * ensuite dans le worker. Plus légère que grabFrame, surtout sur iPhone.
+ */
+function grabBitmap(video) {
+  const { x, y, w, h } = cropBox(video);
+  return createImageBitmap(video, Math.round(x), Math.round(y), w, h, {
+    resizeWidth: FRAME_WIDTH, resizeHeight: Math.round(FRAME_WIDTH / CARD_RATIO), resizeQuality: 'medium',
+  });
+}
+
+/**
+ * Recadre la source aux proportions d'une carte (comme l'aperçu à l'écran), puis à `rect` (fractions de cet aperçu,
+ * par exemple le cadre de visée), et renvoie un canvas, réduit à `width`.
+ */
+function frameCanvas(source, width = null, rect = null, ratio = CARD_RATIO, reuse = null) {
+  let { x, y, w, h } = cropBox(source, ratio);
   if (rect) { x += rect.x * w; y += rect.y * h; w = Math.round(rect.w * w); h = Math.round(rect.h * h); }
   const scale = width && width < w ? width / w : 1;
   const canvas = reuse ?? document.createElement('canvas');
@@ -115,6 +131,7 @@ export async function render(root, { catalog, snapshot, store, param }) {
     <div class="scan-frame" id="frame">
       <video id="video" playsinline muted></video>
       <div class="scan-guide" aria-hidden="true"><i></i><i></i><i></i><i></i><div class="scan-zone"></div></div>
+      <svg class="scan-outline" id="outline" aria-hidden="true" preserveAspectRatio="none" hidden><polygon></polygon></svg>
       <div class="scan-pill" id="pill" aria-live="polite">Démarrage de la caméra…</div>
       <button type="button" class="scan-torch" id="torch" hidden aria-pressed="false">Lampe</button>
       <div class="scan-toast" id="toast" hidden></div>
@@ -128,11 +145,13 @@ export async function render(root, { catalog, snapshot, store, param }) {
   const toast = root.querySelector('#toast');
   const torch = root.querySelector('#torch');
   const resultBox = root.querySelector('#result');
+  const outline = root.querySelector('#outline');
 
   const tracker = createTracker();
   const evidence = createEvidence(catalog); // cumule ce qui est lu d'une image à l'autre
-  const RULE = { maxDistance: SCAN_MAX_DISTANCE, minGap: SCAN_MIN_GAP };
-  const imageTracker = createImageTracker(RULE);
+  const RULE = SCAN_RULE;
+  const imageTracker = createImageTracker({ ...RULE, fast: SCAN_FAST });
+  let useBitmaps = typeof createImageBitmap === 'function'; // capture par ImageBitmap (repli sur un canvas si elle échoue)
   let analyzer = null; // reconnaissance par l'image, dans un worker si possible (voir analyzer.js)
   let pose = UPRIGHT; // sens de la carte dans le cadre trouvé par l'image (droite, à l'envers, de côté, de travers)
   let index = null; // empreintes du catalogue
@@ -183,6 +202,9 @@ export async function render(root, { catalog, snapshot, store, param }) {
       video.srcObject = stream;
       await video.play();
       const track = stream.getVideoTracks()[0];
+      // Mise au point continue quand l'appareil la propose : une carte approchée de près reste nette (image floue :
+      // empreinte trop éloignée pour être reconnue).
+      if (track.getCapabilities?.().focusMode?.includes('continuous')) track.applyConstraints({ advanced: [{ focusMode: 'continuous' }] }).catch(() => {});
       if (track.getCapabilities?.().torch) {
         torch.hidden = false;
         torch.onclick = async () => {
@@ -242,14 +264,25 @@ export async function render(root, { catalog, snapshot, store, param }) {
     if (!index) return; // empreintes pas encore publiées : le texte seul
     if (paused || document.hidden || !stream || video.readyState < 2) return wait(300);
     try {
-      const frameRgba = grabFrame(video);
-      const look = await analyzer.look(frameRgba.rgba, frameRgba.width, frameRgba.height);
+      const t0 = performance.now();
+      let look, grabMs;
+      if (useBitmaps && analyzer.bitmaps) {
+        let bitmap;
+        try { bitmap = await grabBitmap(video); } catch { useBitmaps = false; return wait(0); }
+        grabMs = performance.now() - t0;
+        look = await analyzer.lookBitmap(bitmap);
+      } else {
+        const frameRgba = grabFrame(video);
+        grabMs = performance.now() - t0;
+        look = await analyzer.look(frameRgba.rgba, frameRgba.width, frameRgba.height);
+      }
       if (!alive) return;
       if (paused) return wait(300);
       const { hash, top, glare } = look;
       lastHash = hash;
       pose = look.pose;
-      if (diag) showDiag(top, look.ms, glare, pose, analyzer.threaded ? (look.contour ? 'contour' : look.opencv ? 'cadre' : 'cadre, OpenCV en chargement') : 'sans worker');
+      drawOutline(look, acceptMatch(top, RULE));
+      if (diag) showDiag(top, look, grabMs, performance.now() - t0);
       // Grand reflet sur la carte : en l'inclinant un peu, le reflet se déplace et l'image suivante passe.
       else if (!paused) pill.textContent = glare > GLARE_HINT ? 'Reflet sur la carte : inclinez-la un peu' : lastNumber ? pill.textContent : 'Recherche d’une carte…';
       // Numéro déjà lu : l'image n'a plus qu'à choisir parmi les cartes qui le portent, avec un seuil plus souple.
@@ -272,14 +305,26 @@ export async function render(root, { catalog, snapshot, store, param }) {
 
   // Mode diagnostic : distance de la carte la plus proche, écart avec la 5e, durée d'analyse et cadence.
   let frames = [];
-  function showDiag(top, ms, glare = 0, pose = UPRIGHT, how = '') {
+  /** Contour de la carte trouvée par OpenCV, dessiné sur l'aperçu (vert : carte reconnue sur cette image). */
+  function drawOutline(look, accepted) {
+    if (!look.contour) { outline.hidden = true; return; }
+    outline.setAttribute('viewBox', `0 0 ${look.width} ${look.height}`);
+    outline.firstElementChild.setAttribute('points', look.contour.map((p) => `${p.x},${p.y}`).join(' '));
+    outline.classList.toggle('ok', accepted);
+    outline.hidden = false;
+  }
+
+  function showDiag(top, look, grabMs, totalMs) {
+    const { glare = 0, pose = UPRIGHT } = look;
+    const ms = look.ms;
+    const how = !analyzer.threaded ? 'sans worker' : `${look.contour ? 'contour' : 'cadre'} · OpenCV ${look.opencv}${look.cvMs ? ` (${(look.cvMs / 1000).toFixed(1)} s)` : ''} · capture ${useBitmaps && analyzer.bitmaps ? 'bitmap' : 'canvas'} ${Math.round(grabMs)} ms · total ${Math.round(totalMs)} ms`;
     const now = performance.now();
     frames = [...frames.filter((t) => now - t < 2000), now];
     const d = top[0]?.distance ?? '—';
     const gap = top.length > 4 ? top[4].distance - top[0].distance : '—';
     const ok = acceptMatch(top, RULE) ? '✓' : '✗';
     const card = top[0] ? catalog.byId.get(top[0].id) : null;
-    pill.textContent = `${ok} d ${d}/${SCAN_MAX_DISTANCE} · écart ${gap}/${SCAN_MIN_GAP} · ${Math.round(ms)} ms · ${(frames.length / 2).toFixed(1)} img/s · ${how} · reflet ${Math.round(glare * 100)} % · ${poseName(pose)}${card ? ` · ${card.s} ${card.n}` : ''}`;
+    pill.textContent = `${ok} d ${d}/${SCAN_MAX_DISTANCE} (${SCAN_RULE.wide.maxDistance}) · écart ${gap}/${SCAN_MIN_GAP} (${SCAN_RULE.wide.minGap}) · analyse ${Math.round(ms)} ms · ${(frames.length / 2).toFixed(1)} img/s · ${how} · reflet ${Math.round(glare * 100)} % · ${poseName(pose)}${card ? ` · ${card.s} ${card.n}` : ''}`;
   }
 
   const cardsOf = (ids) => ids.map((id) => catalog.byId.get(id)).filter(Boolean);
@@ -337,6 +382,7 @@ export async function render(root, { catalog, snapshot, store, param }) {
 
   function resume() {
     current = null;
+    outline.hidden = true;
     resetReading();
     frame.classList.remove('hit');
     paused = false;
@@ -372,6 +418,7 @@ export async function render(root, { catalog, snapshot, store, param }) {
     if (!alive || prefs.mode !== 'burst') return;
     resetReading();
     frame.classList.remove('hit');
+    outline.hidden = true;
     paused = false;
     if (stream) video.play().catch(() => {});
     pill.textContent = stream ? 'Carte suivante…' : pill.textContent;
