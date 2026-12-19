@@ -30,6 +30,10 @@ on:
         description: 'Comparer un réseau de neurones (MobileNet) à l''empreinte (environ 20 minutes)'
         type: boolean
         default: false
+      cardcorpus:
+        description: 'Comparer le modèle de CardCorpus (entraîné sur les cartes) à l''empreinte (environ 30 minutes)'
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -83,6 +87,22 @@ jobs:
           (cd node_modules/@tensorflow/tfjs-node && PATH="$PWD/../../.bin:$PATH" node scripts/install.js)
           node scripts/experiment-embeddings.mjs --data data --cache .images --out out --sample 400
           cat out/embeddings.md >> "$GITHUB_STEP_SUMMARY"
+      - name: Cartes abîmées pour l'essai CardCorpus
+        if: inputs.cardcorpus
+        run: node scripts/dump-degraded.mjs --data data --cache .images --out out/degraded --sample 400
+      - uses: actions/setup-python@v6
+        if: inputs.cardcorpus
+        with:
+          python-version: '3.12'
+      - name: Comparer le modèle CardCorpus à l'empreinte
+        if: inputs.cardcorpus
+        run: |
+          # PyTorch pour processeur d'abord (sinon pip prend la version pour carte graphique, plusieurs Go)
+          pip install -q torch torchvision --index-url https://download.pytorch.org/whl/cpu
+          pip install -q "cardcorpus-scanner @ git+https://github.com/cardcorpus/pokemon-card-scanner"
+          python scripts/experiment-cardcorpus.py --cache .images --degraded out/degraded --out out
+          cat out/cardcorpus.md >> "$GITHUB_STEP_SUMMARY"
+          rm -rf out/degraded
       - uses: actions/upload-artifact@v7
         with:
           name: fingerprints
