@@ -69,6 +69,11 @@ jobs:
         run: |
           node scripts/experiment-fingerprints.mjs --data data --cache .images --out out --sample 600
           cat out/experiment.md >> "$GITHUB_STEP_SUMMARY"
+      # tfjs-node 4.22 ne fonctionne pas avec Node 24 (util.isNullOrUndefined retiré).
+      - uses: actions/setup-node@v7
+        if: inputs.embeddings
+        with:
+          node-version: 20
       - name: Comparer MobileNet à l'empreinte
         if: inputs.embeddings
         run: |
