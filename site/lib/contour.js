@@ -56,7 +56,10 @@ function median(bytes) {
  * candidat emboîté. Plusieurs sont essayés : un rectangle intérieur de la carte (illustration et texte) peut avoir les
  * proportions d'une carte quand ses vrais bords se fondent dans le fond ; c'est l'empreinte qui départage.
  */
-export function findCards(cv, rgba, width, height, { limit = 3, minArea = 0.08, maxArea = 0.97, slack = 0.2, nested = 0.72, zone = { x: 0.1, y: 0.1, w: 0.8, h: 0.8 } } = {}) {
+export function findCards(cv, rgba, width, height, {
+  limit = 3, minArea = 0.08, maxArea = 0.97, slack = 0.2, nested = 0.72, zone = { x: 0.1, y: 0.1, w: 0.8, h: 0.8 },
+  retr = 'list', canny = 'auto', fill = 0.85,
+} = {}) {
   const src = cv.matFromImageData({ data: rgba, width, height });
   const gray = new cv.Mat(), edges = new cv.Mat(), contours = new cv.MatVector(), hierarchy = new cv.Mat();
   const kernel = cv.getStructuringElement(cv.MORPH_RECT, new cv.Size(3, 3));
@@ -65,10 +68,14 @@ export function findCards(cv, rgba, width, height, { limit = 3, minArea = 0.08, 
     cv.cvtColor(src, gray, cv.COLOR_RGBA2GRAY);
     cv.GaussianBlur(gray, gray, new cv.Size(5, 5), 0);
     // seuils réglés sur l'image (médiane des gris) : une carte sur un fond peu contrasté garde des bords nets
-    const med = median(gray.data);
-    cv.Canny(gray, edges, Math.max(10, 0.66 * med), Math.min(255, Math.max(40, 1.33 * med)));
+    if (canny === 'auto') {
+      const med = median(gray.data);
+      cv.Canny(gray, edges, Math.max(10, 0.66 * med), Math.min(255, Math.max(40, 1.33 * med)));
+    } else {
+      cv.Canny(gray, edges, canny[0], canny[1]);
+    }
     cv.dilate(edges, edges, kernel);
-    cv.findContours(edges, contours, hierarchy, cv.RETR_LIST, cv.CHAIN_APPROX_SIMPLE);
+    cv.findContours(edges, contours, hierarchy, retr === 'list' ? cv.RETR_LIST : cv.RETR_EXTERNAL, cv.CHAIN_APPROX_SIMPLE);
     const total = width * height;
     for (let i = 0; i < contours.size(); i++) {
       const c = contours.get(i);
@@ -82,7 +89,7 @@ export function findCards(cv, rgba, width, height, { limit = 3, minArea = 0.08, 
       } else {
         // contour presque rectangulaire mais coins arrondis ou un doigt dessus : son rectangle minimal, s'il le remplit bien
         const box = cv.minAreaRect(c);
-        if (area / (box.size.width * box.size.height) > 0.85) pts = cv.RotatedRect.points(box).map((p) => ({ x: p.x, y: p.y }));
+        if (area / (box.size.width * box.size.height) > fill) pts = cv.RotatedRect.points(box).map((p) => ({ x: p.x, y: p.y }));
       }
       approx.delete();
       c.delete();
@@ -91,7 +98,7 @@ export function findCards(cv, rgba, width, height, { limit = 3, minArea = 0.08, 
       const w = (dist(q[0], q[1]) + dist(q[3], q[2])) / 2, h = (dist(q[0], q[3]) + dist(q[1], q[2])) / 2;
       if (Math.abs(Math.min(w, h) / Math.max(w, h) - CARD_RATIO) > slack) continue;
       const cx = q.reduce((t, p) => t + p.x, 0) / 4 / width, cy = q.reduce((t, p) => t + p.y, 0) / 4 / height;
-      if (cx < zone.x || cx > zone.x + zone.w || cy < zone.y || cy > zone.y + zone.h) continue;
+      if (zone && (cx < zone.x || cx > zone.x + zone.w || cy < zone.y || cy > zone.y + zone.h)) continue;
       found.push({ area: w * h, corners: q, cx, cy });
     }
   } finally {
@@ -144,9 +151,9 @@ export function warpCard(cv, rgba, width, height, corners, { inset = 0.015 } = {
  * Reconnaissance par le contour : { hash, top, corners, upsideDown } ou null si aucune carte n'est trouvée. La carte
  * redressée est comparée au catalogue à l'endroit et à l'envers ; le meilleur des deux est gardé.
  */
-export function lookCard(cv, index, rgba, width, height) {
+export function lookCard(cv, index, rgba, width, height, opts = {}) {
   let best = null;
-  for (const corners of findCards(cv, rgba, width, height)) {
+  for (const corners of findCards(cv, rgba, width, height, opts)) {
     const card = warpCard(cv, rgba, width, height, corners);
     for (const turn of [0, 2]) {
       const img = turn ? rotateQuarter(card.rgba, card.width, card.height, 2) : card;
@@ -174,8 +181,8 @@ export function poseFromCorners(corners, upsideDown) {
  * Sinon les découpages du cadre dans les différents sens (`search`, voir createPoseSearch), et le meilleur des deux.
  * Renvoie { hash, top, pose, contour } (`contour` : coins de la carte trouvée, ou null).
  */
-export function lookAny(cv, index, search, rgba, width, height, { rule, accept }) {
-  const card = cv ? lookCard(cv, index, rgba, width, height) : null;
+export function lookAny(cv, index, search, rgba, width, height, { rule, accept, contour = {} }) {
+  const card = cv ? lookCard(cv, index, rgba, width, height, contour) : null;
   if (card && accept(card.top, rule)) return { hash: card.hash, top: card.top, pose: poseFromCorners(card.corners, card.upsideDown), contour: card.corners };
   const look = search.look(index, rgba, width, height);
   if (card && card.top[0] && (!look.top[0] || card.top[0].distance < look.top[0].distance)) {

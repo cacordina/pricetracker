@@ -367,5 +367,49 @@ lines.push('## Sens de la carte', '',
   `Scènes sans carte (${poseNeg.length}) faussement acceptées : ${pct(fpPlain)} sans recherche du sens, ${pct(fpSearch)} avec, ${pct(fpAny)} avec contour (sur l'une des 4 images).`,
   `Durée d'analyse d'une image (sur le serveur de mesure) : ${mean(timing.plain).toFixed(1)} ms sans, ${mean(timing.search).toFixed(1)} ms avec le sens, ${mean(timing.any).toFixed(1)} ms avec contour.`, '');
 console.log(`sens de la carte : ${((Date.now() - t0) / 1000).toFixed(0)} s`);
+// ---------- Réglages du contour ----------
+// Chaque réglage de findCards mesuré seul, sur les mêmes scènes (150 cartes par situation) et les mêmes scènes sans carte.
+if (cv) {
+  const PR7 = { retr: 'external', canny: [40, 120], limit: 1, nested: 1, zone: null, slack: 0.22 };
+  const VARIANTS = [
+    { name: 'A. extérieurs, Canny 40/120, 1 candidat (PR 7)', opts: PR7 },
+    { name: 'B. tous, Canny auto, 3 candidats, emboîtés, cadre (PR 8)', opts: {} },
+    { name: 'C. tous, Canny 40/120, 3 candidats, emboîtés, cadre', opts: { canny: [40, 120] } },
+    { name: 'D. tous, Canny 40/120, 1 candidat, emboîtés, cadre', opts: { canny: [40, 120], limit: 1 } },
+    { name: 'E. tous, Canny 40/120, 1 candidat, sans emboîtés, cadre', opts: { canny: [40, 120], limit: 1, nested: 1 } },
+    { name: 'F. extérieurs, Canny 40/120, 1 candidat, cadre', opts: { ...PR7, zone: undefined } },
+    { name: 'G. extérieurs, Canny auto, 1 candidat (PR 7 + Canny auto)', opts: { ...PR7, canny: 'auto' } },
+  ];
+  const scenes = [];
+  for (const sit of SITUATIONS) {
+    for (const r of sample.slice(300, 450)) scenes.push({ sit: sit.name, id: r.id, f: await raw(await scene(await readFile(join(values.cache, fileOf(r.id))), sit.opts())) });
+  }
+  const variantRows = [];
+  for (const v of VARIANTS) {
+    const run4 = (f) => {
+      const search = createPoseSearch();
+      let top = [];
+      const tops = [];
+      for (let k = 0; k < 4; k++) { top = lookAny(cv, index, search, f.rgba, f.width, f.height, { rule: RULE, accept: acceptMatch, contour: v.opts }).top; tops.push(top); }
+      return { top, tops };
+    };
+    const t1 = performance.now();
+    const bySit = {};
+    for (const q of scenes) {
+      const { top } = run4(q.f);
+      const ok = acceptMatch(top, RULE) && top.slice(0, 3).some((x) => x.id === q.id);
+      (bySit[q.sit] ??= []).push(ok);
+    }
+    const ms = (performance.now() - t1) / (scenes.length * 4);
+    const fp = poseNeg.filter((f) => run4(f).tops.some((top) => acceptMatch(top, RULE))).length / poseNeg.length;
+    variantRows.push({ name: v.name, bySit, fp, ms });
+  }
+  const sitNames = SITUATIONS.map((x) => x.name);
+  const mean2 = (xs) => xs.filter(Boolean).length / xs.length;
+  lines.push('## Réglages du contour', '', `150 cartes par situation ; reconnues (acceptée et bonne parmi les 3), puis fausses reconnaissances sur ${poseNeg.length} scènes sans carte.`, '',
+    `| réglage | ${sitNames.join(' | ')} | moyenne | fausses | ms/image |`, `|---|${sitNames.map(() => '---:').join('|')}|---:|---:|---:|`,
+    ...variantRows.map((r) => `| ${r.name} | ${sitNames.map((n) => pct(mean2(r.bySit[n]))).join(' | ')} | ${pct(mean2(Object.values(r.bySit).flat()))} | ${pct(r.fp)} | ${r.ms.toFixed(1)} |`), '');
+  console.log(`réglages du contour : ${((Date.now() - t0) / 1000).toFixed(0)} s`);
+}
 await writeFile(join(values.out, 'measure.md'), lines.join('\n'));
 console.log(lines.join('\n'));
