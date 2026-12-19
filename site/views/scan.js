@@ -326,7 +326,7 @@ export async function render(root, { catalog, snapshot, store, param }) {
       lastHash = hash;
       pose = look.pose;
       // Carte trouvée (contour) mais pas reconnue depuis un moment : le plus souvent une image floue, téléphone trop près.
-      if (look.contour && !acceptMatch(top, RULE)) cardSeenSince ??= performance.now(); else cardSeenSince = null;
+      if ((look.seen ?? look.contour) && !acceptMatch(top, RULE)) cardSeenSince ??= performance.now(); else cardSeenSince = null;
       // Contour montré seulement s'il désigne une carte qui se détache (reconnue, ou nettement plus proche que les
       // autres) : un rectangle quelconque trouvé dans l'image n'est pas dessiné.
       const accepted = acceptMatch(top, RULE);

@@ -72,10 +72,10 @@ self.onmessage = ({ data }) => {
     }
     const t0 = performance.now();
     const look = lookAny(cv, index, search, rgba, width, height, { rule: RULE, accept: acceptMatch });
-    last = { rgba, width, height, contour: look.contour };
+    last = { rgba, width, height, contour: look.seen ?? null };
     const guide = cropRGBA(rgba, width, height, GUIDE);
     const glare = glareShare(guide.rgba, guide.width, guide.height);
-    self.postMessage({ id, hash: look.hash, top: look.top, pose: look.pose, contour: look.contour, width, height, opencv: cv ? 'prêt' : cvError ? `erreur : ${cvError}` : 'chargement', cvMs, glare, deep: deepState, deepMs, ms: performance.now() - t0 });
+    self.postMessage({ id, hash: look.hash, top: look.top, pose: look.pose, contour: look.contour, seen: look.seen ?? null, width, height, opencv: cv ? 'prêt' : cvError ? `erreur : ${cvError}` : 'chargement', cvMs, glare, deep: deepState, deepMs, ms: performance.now() - t0 });
   } catch (err) {
     self.postMessage({ id, error: String(err?.message ?? err) });
   }

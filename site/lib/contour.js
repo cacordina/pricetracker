@@ -186,14 +186,16 @@ export function poseFromCorners(corners, upsideDown) {
 /**
  * Une image de l'aperçu : contour d'abord (si OpenCV est prêt), et s'il donne une carte acceptée par `rule`, rien d'autre.
  * Sinon les découpages du cadre dans les différents sens (`search`, voir createPoseSearch), et le meilleur des deux.
- * Renvoie { hash, top, pose, contour } (`contour` : coins de la carte trouvée, ou null).
+ * Renvoie { hash, top, pose, contour, seen } (`contour` : coins de la carte retenue, ou null ; `seen` : coins de la carte
+ * trouvée par le contour, retenue ou non).
  */
 export function lookAny(cv, index, search, rgba, width, height, { rule, accept, contour = {}, full = null }) {
   const card = cv ? lookCard(cv, index, rgba, width, height, contour, full) : null;
-  if (card && accept(card.top, rule)) return { hash: card.hash, top: card.top, pose: poseFromCorners(card.corners, card.upsideDown), contour: card.corners };
+  const seen = card?.corners ?? null; // carte trouvée par le contour, même si le cadre donne une meilleure empreinte
+  if (card && accept(card.top, rule)) return { hash: card.hash, top: card.top, pose: poseFromCorners(card.corners, card.upsideDown), contour: card.corners, seen };
   const look = search.look(index, rgba, width, height);
   if (card && card.top[0] && (!look.top[0] || card.top[0].distance < look.top[0].distance)) {
-    return { hash: card.hash, top: card.top, pose: poseFromCorners(card.corners, card.upsideDown), contour: card.corners };
+    return { hash: card.hash, top: card.top, pose: poseFromCorners(card.corners, card.upsideDown), contour: card.corners, seen };
   }
-  return { ...look, contour: null };
+  return { ...look, contour: null, seen };
 }
