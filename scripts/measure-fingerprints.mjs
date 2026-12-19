@@ -217,8 +217,10 @@ async function scene(buf, { glare = false, turn = 0, angle = null } = {}) {
   const cw = Math.round(FW * scale * (turn % 2 ? 63 / 88 : 1)), chh = Math.round(cw * 88 / 63);
   let cardImg = sharp(buf).resize(cw, chh, { fit: 'fill' });
   if (glare) cardImg = sharp(await cardImg.png().toBuffer()).composite([{ input: glareSvg(cw, chh) }]);
-  const card = await sharp(await cardImg.png().toBuffer()).rotate(turn * 90 + angle, { background: { r: 0, g: 0, b: 0, alpha: 0 } }).png().toBuffer();
-  const m = await sharp(card).metadata();
+  let card = await sharp(await cardImg.png().toBuffer()).rotate(turn * 90 + angle, { background: { r: 0, g: 0, b: 0, alpha: 0 } }).png().toBuffer();
+  let m = await sharp(card).metadata();
+  // très penchée, la carte peut déborder de l'aperçu : réduite pour y tenir
+  if (m.width > FW || m.height > FH) { card = await sharp(card).resize(FW, FH, { fit: 'inside' }).png().toBuffer(); m = await sharp(card).metadata(); }
   const left = Math.round((FW - m.width) / 2 + (rnd() - 0.5) * FW * 0.04), top = Math.round((FH - m.height) / 2 + (rnd() - 0.5) * FH * 0.04);
   let img = (await texture()).composite([{ input: card, left: Math.max(0, left), top: Math.max(0, top) }]);
   img = sharp(await img.png().toBuffer()).modulate({ brightness: 0.75 + rnd() * 0.45 });
