@@ -281,7 +281,11 @@ export async function render(root, { catalog, snapshot, store, param }) {
       const { hash, top, glare } = look;
       lastHash = hash;
       pose = look.pose;
-      drawOutline(look, acceptMatch(top, RULE));
+      // Contour montré seulement s'il désigne une carte qui se détache (reconnue, ou nettement plus proche que les
+      // autres) : un rectangle quelconque trouvé dans l'image n'est pas dessiné.
+      const accepted = acceptMatch(top, RULE);
+      const standsOut = top.length > 4 && top[4].distance - top[0].distance >= SCAN_MIN_GAP;
+      drawOutline(accepted || standsOut ? look : { ...look, contour: null }, accepted);
       if (diag) showDiag(top, look, grabMs, performance.now() - t0);
       // Grand reflet sur la carte : en l'inclinant un peu, le reflet se déplace et l'image suivante passe.
       else if (!paused) pill.textContent = glare > GLARE_HINT ? 'Reflet sur la carte : inclinez-la un peu' : lastNumber ? pill.textContent : 'Recherche d’une carte…';
@@ -305,11 +309,25 @@ export async function render(root, { catalog, snapshot, store, param }) {
 
   // Mode diagnostic : distance de la carte la plus proche, écart avec la 5e, durée d'analyse et cadence.
   let frames = [];
-  /** Contour de la carte trouvée par OpenCV, dessiné sur l'aperçu (vert : carte reconnue sur cette image). */
+  /**
+   * Contour de la carte trouvée par OpenCV, dessiné sur l'aperçu (vert : carte reconnue sur cette image). Lissé d'une
+   * image à l'autre (moyenne avec le précédent s'il est proche) et gardé 3 images quand il manque : il ne saute ni ne
+   * clignote quand la main tremble ou qu'une image est floue.
+   */
+  let shownOutline = null;
+  let outlineMisses = 0;
   function drawOutline(look, accepted) {
-    if (!look.contour) { outline.hidden = true; return; }
+    if (!look.contour) {
+      outlineMisses += 1;
+      if (outlineMisses > 3) { outline.hidden = true; shownOutline = null; }
+      return;
+    }
+    outlineMisses = 0;
+    const pts = look.contour;
+    const near = shownOutline && pts.every((p, i) => Math.hypot(p.x - shownOutline[i].x, p.y - shownOutline[i].y) < look.width * 0.08);
+    shownOutline = near ? pts.map((p, i) => ({ x: (p.x + shownOutline[i].x) / 2, y: (p.y + shownOutline[i].y) / 2 })) : pts;
     outline.setAttribute('viewBox', `0 0 ${look.width} ${look.height}`);
-    outline.firstElementChild.setAttribute('points', look.contour.map((p) => `${p.x},${p.y}`).join(' '));
+    outline.firstElementChild.setAttribute('points', shownOutline.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' '));
     outline.classList.toggle('ok', accepted);
     outline.hidden = false;
   }
@@ -383,6 +401,7 @@ export async function render(root, { catalog, snapshot, store, param }) {
   function resume() {
     current = null;
     outline.hidden = true;
+    shownOutline = null;
     resetReading();
     frame.classList.remove('hit');
     paused = false;
@@ -419,6 +438,7 @@ export async function render(root, { catalog, snapshot, store, param }) {
     resetReading();
     frame.classList.remove('hit');
     outline.hidden = true;
+    shownOutline = null;
     paused = false;
     if (stream) video.play().catch(() => {});
     pill.textContent = stream ? 'Carte suivante…' : pill.textContent;
