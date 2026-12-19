@@ -281,7 +281,11 @@ export async function render(root, { catalog, snapshot, store, param }) {
       const { hash, top, glare } = look;
       lastHash = hash;
       pose = look.pose;
-      drawOutline(look, acceptMatch(top, RULE));
+      // Contour montré seulement s'il désigne une carte qui se détache (reconnue, ou nettement plus proche que les
+      // autres) : un rectangle quelconque trouvé dans l'image n'est pas dessiné.
+      const accepted = acceptMatch(top, RULE);
+      const standsOut = top.length > 4 && top[4].distance - top[0].distance >= SCAN_MIN_GAP;
+      drawOutline(accepted || standsOut ? look : { ...look, contour: null }, accepted);
       if (diag) showDiag(top, look, grabMs, performance.now() - t0);
       // Grand reflet sur la carte : en l'inclinant un peu, le reflet se déplace et l'image suivante passe.
       else if (!paused) pill.textContent = glare > GLARE_HINT ? 'Reflet sur la carte : inclinez-la un peu' : lastNumber ? pill.textContent : 'Recherche d’une carte…';

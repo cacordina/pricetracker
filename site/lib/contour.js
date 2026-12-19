@@ -39,7 +39,24 @@ const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
  * On part du plus grand, puis on descend vers un candidat emboîté presque aussi grand (≥ `nested` de sa surface) : la
  * carte dans sa pochette, ou l'intérieur de son bord, plus proche de l'image du catalogue.
  */
-export function findCard(cv, rgba, width, height, { minArea = 0.08, maxArea = 0.97, slack = 0.2, nested = 0.72, zone = { x: 0.1, y: 0.1, w: 0.8, h: 0.8 } } = {}) {
+export function findCard(cv, rgba, width, height, opts = {}) {
+  return findCards(cv, rgba, width, height, { ...opts, limit: 1 })[0] ?? null;
+}
+
+/** Médiane d'octets (histogramme). */
+function median(bytes) {
+  const hist = new Uint32Array(256);
+  for (let i = 0; i < bytes.length; i++) hist[bytes[i]]++;
+  for (let v = 0, n = 0; v < 256; v++) { n += hist[v]; if (n * 2 >= bytes.length) return v; }
+  return 128;
+}
+
+/**
+ * Les `limit` meilleurs contours candidats (voir findCard), du plus grand au plus petit, chacun déjà descendu vers son
+ * candidat emboîté. Plusieurs sont essayés : un rectangle intérieur de la carte (illustration et texte) peut avoir les
+ * proportions d'une carte quand ses vrais bords se fondent dans le fond ; c'est l'empreinte qui départage.
+ */
+export function findCards(cv, rgba, width, height, { limit = 3, minArea = 0.08, maxArea = 0.97, slack = 0.2, nested = 0.72, zone = { x: 0.1, y: 0.1, w: 0.8, h: 0.8 } } = {}) {
   const src = cv.matFromImageData({ data: rgba, width, height });
   const gray = new cv.Mat(), edges = new cv.Mat(), contours = new cv.MatVector(), hierarchy = new cv.Mat();
   const kernel = cv.getStructuringElement(cv.MORPH_RECT, new cv.Size(3, 3));
@@ -47,7 +64,9 @@ export function findCard(cv, rgba, width, height, { minArea = 0.08, maxArea = 0.
   try {
     cv.cvtColor(src, gray, cv.COLOR_RGBA2GRAY);
     cv.GaussianBlur(gray, gray, new cv.Size(5, 5), 0);
-    cv.Canny(gray, edges, 40, 120);
+    // seuils réglés sur l'image (médiane des gris) : une carte sur un fond peu contrasté garde des bords nets
+    const med = median(gray.data);
+    cv.Canny(gray, edges, Math.max(10, 0.66 * med), Math.min(255, Math.max(40, 1.33 * med)));
     cv.dilate(edges, edges, kernel);
     cv.findContours(edges, contours, hierarchy, cv.RETR_LIST, cv.CHAIN_APPROX_SIMPLE);
     const total = width * height;
@@ -78,14 +97,23 @@ export function findCard(cv, rgba, width, height, { minArea = 0.08, maxArea = 0.
   } finally {
     [src, gray, edges, contours, hierarchy, kernel].forEach((m) => m.delete());
   }
-  if (!found.length) return null;
   found.sort((a, b) => b.area - a.area);
-  let best = found[0];
   // le même contour peut sortir deux fois (deux bords d'un même trait épaissi) : « emboîté » veut dire nettement plus petit
   const inside = (a, b) => a.area < b.area * 0.97 && a.area >= b.area * nested
     && Math.abs(a.cx - b.cx) < 0.05 && Math.abs(a.cy - b.cy) < 0.05;
-  for (let next = found.find((f) => inside(f, best)); next; next = found.find((f) => inside(f, best))) best = next;
-  return best.corners;
+  const same = (a, b) => a.area >= b.area * 0.97 && a.area <= b.area / 0.97 && Math.abs(a.cx - b.cx) < 0.03 && Math.abs(a.cy - b.cy) < 0.03;
+  const out = [];
+  const used = new Set();
+  for (const top of found) {
+    if (out.length >= limit) break;
+    if (used.has(top)) continue;
+    let best = top;
+    used.add(top);
+    for (let next = found.find((f) => !used.has(f) && inside(f, best)); next; next = found.find((f) => !used.has(f) && inside(f, best))) { best = next; used.add(next); }
+    for (const f of found) if (same(f, best) || same(f, top)) used.add(f);
+    out.push(best.corners);
+  }
+  return out;
 }
 
 /**
@@ -117,15 +145,15 @@ export function warpCard(cv, rgba, width, height, corners, { inset = 0.015 } = {
  * redressée est comparée au catalogue à l'endroit et à l'envers ; le meilleur des deux est gardé.
  */
 export function lookCard(cv, index, rgba, width, height) {
-  const corners = findCard(cv, rgba, width, height);
-  if (!corners) return null;
-  const card = warpCard(cv, rgba, width, height, corners);
   let best = null;
-  for (const turn of [0, 2]) {
-    const img = turn ? rotateQuarter(card.rgba, card.width, card.height, 2) : card;
-    const hash = scanHash(img.rgba, img.width, img.height);
-    const top = nearest(index, hash, { limit: 8 });
-    if (!best || (top[0] && top[0].distance < best.top[0].distance)) best = { hash, top, corners, upsideDown: turn === 2 };
+  for (const corners of findCards(cv, rgba, width, height)) {
+    const card = warpCard(cv, rgba, width, height, corners);
+    for (const turn of [0, 2]) {
+      const img = turn ? rotateQuarter(card.rgba, card.width, card.height, 2) : card;
+      const hash = scanHash(img.rgba, img.width, img.height);
+      const top = nearest(index, hash, { limit: 8 });
+      if (top[0] && (!best || top[0].distance < best.top[0].distance)) best = { hash, top, corners, upsideDown: turn === 2 };
+    }
   }
   return best;
 }
