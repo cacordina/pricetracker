@@ -60,7 +60,7 @@ else:
     if to_onnx(matcher, "matcher", example, {0: "batch"}, folder=out / "fp32") is None:
         raise SystemExit("export ONNX refusé")
     fp32 = next((out / "fp32").glob("matcher-*.onnx"))
-    quantize_dynamic(str(fp32), str(int8), weight_type=QuantType.QInt8)
+    quantize_dynamic(str(fp32), str(int8), weight_type=QuantType.QInt8, per_channel=True)  # par canal : +1 point (experiment-cardcorpus-variants.py)
     shutil.rmtree(out / "fp32")
 size_mb = int8.stat().st_size / 1e6
 so = ort.SessionOptions()
