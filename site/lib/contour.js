@@ -32,25 +32,29 @@ const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
 
 /**
  * La carte dans l'image RGBA : ses 4 coins [{ x, y }] (haut-gauche, haut-droit, bas-droit, bas-gauche), ou null.
- * Bords (Canny) épaissis puis contours extérieurs ; on garde le plus grand quadrilatère convexe qui couvre de `minArea` à
- * `maxArea` de l'image et dont les côtés ont à peu près les proportions d'une carte (dans un sens ou dans l'autre).
+ * Bords (Canny) épaissis, puis tous les contours (pas seulement les extérieurs : une carte posée contre ses voisines ou
+ * sur une table chargée a ses bords soudés au reste). Sont candidats les quadrilatères convexes qui couvrent de `minArea`
+ * à `maxArea` de l'image, aux proportions d'une carte (à `slack` près, dans un sens ou dans l'autre), et dont le centre
+ * est dans le cadre de visée (`zone`, en fractions) : une carte voisine qui dépasse sur le bord de l'aperçu est ignorée.
+ * On part du plus grand, puis on descend vers un candidat emboîté presque aussi grand (≥ `nested` de sa surface) : la
+ * carte dans sa pochette, ou l'intérieur de son bord, plus proche de l'image du catalogue.
  */
-export function findCard(cv, rgba, width, height, { minArea = 0.08, maxArea = 0.97, slack = 0.22 } = {}) {
+export function findCard(cv, rgba, width, height, { minArea = 0.08, maxArea = 0.97, slack = 0.2, nested = 0.72, zone = { x: 0.1, y: 0.1, w: 0.8, h: 0.8 } } = {}) {
   const src = cv.matFromImageData({ data: rgba, width, height });
   const gray = new cv.Mat(), edges = new cv.Mat(), contours = new cv.MatVector(), hierarchy = new cv.Mat();
   const kernel = cv.getStructuringElement(cv.MORPH_RECT, new cv.Size(3, 3));
-  let best = null;
+  const found = [];
   try {
     cv.cvtColor(src, gray, cv.COLOR_RGBA2GRAY);
     cv.GaussianBlur(gray, gray, new cv.Size(5, 5), 0);
     cv.Canny(gray, edges, 40, 120);
     cv.dilate(edges, edges, kernel);
-    cv.findContours(edges, contours, hierarchy, cv.RETR_EXTERNAL, cv.CHAIN_APPROX_SIMPLE);
+    cv.findContours(edges, contours, hierarchy, cv.RETR_LIST, cv.CHAIN_APPROX_SIMPLE);
     const total = width * height;
     for (let i = 0; i < contours.size(); i++) {
       const c = contours.get(i);
       const area = cv.contourArea(c);
-      if (area < minArea * total || area > maxArea * total || (best && area <= best.area)) { c.delete(); continue; }
+      if (area < minArea * total || area > maxArea * total) { c.delete(); continue; }
       const approx = new cv.Mat();
       cv.approxPolyDP(c, approx, 0.03 * cv.arcLength(c, true), true);
       let pts = null;
@@ -66,14 +70,22 @@ export function findCard(cv, rgba, width, height, { minArea = 0.08, maxArea = 0.
       if (!pts) continue;
       const q = orderCorners(pts);
       const w = (dist(q[0], q[1]) + dist(q[3], q[2])) / 2, h = (dist(q[0], q[3]) + dist(q[1], q[2])) / 2;
-      const ratio = Math.min(w, h) / Math.max(w, h);
-      if (Math.abs(ratio - CARD_RATIO) > slack) continue;
-      best = { area, corners: q };
+      if (Math.abs(Math.min(w, h) / Math.max(w, h) - CARD_RATIO) > slack) continue;
+      const cx = q.reduce((t, p) => t + p.x, 0) / 4 / width, cy = q.reduce((t, p) => t + p.y, 0) / 4 / height;
+      if (cx < zone.x || cx > zone.x + zone.w || cy < zone.y || cy > zone.y + zone.h) continue;
+      found.push({ area: w * h, corners: q, cx, cy });
     }
   } finally {
     [src, gray, edges, contours, hierarchy, kernel].forEach((m) => m.delete());
   }
-  return best?.corners ?? null;
+  if (!found.length) return null;
+  found.sort((a, b) => b.area - a.area);
+  let best = found[0];
+  // le même contour peut sortir deux fois (deux bords d'un même trait épaissi) : « emboîté » veut dire nettement plus petit
+  const inside = (a, b) => a.area < b.area * 0.97 && a.area >= b.area * nested
+    && Math.abs(a.cx - b.cx) < 0.05 && Math.abs(a.cy - b.cy) < 0.05;
+  for (let next = found.find((f) => inside(f, best)); next; next = found.find((f) => inside(f, best))) best = next;
+  return best.corners;
 }
 
 /**

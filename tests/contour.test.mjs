@@ -74,3 +74,34 @@ test('contour puis découpages : sans OpenCV, mêmes résultats que la recherche
   assert.deepEqual(a.top, b.top);
   assert.equal(a.contour, null);
 });
+
+/** Colle `card` (droite) dans `out` au rectangle de pixels (x, y, w, h), éventuellement coupé par les bords. */
+function paste(out, card, x0, y0, w, h) {
+  for (let y = Math.max(0, y0); y < Math.min(H, y0 + h); y++) for (let x = Math.max(0, x0); x < Math.min(W, x0 + w); x++) {
+    const sx = Math.floor(((x - x0) * card.width) / w), sy = Math.floor(((y - y0) * card.height) / h), i = (sy * card.width + sx) * 4;
+    out.set(card.rgba.subarray(i, i + 4), (y * W + x) * 4);
+  }
+}
+test('contour : la carte du cadre, pas ses voisines collées autour', { skip }, () => {
+  const f = scene({ rgba: new Uint8ClampedArray(4), width: 1, height: 1 }, { scale: 0 });
+  const cw = 250, ch = Math.round((cw * 88) / 63), x0 = Math.round((W - cw) / 2), y0 = Math.round((H - ch) / 2);
+  paste(f, cards[5], x0 - cw - 4, y0 + 10, cw, ch); // à gauche, presque collée
+  paste(f, cards[6], x0 + cw + 4, y0 - 20, cw, ch); // à droite
+  paste(f, cards[7], x0 + 20, y0 - ch - 4, cw, ch); // au-dessus
+  paste(f, cards[41], x0, y0, cw, ch);
+  const r = lookCard(cv, index, f, W, H);
+  assert.ok(r, 'carte trouvée');
+  assert.equal(r.top[0].id, 42);
+  assert.ok(r.top[0].distance <= 20, `distance ${r.top[0].distance}`);
+});
+test('contour : carte dans une pochette, c’est la carte qui est redressée', { skip }, () => {
+  const f = scene({ rgba: new Uint8ClampedArray(4), width: 1, height: 1 }, { scale: 0 });
+  const cw = 240, ch = Math.round((cw * 88) / 63), x0 = Math.round((W - cw) / 2), y0 = Math.round((H - ch) / 2);
+  const m = 9; // pochette : bande claire un peu plus grande que la carte
+  for (let y = y0 - m; y < y0 + ch + m; y++) for (let x = x0 - m; x < x0 + cw + m; x++) f.set([215, 215, 225, 255], (y * W + x) * 4);
+  paste(f, cards[41], x0, y0, cw, ch);
+  const r = lookCard(cv, index, f, W, H);
+  assert.ok(r, 'carte trouvée');
+  assert.equal(r.top[0].id, 42);
+  assert.ok(r.top[0].distance <= 20, `distance ${r.top[0].distance}`);
+});

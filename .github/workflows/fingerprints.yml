@@ -12,6 +12,7 @@ on:
   push:
     paths:
       - site/lib/fingerprint.js
+      - site/lib/contour.js
       - scripts/build-fingerprints.mjs
       - scripts/measure-fingerprints.mjs
       - .github/workflows/fingerprints.yml
