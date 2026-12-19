@@ -5,6 +5,7 @@ import * as store from './lib/store.js';
 import { beginNavigation, placePage, endNavigation, addingPage } from './lib/nav.js';
 import { wireLongPress, openQuickSheet } from './lib/quick.js';
 import { wireCardList } from './lib/cardnav.js';
+import { applyTheme } from './lib/theme.js';
 import { skeleton, refreshWishDot, refreshStale, refreshOffline, registerServiceWorker } from './lib/shell.js';
 
 const ROUTES = {
@@ -86,6 +87,9 @@ window.addEventListener('hashchange', () => (updateReady() ? location.reload() :
 window.addEventListener('online', () => { refreshOffline(); refreshWishDot(store); });
 window.addEventListener('offline', refreshOffline);
 window.addEventListener('wishes-changed', () => refreshWishDot(store));
+// Thème changé (réglage ou appareil) : l'écran est redessiné pour les courbes, sauf le scanner (caméra en cours).
+window.addEventListener('theme-changed', () => { if (!location.hash.startsWith('#/scan')) render(); });
+applyTheme();
 store.onAuthChange(() => { render(); refreshWishDot(store); });
 render();
 refreshWishDot(store);

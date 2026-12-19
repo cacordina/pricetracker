@@ -1,4 +1,4 @@
-// Enveloppe uPlot : courbes de prix en euros, thème sombre.
+// Enveloppe uPlot : courbes de prix en euros, aux couleurs du thème (jour ou nuit).
 import { formatEuro } from './format.js';
 import { sliceRange } from './series.js';
 
@@ -34,7 +34,7 @@ export function renderPriceChart(el, { dates, series }, range = '30', { height =
   const css = getComputedStyle(document.documentElement);
   const text = css.getPropertyValue('--chart').trim() || css.getPropertyValue('--text').trim();
   const muted = css.getPropertyValue('--muted').trim();
-  const grid = '#ffffff14';
+  const grid = css.getPropertyValue('--grid').trim() || '#ffffff14';
   const x = shown.map((d) => Date.parse(`${d}T12:00:00Z`) / 1000);
   const y = points.map((vals) => vals.map((v) => (v === null || v === undefined ? null : v / 100)));
 
