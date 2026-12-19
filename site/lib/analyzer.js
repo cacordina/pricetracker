@@ -3,7 +3,10 @@
 import { createPoseSearch, GUIDE } from './scan.js';
 import { cropRGBA, glareShare } from './fingerprint.js';
 
-export function createAnalyzer(index) {
+/**
+ * `deepBase` : adresse (absolue) du dossier du second recours (deep.js), chargé en arrière-plan dans le worker ; rien sans.
+ */
+export function createAnalyzer(index, { deepBase = null } = {}) {
   const inline = () => {
     const search = createPoseSearch();
     return {
@@ -15,6 +18,8 @@ export function createAnalyzer(index) {
         const guide = cropRGBA(rgba, width, height, GUIDE);
         return { ...look, glare: glareShare(guide.rgba, guide.width, guide.height), ms: performance.now() - t0 };
       },
+      deepReady: false,
+      async deep() { return { top: [], ran: false }; },
       reset() { search.reset(); },
       close() {},
     };
@@ -28,6 +33,7 @@ export function createAnalyzer(index) {
   let fallback = null; // worker refusé (navigateur sans modules dans les workers) : analyse sur le fil principal
   let next = 1;
   let bitmaps = false; // le worker sait lire des ImageBitmap (OffscreenCanvas)
+  let deepReady = false; // second recours chargé dans le worker
   const waiting = new Map();
   const fail = () => {
     fallback ??= inline();
@@ -38,12 +44,13 @@ export function createAnalyzer(index) {
   worker.onerror = fail;
   worker.onmessage = ({ data }) => {
     if (data.type === 'ready') { bitmaps = data.bitmaps; return; }
+    if (data.type === 'deep-ready') { deepReady = true; return; }
     const job = waiting.get(data.id);
     if (!job) return;
     waiting.delete(data.id);
     if (data.error) job.reject(new Error(data.error)); else job.resolve(data);
   };
-  worker.postMessage({ type: 'index', index });
+  worker.postMessage({ type: 'index', index, deep: deepBase });
   return {
     get threaded() { return !fallback; },
     get bitmaps() { return !fallback && bitmaps; },
@@ -61,6 +68,16 @@ export function createAnalyzer(index) {
       return new Promise((resolve, reject) => {
         waiting.set(id, { resolve, reject });
         worker.postMessage({ type: 'frame', id, buffer: rgba.buffer, width, height }, [rgba.buffer]);
+      });
+    },
+    get deepReady() { return !fallback && deepReady; },
+    /** Second recours sur la dernière image analysée : { top: [{ id, sim }], ran, ms }. */
+    deep() {
+      if (fallback || !deepReady) return Promise.resolve({ top: [], ran: false });
+      const id = next++;
+      return new Promise((resolve, reject) => {
+        waiting.set(id, { resolve, reject });
+        worker.postMessage({ type: 'deep', id });
       });
     },
     reset() { if (fallback) fallback.reset(); else worker.postMessage({ type: 'reset' }); },

@@ -1,0 +1,150 @@
+// Second recours du scanner : le modèle de reconnaissance de CardCorpus (DINOv3 ViT-S/16 affiné sur les cartes Pokémon,
+// https://github.com/cardcorpus/pokemon-card-scanner, « Built with DINOv3 »), lancé quand l'empreinte ne reconnaît
+// rien depuis un moment. Meilleur qu'elle sur les reflets, les cartes de biais et les photos réelles ; moins bon sur les
+// images très floues : les deux se complètent (mesure : scripts/experiment-cardcorpus.py).
+// Le modèle (ONNX sur 8 bits, environ 22 Mo) et les vecteurs du catalogue sont publiés avec les données
+// (data/cardcorpus/), téléchargés à la première utilisation du scanner et gardés dans le cache du navigateur.
+// ONNX Runtime Web vient de jsDelivr, comme OpenCV.
+
+export const ORT_VERSION = '1.20.1';
+export const ORT_BASE = `https://cdn.jsdelivr.net/npm/onnxruntime-web@${ORT_VERSION}/dist/`;
+export const IN_W = 224, IN_H = 313; // carte redressée vue par le modèle ; il n'en garde que le carré central
+export const DEEP_W = IN_W, DEEP_H = IN_H;
+/** Acceptation d'un résultat du modèle : similarité de la meilleure carte, et écart avec la deuxième. */
+export const DEEP_RULE = { minSim: 0.8, minGap: 0.06 }; // mesure : 0,4 % de fausses reconnaissances sur 239 images sans carte
+
+/** Image RGBA réduite (ou agrandie) en bilinéaire à w × h. */
+export function resizeRGBA(rgba, width, height, w, h) {
+  const out = new Uint8ClampedArray(w * h * 4);
+  const sx = width / w, sy = height / h;
+  for (let y = 0; y < h; y++) {
+    const fy = Math.min(height - 1, Math.max(0, (y + 0.5) * sy - 0.5));
+    const y0 = Math.floor(fy), y1 = Math.min(height - 1, y0 + 1), wy = fy - y0;
+    for (let x = 0; x < w; x++) {
+      const fx = Math.min(width - 1, Math.max(0, (x + 0.5) * sx - 0.5));
+      const x0 = Math.floor(fx), x1 = Math.min(width - 1, x0 + 1), wx = fx - x0;
+      const a = (y0 * width + x0) * 4, b = (y0 * width + x1) * 4, c = (y1 * width + x0) * 4, d = (y1 * width + x1) * 4;
+      const o = (y * w + x) * 4;
+      for (let k = 0; k < 3; k++) {
+        out[o + k] = (rgba[a + k] * (1 - wx) + rgba[b + k] * wx) * (1 - wy) + (rgba[c + k] * (1 - wx) + rgba[d + k] * wx) * wy;
+      }
+      out[o + 3] = 255;
+    }
+  }
+  return out;
+}
+
+/**
+ * Entrée du modèle (Float32Array 3 × 224 × 224, normalisée) pour une carte redressée (portrait, RGBA), comme dans la
+ * mesure : réduite à 224 × 313, carré central.
+ */
+export function modelInput(rgba, width, height, { mean, std }) {
+  const img = width === IN_W && height === IN_H ? rgba : resizeRGBA(rgba, width, height, IN_W, IN_H);
+  const top = Math.floor((IN_H - IN_W) / 2);
+  const plane = IN_W * IN_W;
+  const x = new Float32Array(3 * plane);
+  for (let y = 0; y < IN_W; y++) {
+    for (let i = 0; i < IN_W; i++) {
+      const s = ((y + top) * IN_W + i) * 4, d = y * IN_W + i;
+      for (let k = 0; k < 3; k++) x[k * plane + d] = (img[s + k] / 255 - mean[k]) / std[k];
+    }
+  }
+  return x;
+}
+
+/**
+ * Vecteurs du catalogue : ACP à 128 dimensions sur 8 bits (voir experiment-cardcorpus.py).
+ * { ids: Uint32Array, mean: Float32Array(D), pca: Float32Array(D × 128), scale: Float32Array(128), rows: Int8Array(N × 128) }
+ */
+export function createDeepIndex({ ids, mean, pca, scale, rows }) {
+  const K = scale.length, D = mean.length;
+  return {
+    size: ids.length,
+    /** Les `limit` cartes les plus proches d'un vecteur du modèle : [{ id, sim }], la plus proche d'abord. */
+    nearest(vec, { limit = 5 } = {}) {
+      const p = new Float32Array(K);
+      for (let d = 0; d < D; d++) {
+        const v = vec[d] - mean[d];
+        if (!v) continue;
+        for (let k = 0, o = d * K; k < K; k++) p[k] += v * pca[o + k];
+      }
+      let n = 0;
+      for (let k = 0; k < K; k++) n += p[k] * p[k];
+      n = Math.sqrt(n) || 1;
+      for (let k = 0; k < K; k++) p[k] = (p[k] / n) * scale[k]; // le facteur de chaque dimension passe dans la requête
+      const best = [];
+      for (let i = 0, o = 0; i < ids.length; i++, o += K) {
+        let s = 0;
+        for (let k = 0; k < K; k++) s += p[k] * rows[o + k];
+        if (best.length < limit || s > best[best.length - 1].sim) {
+          best.push({ id: ids[i], sim: s });
+          best.sort((a, b) => b.sim - a.sim);
+          if (best.length > limit) best.pop();
+        }
+      }
+      return best;
+    },
+  };
+}
+
+/** Le modèle donne-t-il une carte sûre ? */
+export const acceptDeep = (top, { minSim, minGap } = DEEP_RULE) =>
+  !!top[0] && top[0].sim >= minSim && (!top[1] || top[0].sim - top[1].sim >= minGap);
+
+/** Un fichier, depuis le cache du navigateur s'il y est déjà (clé : son adresse, qui porte la version). */
+async function cachedBytes(url, fetchImpl) {
+  const cache = typeof caches !== 'undefined' ? await caches.open('scanner-models').catch(() => null) : null;
+  let res = cache && await cache.match(url);
+  if (!res) {
+    res = await fetchImpl(url);
+    if (!res.ok) throw new Error(`${url} : HTTP ${res.status}`);
+    if (cache) await cache.put(url, res.clone()).catch(() => {});
+  }
+  return res.arrayBuffer();
+}
+
+/**
+ * Charge le modèle et le catalogue (dans le worker). `base` : dossier des fichiers (data/cardcorpus).
+ * Renvoie { embed(rgba, w, h) → Float32Array, index, spec }, ou lève une erreur (fichiers pas encore publiés…).
+ */
+export async function loadDeep(base, { fetchImpl = fetch, ortImpl = null } = {}) {
+  const specRes = await fetchImpl(`${base}/spec.json`, { cache: 'no-cache' });
+  if (!specRes.ok) throw new Error(`modèle non publié (HTTP ${specRes.status})`);
+  const spec = await specRes.json();
+  const v = `?v=${spec.version ?? ''}`;
+  const bytes = (name) => cachedBytes(`${base}/${name}${v}`, fetchImpl);
+  const ort = ortImpl ?? await import(/* @vite-ignore */ `${ORT_BASE}ort.wasm.min.mjs`);
+  if (!ortImpl) {
+    ort.env.wasm.wasmPaths = ORT_BASE;
+    // Plusieurs fils seulement si la page est isolée (SharedArrayBuffer) ; GitHub Pages ne l'est pas.
+    ort.env.wasm.numThreads = globalThis.crossOriginIsolated ? Math.min(4, navigator.hardwareConcurrency || 1) : 1;
+  }
+  const [model, ids, mean, pca, scale, rows] = await Promise.all([
+    bytes('matcher-int8.onnx'), bytes('ids.u32'), bytes('pca-mean.f32'), bytes('pca-128.f32'), bytes('pca-scale.f32'), bytes('catalog-pca128.i8'),
+  ]);
+  const session = await ort.InferenceSession.create(new Uint8Array(model), { executionProviders: ['wasm'], graphOptimizationLevel: 'all' });
+  const index = createDeepIndex({
+    ids: new Uint32Array(ids), mean: new Float32Array(mean), pca: new Float32Array(pca), scale: new Float32Array(scale), rows: new Int8Array(rows),
+  });
+  const input = session.inputNames[0], output = session.outputNames[0];
+  return {
+    spec,
+    index,
+    /** Vecteurs (normalisés) de une ou plusieurs cartes redressées [{ rgba, width, height }]. */
+    async embed(cards) {
+      const plane = 3 * IN_W * IN_W;
+      const x = new Float32Array(plane * cards.length);
+      cards.forEach((c, i) => x.set(modelInput(c.rgba, c.width, c.height, spec), i * plane));
+      const out = await session.run({ [input]: new ort.Tensor('float32', x, [cards.length, 3, IN_W, IN_W]) });
+      const f = out[output].data, D = f.length / cards.length;
+      return cards.map((_, i) => {
+        const vec = f.slice(i * D, (i + 1) * D);
+        let n = 0;
+        for (let d = 0; d < D; d++) n += vec[d] * vec[d];
+        n = Math.sqrt(n) || 1;
+        for (let d = 0; d < D; d++) vec[d] /= n;
+        return vec;
+      });
+    },
+  };
+}

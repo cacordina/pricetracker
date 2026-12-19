@@ -29,7 +29,8 @@ from cardcorpus_scanner.runtime import to_onnx
 
 ap = argparse.ArgumentParser()
 ap.add_argument("--cache", default=".images")
-ap.add_argument("--degraded", default="out/degraded")
+ap.add_argument("--degraded", default=None, help="cartes abîmées (dump-degraded.mjs) : mesure ; sans : fichiers du site seuls")
+ap.add_argument("--previous", default=None, help="dossier publié précédent (data/cardcorpus) : son modèle est repris si les poids n'ont pas changé")
 ap.add_argument("--out", default="out")
 ap.add_argument("--batch", type=int, default=32)
 args = ap.parse_args()
@@ -45,15 +46,22 @@ for f in W.iterdir():
     if f.is_file() and (f.name.upper().startswith("LICENSE") or f.name == "README.md"):
         shutil.copy(f, out / f"cardcorpus-{f.name}")
 
-# ---------- 1. ONNX, puis 8 bits ----------
-matcher = tower.load(W / "models" / "matcher.safetensors", spec, "cpu").eval()
-example = torch.zeros(4, 3, 224, 224)
-if to_onnx(matcher, "matcher", example, {0: "batch"}, folder=out / "fp32") is None:
-    raise SystemExit("export ONNX refusé")
-fp32 = next((out / "fp32").glob("matcher-*.onnx"))
+# ---------- 1. ONNX, puis 8 bits (ou le modèle déjà publié, si les poids sont les mêmes : pas de nouveau fichier) ----------
+upstream = W.name  # révision du dépôt Hugging Face (dossier du cache)
 int8 = out / "matcher-int8.onnx"
-quantize_dynamic(str(fp32), str(int8), weight_type=QuantType.QInt8)
-shutil.rmtree(out / "fp32")
+prev = Path(args.previous) if args.previous else None
+prev_spec = json.loads((prev / "spec.json").read_text()) if prev and (prev / "spec.json").exists() else {}
+if prev_spec.get("upstream") == upstream and (prev / "matcher-int8.onnx").exists():
+    shutil.copy(prev / "matcher-int8.onnx", int8)
+    log("modèle repris de la publication précédente")
+else:
+    matcher = tower.load(W / "models" / "matcher.safetensors", spec, "cpu").eval()
+    example = torch.zeros(4, 3, 224, 224)
+    if to_onnx(matcher, "matcher", example, {0: "batch"}, folder=out / "fp32") is None:
+        raise SystemExit("export ONNX refusé")
+    fp32 = next((out / "fp32").glob("matcher-*.onnx"))
+    quantize_dynamic(str(fp32), str(int8), weight_type=QuantType.QInt8)
+    shutil.rmtree(out / "fp32")
 size_mb = int8.stat().st_size / 1e6
 so = ort.SessionOptions()
 so.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
@@ -109,6 +117,20 @@ def hamming(q):
     """−(distance de Hamming) / 512 entre les signes des requêtes et ceux du catalogue, par paquets (mémoire)."""
     qb = np.packbits(q > 0, axis=1)
     return np.concatenate([-POP[np.bitwise_xor(qb[i:i + 16, None, :], bits[None])].sum(2) / 512.0 for i in range(0, len(qb), 16)])
+
+# fichiers pour le site : identifiants, ACP et vecteurs, les trois stockages
+ids.tofile(out / "ids.u32")
+mean.astype(np.float32).tofile(out / "pca-mean.f32")
+P.tofile(out / "pca-128.f32")
+scale.astype(np.float32).tofile(out / "pca-scale.f32")
+cq.tofile(out / "catalog-pca128.i8")
+bits.tofile(out / "catalog-bits512.u8")
+import hashlib
+version = hashlib.sha256(int8.read_bytes() + cq.tobytes() + ids.tobytes()).hexdigest()[:12]
+(out / "spec.json").write_text(json.dumps({"mean": spec["mean"], "std": spec["std"], "dim": int(cat.shape[1]), "cards": int(len(ids)), "version": version, "upstream": upstream}))
+log("fichiers du site écrits")
+if not args.degraded:
+    raise SystemExit(0)
 
 # ---------- 4. mesure ----------
 hashes = json.loads((Path(args.degraded) / "hash.json").read_text())
@@ -181,13 +203,5 @@ t = time.time()
 for _ in range(10): s1.run(None, {"x": x})
 lines.append(f"Une image, 8 bits, un seul fil du serveur : {(time.time() - t) / 10 * 1000:.0f} ms.")
 
-# fichiers pour le site : identifiants, ACP et vecteurs, les trois stockages
-ids.tofile(out / "ids.u32")
-mean.astype(np.float32).tofile(out / "pca-mean.f32")
-P.tofile(out / "pca-128.f32")
-scale.astype(np.float32).tofile(out / "pca-scale.f32")
-cq.tofile(out / "catalog-pca128.i8")
-bits.tofile(out / "catalog-bits512.u8")
-(out / "spec.json").write_text(json.dumps({"mean": spec["mean"], "std": spec["std"], "dim": int(cat.shape[1]), "cards": int(len(ids))}))
 (Path(args.out) / "cardcorpus.md").write_text("\n".join(lines))
 print("\n".join(lines))

@@ -13,6 +13,8 @@ import { prepare, readCardPasses, PASSES } from '../lib/ocr.js';
 import { nearest, SCAN_MAX_DISTANCE, SCAN_MIN_GAP, SCAN_MAX_DISTANCE_WITH_NUMBER, SCAN_FAST, SCAN_RULE } from '../lib/fingerprint.js';
 import { loadFingerprints } from '../lib/data.js';
 import { createAnalyzer } from '../lib/analyzer.js';
+import { acceptDeep } from '../lib/deep.js';
+import { DATA_URL } from '../config.js';
 import { displayName, priceOf } from '../lib/model.js';
 import { formatEuro } from '../lib/format.js';
 import { cardImg, esc, chips, onChip, loadPrefs, savePrefs } from '../lib/ui.js';
@@ -20,6 +22,7 @@ import { cardImg, esc, chips, onChip, loadPrefs, savePrefs } from '../lib/ui.js'
 const CARD_RATIO = 63 / 88;
 
 const UNCLEAR_MS = 1500; // carte vue sans être reconnue depuis ce temps : conseil de reculer le téléphone (image floue)
+const DEEP_EVERY_MS = 2500; // second recours (modèle de reconnaissance) au plus une fois par tant de temps
 const GLARE_HINT = 0.04; // part du cadre en reflet au-delà de laquelle on conseille d'incliner la carte
 const FRAME_WIDTH = 375; // largeur de l'aperçu analysé : la carte y fait environ 300 px (le catalogue : images de 200 à 250 px)
 const ALTERNATIVES = 2; // autres possibilités affichées sous la carte reconnue
@@ -139,7 +142,8 @@ export async function render(root, { catalog, snapshot, store, param }) {
       <div class="scan-toast" id="toast" hidden></div>
     </div>
     <div id="result"></div>
-    <p style="text-align:center"><label class="link" style="cursor:pointer">Choisir une photo<input type="file" id="file" accept="image/*" hidden></label></p>`;
+    <p style="text-align:center"><label class="link" style="cursor:pointer">Choisir une photo<input type="file" id="file" accept="image/*" hidden></label></p>
+    <p class="muted" style="text-align:center;font-size:12px">Second recours : modèle de reconnaissance <a href="https://github.com/cardcorpus/pokemon-card-scanner" target="_blank" rel="noopener">CardCorpus</a> (Apache 2.0, poids sous licence DINOv3). Built with DINOv3.</p>`;
 
   const frame = root.querySelector('#frame');
   const video = root.querySelector('#video');
@@ -156,6 +160,22 @@ export async function render(root, { catalog, snapshot, store, param }) {
   const imageTracker = createImageTracker({ ...RULE, fast: SCAN_FAST });
   let cardSeenSince = null; // depuis quand une carte est vue (contour) sans être reconnue
   const unclear = () => cardSeenSince !== null && performance.now() - cardSeenSince > UNCLEAR_MS;
+  let deepBusy = false;
+  let deepAt = 0; // dernier passage du second recours
+  let lastDeep = null; // son dernier résultat (diagnostic)
+  /**
+   * Second recours : carte vue mais pas reconnue par l'empreinte depuis UNCLEAR_MS, modèle chargé. Lancé sur la dernière
+   * image, sans attendre (le worker reprend les images ensuite) ; une carte sûre est affichée comme une reconnaissance.
+   */
+  function maybeDeep() {
+    if (deepBusy || !analyzer?.deepReady || !unclear() || performance.now() - deepAt < DEEP_EVERY_MS) return;
+    deepBusy = true;
+    deepAt = performance.now();
+    analyzer.deep().then((r) => {
+      lastDeep = r;
+      if (alive && !paused && r.ran && acceptDeep(r.top)) { detected(cardsOf(r.top.map((x) => x.id))); confirmNumber(); }
+    }, (err) => console.warn('Second recours :', err)).finally(() => { deepBusy = false; deepAt = performance.now(); });
+  }
   let useBitmaps = typeof createImageBitmap === 'function'; // capture par ImageBitmap (repli sur un canvas si elle échoue)
   let analyzer = null; // reconnaissance par l'image, dans un worker si possible (voir analyzer.js)
   let pose = UPRIGHT; // sens de la carte dans le cadre trouvé par l'image (droite, à l'envers, de côté, de travers)
@@ -175,7 +195,7 @@ export async function render(root, { catalog, snapshot, store, param }) {
   let fromPhoto = false; // reconnaissance d'une photo choisie (et non de la caméra)
   let lastTaken = null; // rafale : ids de la dernière carte prise (et de ses rééditions), à ne pas reprendre aussitôt
   let openEntry = null; // rafale : entrée de la pile dont on affiche les autres possibilités
-  const indexReady = loadFingerprints().then((i) => { index = i; if (i && alive) analyzer = createAnalyzer(i); }, () => {});
+  const indexReady = loadFingerprints().then((i) => { index = i; if (i && alive) analyzer = createAnalyzer(i, { deepBase: new URL(`${DATA_URL}/cardcorpus`, location.href).href }); }, () => {});
 
   store.listHoldings()
     .then((rows) => { owned = new Map(rows.map((r) => [r.id_product, r.qty])); connected = true; if (prefs.mode === 'burst') drawPile(); else if (current) drawResult(); })
@@ -316,7 +336,8 @@ export async function render(root, { catalog, snapshot, store, param }) {
       // Grand reflet sur la carte : en l'inclinant un peu, le reflet se déplace et l'image suivante passe.
       else if (!paused) {
         pill.textContent = glare > GLARE_HINT ? 'Reflet sur la carte : inclinez-la un peu'
-          : unclear() ? 'Carte vue mais floue : éloignez un peu le téléphone'
+          : deepBusy ? 'Carte vue : analyse approfondie…'
+            : unclear() ? 'Carte vue mais floue : éloignez un peu le téléphone'
             : lastNumber ? pill.textContent : 'Recherche d’une carte…';
       }
       // Numéro déjà lu : l'image n'a plus qu'à choisir parmi les cartes qui le portent, avec un seuil plus souple.
@@ -326,7 +347,7 @@ export async function render(root, { catalog, snapshot, store, param }) {
         detected(cardsOf([...new Set(ids)]), ALTERNATIVES, 'confirmed');
       } else {
         const hit = imageTracker.push(top);
-        if (hit) { detected(cardsOf(hit.ids)); confirmNumber(); }
+        if (hit) { detected(cardsOf(hit.ids)); confirmNumber(); } else maybeDeep();
       }
     } catch (err) {
       console.warn('Reconnaissance par l’image :', err);
@@ -372,7 +393,7 @@ export async function render(root, { catalog, snapshot, store, param }) {
     const gap = top.length > 4 ? top[4].distance - top[0].distance : '—';
     const ok = acceptMatch(top, RULE) ? '✓' : '✗';
     const card = top[0] ? catalog.byId.get(top[0].id) : null;
-    pill.textContent = `${ok} d ${d}/${SCAN_MAX_DISTANCE} (${SCAN_RULE.wide.maxDistance}) · écart ${gap}/${SCAN_MIN_GAP} (${SCAN_RULE.wide.minGap}) · analyse ${Math.round(ms)} ms · ${(frames.length / 2).toFixed(1)} img/s · ${how} · reflet ${Math.round(glare * 100)} % · ${poseName(pose)}${card ? ` · ${card.s} ${card.n}` : ''}`;
+    pill.textContent = `${ok} d ${d}/${SCAN_MAX_DISTANCE} (${SCAN_RULE.wide.maxDistance}) · écart ${gap}/${SCAN_MIN_GAP} (${SCAN_RULE.wide.minGap}) · analyse ${Math.round(ms)} ms · ${(frames.length / 2).toFixed(1)} img/s · ${how} · reflet ${Math.round(glare * 100)} % · ${poseName(pose)}${card ? ` · ${card.s} ${card.n}` : ''} · recours ${look.deep ?? '—'}${look.deepMs ? ` (${(look.deepMs / 1000).toFixed(1)} s)` : ''}${lastDeep?.ran ? ` : ${lastDeep.top[0]?.sim.toFixed(2) ?? '—'} en ${Math.round(lastDeep.ms)} ms` : ''}`;
   }
 
   const cardsOf = (ids) => ids.map((id) => catalog.byId.get(id)).filter(Boolean);
