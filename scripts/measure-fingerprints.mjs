@@ -199,15 +199,17 @@ for (const f of FILTERS.map((x) => x.name)) {
 // tissu, dégradé), à une taille et un angle variables, avec lumière, teinte, flou et compression ; puis lookFrame
 // (plusieurs découpages autour du cadre), comme sur le téléphone. Sans carte : fond seul, produit scellé dans le cadre.
 const FW = 375, FH = Math.round(FW * 88 / 63);
-function texture() {
-  const px = Buffer.alloc(FW * FH * 3);
-  const kind = Math.floor(rnd() * 3), base = [rnd() * 200 + 30, rnd() * 200 + 30, rnd() * 200 + 30], f = 4 + rnd() * 12, g = rnd() * 6;
-  for (let y = 0; y < FH; y++) for (let x = 0; x < FW; x++) {
+// `res` : taille de l'aperçu en multiples de FW (2 : image de la caméra avant réduction).
+function texture(res = 1) {
+  const W = FW * res, H = FH * res;
+  const px = Buffer.alloc(W * H * 3);
+  const kind = Math.floor(rnd() * 3), base = [rnd() * 200 + 30, rnd() * 200 + 30, rnd() * 200 + 30], f = (4 + rnd() * 12) * res, g = rnd() * 6;
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
     const n = (rnd() - 0.5) * 30;
-    const v = kind === 0 ? 30 * Math.sin(x / f + Math.sin(y / 40) * g) : kind === 1 ? 25 * Math.sign(Math.sin(x / f) * Math.sin(y / f)) : 60 * (y / FH - 0.5);
-    px.set(base.map((b) => Math.max(0, Math.min(255, Math.round(b + v + n)))), (y * FW + x) * 3);
+    const v = kind === 0 ? 30 * Math.sin(x / f + Math.sin(y / (40 * res)) * g) : kind === 1 ? 25 * Math.sign(Math.sin(x / f) * Math.sin(y / f)) : 60 * (y / H - 0.5);
+    px.set(base.map((b) => Math.max(0, Math.min(255, Math.round(b + v + n)))), (y * W + x) * 3);
   }
-  return sharp(px, { raw: { width: FW, height: FH, channels: 3 } });
+  return sharp(px, { raw: { width: W, height: H, channels: 3 } });
 }
 /** Reflets : 1 à 3 taches blanches à bord doux sur la carte (5 à 20 % de sa surface). */
 function glareSvg(w, h) {
@@ -219,21 +221,22 @@ function glareSvg(w, h) {
 }
 // `turn` : carte tournée de quarts de tour (2 : à l'envers ; 1 : couchée, alors à la largeur du cadre) ; `angle` : inclinaison
 // en degrés (par défaut entre −5 et +5).
-async function scene(buf, { glare = false, turn = 0, angle = null, scale = 0.7 + rnd() * 0.16, shift = 0.04, shear = 0 } = {}) {
+async function scene(buf, { glare = false, turn = 0, angle = null, scale = 0.7 + rnd() * 0.16, shift = 0.04, shear = 0, res = 1 } = {}) {
   angle ??= (rnd() - 0.5) * 10;
-  const cw = Math.round(FW * scale * (turn % 2 ? 63 / 88 : 1)), chh = Math.round(cw * 88 / 63);
+  const FW_ = FW * res, FH_ = FH * res;
+  const cw = Math.round(FW_ * scale * (turn % 2 ? 63 / 88 : 1)), chh = Math.round(cw * 88 / 63);
   let cardImg = sharp(buf).resize(cw, chh, { fit: 'fill' });
   if (glare) cardImg = sharp(await cardImg.png().toBuffer()).composite([{ input: glareSvg(cw, chh) }]);
   if (shear) cardImg = sharp(await cardImg.png().toBuffer()).affine([[1, shear], [0, 1 - Math.abs(shear) / 2]], { background: { r: 0, g: 0, b: 0, alpha: 0 } });
   let card = await sharp(await cardImg.png().toBuffer()).rotate(turn * 90 + angle, { background: { r: 0, g: 0, b: 0, alpha: 0 } }).png().toBuffer();
   let m = await sharp(card).metadata();
   // très penchée, la carte peut déborder de l'aperçu : réduite pour y tenir
-  if (m.width > FW || m.height > FH) { card = await sharp(card).resize(FW, FH, { fit: 'inside' }).png().toBuffer(); m = await sharp(card).metadata(); }
-  const left = Math.round((FW - m.width) / 2 + (rnd() - 0.5) * FW * shift), top = Math.round((FH - m.height) / 2 + (rnd() - 0.5) * FH * shift);
-  let img = (await texture()).composite([{ input: card, left: Math.max(0, left), top: Math.max(0, top) }]);
+  if (m.width > FW_ || m.height > FH_) { card = await sharp(card).resize(FW_, FH_, { fit: 'inside' }).png().toBuffer(); m = await sharp(card).metadata(); }
+  const left = Math.round((FW_ - m.width) / 2 + (rnd() - 0.5) * FW_ * shift), top = Math.round((FH_ - m.height) / 2 + (rnd() - 0.5) * FH_ * shift);
+  let img = (await texture(res)).composite([{ input: card, left: Math.max(0, left), top: Math.max(0, top) }]);
   img = sharp(await img.png().toBuffer()).modulate({ brightness: 0.75 + rnd() * 0.45 });
   if (rnd() < 0.5) img = img.linear([1 + rnd() * 0.15, 1, 1 - rnd() * 0.15], [0, 0, 0]);
-  if (rnd() < 0.5) img = img.blur(0.5 + rnd());
+  if (rnd() < 0.5) img = img.blur((0.5 + rnd()) * res);
   return sharp(await img.jpeg({ quality: 60 }).toBuffer());
 }
 async function look(img, opts = {}) {
@@ -367,5 +370,45 @@ lines.push('## Sens de la carte', '',
   `Scènes sans carte (${poseNeg.length}) faussement acceptées : ${pct(fpPlain)} sans recherche du sens, ${pct(fpSearch)} avec, ${pct(fpAny)} avec contour (sur l'une des 4 images).`,
   `Durée d'analyse d'une image (sur le serveur de mesure) : ${mean(timing.plain).toFixed(1)} ms sans, ${mean(timing.search).toFixed(1)} ms avec le sens, ${mean(timing.any).toFixed(1)} ms avec contour.`, '');
 console.log(`sens de la carte : ${((Date.now() - t0) / 1000).toFixed(0)} s`);
+// ---------- Pleine résolution ----------
+// Aperçu à 2 × FW (image de la caméra) : tout réduit à FW comme aujourd'hui, ou contour cherché sur l'image réduite mais
+// carte découpée dans la grande. Mêmes scènes pour les deux ; 150 cartes par situation, 4 images par scène.
+if (cv) {
+  const shrink = async (buf) => raw(sharp(buf).resize(FW, FH, { fit: 'fill' }));
+  const scenes = [];
+  for (const sit of SITUATIONS) {
+    for (const r of sample.slice(300, 450)) {
+      const buf = await (await scene(await readFile(join(values.cache, fileOf(r.id))), { ...sit.opts(), res: 2 })).png().toBuffer();
+      scenes.push({ sit: sit.name, id: r.id, low: await shrink(buf), full: await raw(sharp(buf)) });
+    }
+  }
+  const negs = [];
+  for (let k = 0; k < 150; k++) { const buf = await (await texture(2)).png().toBuffer(); negs.push({ low: await shrink(buf), full: await raw(sharp(buf)) }); }
+  const MODES = [{ name: 'aperçu réduit (actuel)', full: false }, { name: 'carte découpée en pleine résolution', full: true }];
+  const resRows = [];
+  for (const mode of MODES) {
+    const run4 = (q) => {
+      const search = createPoseSearch();
+      const tops = [];
+      for (let k = 0; k < 4; k++) tops.push(lookAny(cv, index, search, q.low.rgba, q.low.width, q.low.height, { rule: RULE, accept: acceptMatch, full: mode.full ? q.full : null }).top);
+      return tops;
+    };
+    const t1 = performance.now();
+    const bySit = {};
+    for (const q of scenes) {
+      const top = run4(q).at(-1);
+      (bySit[q.sit] ??= []).push(acceptMatch(top, RULE) && top.slice(0, 3).some((x) => x.id === q.id));
+    }
+    const ms = (performance.now() - t1) / (scenes.length * 4);
+    const fp = negs.filter((q) => run4(q).some((top) => acceptMatch(top, RULE))).length / negs.length;
+    resRows.push({ name: mode.name, bySit, fp, ms });
+  }
+  const sitNames = SITUATIONS.map((x) => x.name);
+  const mean2 = (xs) => xs.filter(Boolean).length / xs.length;
+  lines.push('## Pleine résolution', '', `150 cartes par situation, aperçu de ${FW * 2} px de large ; reconnues (acceptée et bonne parmi les 3), puis fausses reconnaissances sur ${negs.length} scènes sans carte.`, '',
+    `| découpe | ${sitNames.join(' | ')} | moyenne | fausses | ms/image |`, `|---|${sitNames.map(() => '---:').join('|')}|---:|---:|---:|`,
+    ...resRows.map((r) => `| ${r.name} | ${sitNames.map((n) => pct(mean2(r.bySit[n]))).join(' | ')} | ${pct(mean2(Object.values(r.bySit).flat()))} | ${pct(r.fp)} | ${r.ms.toFixed(1)} |`), '');
+  console.log(`pleine résolution : ${((Date.now() - t0) / 1000).toFixed(0)} s`);
+}
 await writeFile(join(values.out, 'measure.md'), lines.join('\n'));
 console.log(lines.join('\n'));

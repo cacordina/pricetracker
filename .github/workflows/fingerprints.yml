@@ -26,6 +26,18 @@ on:
         description: 'Comparer aussi les variantes sans numéro (environ 10 minutes)'
         type: boolean
         default: false
+      embeddings:
+        description: 'Comparer un réseau de neurones (MobileNet) à l''empreinte (environ 20 minutes)'
+        type: boolean
+        default: false
+      cardcorpus:
+        description: 'Comparer le modèle de CardCorpus (entraîné sur les cartes) à l''empreinte (environ 30 minutes)'
+        type: boolean
+        default: false
+      cardcorpus_variants:
+        description: 'CardCorpus : précision selon la compression et le prétraitement (environ 40 minutes)'
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -65,6 +77,49 @@ jobs:
         run: |
           node scripts/experiment-fingerprints.mjs --data data --cache .images --out out --sample 600
           cat out/experiment.md >> "$GITHUB_STEP_SUMMARY"
+      # tfjs-node 4.22 ne fonctionne pas avec Node 24 (util.isNullOrUndefined retiré).
+      - uses: actions/setup-node@v7
+        if: inputs.embeddings
+        with:
+          node-version: 20
+      - name: Comparer MobileNet à l'empreinte
+        if: inputs.embeddings
+        run: |
+          # Même commande que plus haut (sinon npm retire sharp), puis le script d'installation de tfjs-node (bibliothèque
+          # TensorFlow native), que npm ne lance plus de lui-même.
+          npm install --no-save sharp@0.33.5 @techstark/opencv-js@4.10.0-release.1 @tensorflow/tfjs-node@4.22.0 @tensorflow-models/mobilenet@2.1.1
+          (cd node_modules/@tensorflow/tfjs-node && PATH="$PWD/../../.bin:$PATH" node scripts/install.js)
+          node scripts/experiment-embeddings.mjs --data data --cache .images --out out --sample 400
+          cat out/embeddings.md >> "$GITHUB_STEP_SUMMARY"
+      - name: Cartes abîmées pour l'essai CardCorpus
+        if: inputs.cardcorpus || inputs.cardcorpus_variants
+        run: node scripts/dump-degraded.mjs --data data --cache .images --out out/degraded --sample 400
+      # Second recours du scanner (site/lib/deep.js) : modèle de CardCorpus sur 8 bits et vecteurs du catalogue, publiés
+      # sur main ; mesurés face à l'empreinte à la demande. Un échec ici n'empêche pas de publier les empreintes.
+      - uses: actions/setup-python@v6
+        if: github.ref == 'refs/heads/main' || inputs.cardcorpus || inputs.cardcorpus_variants
+        with:
+          python-version: '3.12'
+      - name: CardCorpus, compression et prétraitement
+        if: inputs.cardcorpus_variants
+        run: |
+          pip install -q torch torchvision --index-url https://download.pytorch.org/whl/cpu
+          pip install -q "cardcorpus-scanner @ git+https://github.com/cardcorpus/pokemon-card-scanner"
+          python scripts/experiment-cardcorpus-variants.py --cache .images --degraded out/degraded --out out
+          cat out/cardcorpus-variants.md >> "$GITHUB_STEP_SUMMARY"
+      - name: Modèle de reconnaissance CardCorpus
+        if: github.ref == 'refs/heads/main' || inputs.cardcorpus
+        continue-on-error: ${{ !inputs.cardcorpus }}
+        run: |
+          # PyTorch pour processeur d'abord (sinon pip prend la version pour carte graphique, plusieurs Go)
+          pip install -q torch torchvision --index-url https://download.pytorch.org/whl/cpu
+          pip install -q "cardcorpus-scanner @ git+https://github.com/cardcorpus/pokemon-card-scanner"
+          python scripts/experiment-cardcorpus.py --cache .images --out out --previous data/cardcorpus ${{ inputs.cardcorpus && '--degraded out/degraded' || '' }}
+          if [ -f out/cardcorpus.md ]; then cat out/cardcorpus.md >> "$GITHUB_STEP_SUMMARY"; fi
+          rm -rf out/degraded
+      - name: Ménage des cartes abîmées
+        if: always()
+        run: rm -rf out/degraded
       - uses: actions/upload-artifact@v7
         with:
           name: fingerprints
@@ -77,8 +132,13 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add fingerprints.bin
+          if [ -f ../out/cardcorpus/spec.json ]; then
+            mkdir -p cardcorpus
+            (cd ../out/cardcorpus && cp spec.json matcher-int8.onnx ids.u32 pca-mean.f32 pca-128.f32 pca-scale.f32 catalog-pca128.i8 ../../data/cardcorpus/ && { cp cardcorpus-* ../../data/cardcorpus/ 2>/dev/null || true; })
+            git add cardcorpus
+          fi
           git diff --cached --quiet && { echo "Empreintes inchangées"; exit 0; }
-          git commit -q -m "empreintes du scanner du $(date -u +%F)"
+          git commit -q -m "empreintes et modèle du scanner du $(date -u +%F)"
           # La mise à jour quotidienne peut avoir poussé entre-temps : on se replace dessus (fichiers différents).
           for i in 1 2 3; do git pull -q --rebase && git push -q && exit 0; sleep 10; done
           exit 1

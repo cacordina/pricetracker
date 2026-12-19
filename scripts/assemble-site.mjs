@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Assemble le site publié : le code (site/), les données utiles au site (catalogue allégé, instantané, historiques
-// découpés par année, prix TCGplayer, empreintes du scanner) et le service worker prêt pour le hors connexion.
+// découpés par année, prix TCGplayer, empreintes et modèle du scanner) et le service worker prêt pour le hors connexion.
 // Usage : node scripts/assemble-site.mjs <dossier des données> <dossier de sortie>
 import { cp, mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -43,6 +43,8 @@ export async function assembleSite(dataDir, outDir) {
     await copyHistories(join(dataDir, 'us', 'history'), join(outDir, 'data', 'us', 'history'), setIds);
   }
   if (await exists(join(dataDir, 'fingerprints.bin'))) await cp(join(dataDir, 'fingerprints.bin'), join(outDir, 'data', 'fingerprints.bin'));
+  // Second recours du scanner (site/lib/deep.js) : modèle de reconnaissance et vecteurs du catalogue, avec leurs licences.
+  if (await exists(join(dataDir, 'cardcorpus', 'spec.json'))) await cp(join(dataDir, 'cardcorpus'), join(outDir, 'data', 'cardcorpus'), { recursive: true });
   return buildSw(outDir);
 }
 
