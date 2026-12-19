@@ -19,6 +19,7 @@ import { cardImg, esc, chips, onChip, loadPrefs, savePrefs } from '../lib/ui.js'
 
 const CARD_RATIO = 63 / 88;
 
+const UNCLEAR_MS = 1500; // carte vue sans être reconnue depuis ce temps : conseil de reculer le téléphone (image floue)
 const GLARE_HINT = 0.04; // part du cadre en reflet au-delà de laquelle on conseille d'incliner la carte
 const FRAME_WIDTH = 375; // largeur de l'aperçu analysé : la carte y fait environ 300 px (le catalogue : images de 200 à 250 px)
 const ALTERNATIVES = 2; // autres possibilités affichées sous la carte reconnue
@@ -151,6 +152,8 @@ export async function render(root, { catalog, snapshot, store, param }) {
   const evidence = createEvidence(catalog); // cumule ce qui est lu d'une image à l'autre
   const RULE = SCAN_RULE;
   const imageTracker = createImageTracker({ ...RULE, fast: SCAN_FAST });
+  let cardSeenSince = null; // depuis quand une carte est vue (contour) sans être reconnue
+  const unclear = () => cardSeenSince !== null && performance.now() - cardSeenSince > UNCLEAR_MS;
   let useBitmaps = typeof createImageBitmap === 'function'; // capture par ImageBitmap (repli sur un canvas si elle échoue)
   let analyzer = null; // reconnaissance par l'image, dans un worker si possible (voir analyzer.js)
   let pose = UPRIGHT; // sens de la carte dans le cadre trouvé par l'image (droite, à l'envers, de côté, de travers)
@@ -281,6 +284,8 @@ export async function render(root, { catalog, snapshot, store, param }) {
       const { hash, top, glare } = look;
       lastHash = hash;
       pose = look.pose;
+      // Carte trouvée (contour) mais pas reconnue depuis un moment : le plus souvent une image floue, téléphone trop près.
+      if (look.contour && !acceptMatch(top, RULE)) cardSeenSince ??= performance.now(); else cardSeenSince = null;
       // Contour montré seulement s'il désigne une carte qui se détache (reconnue, ou nettement plus proche que les
       // autres) : un rectangle quelconque trouvé dans l'image n'est pas dessiné.
       const accepted = acceptMatch(top, RULE);
@@ -288,7 +293,11 @@ export async function render(root, { catalog, snapshot, store, param }) {
       drawOutline(accepted || standsOut ? look : { ...look, contour: null }, accepted);
       if (diag) showDiag(top, look, grabMs, performance.now() - t0);
       // Grand reflet sur la carte : en l'inclinant un peu, le reflet se déplace et l'image suivante passe.
-      else if (!paused) pill.textContent = glare > GLARE_HINT ? 'Reflet sur la carte : inclinez-la un peu' : lastNumber ? pill.textContent : 'Recherche d’une carte…';
+      else if (!paused) {
+        pill.textContent = glare > GLARE_HINT ? 'Reflet sur la carte : inclinez-la un peu'
+          : unclear() ? 'Carte vue mais floue : éloignez un peu le téléphone'
+            : lastNumber ? pill.textContent : 'Recherche d’une carte…';
+      }
       // Numéro déjà lu : l'image n'a plus qu'à choisir parmi les cartes qui le portent, avec un seuil plus souple.
       const ranked = lastRead.length ? rankByImage(index, hash, lastRead) : [];
       if (ranked[0] && ranked[0].distance <= SCAN_MAX_DISTANCE_WITH_NUMBER) {

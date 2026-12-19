@@ -26,6 +26,10 @@ on:
         description: 'Comparer aussi les variantes sans numéro (environ 10 minutes)'
         type: boolean
         default: false
+      embeddings:
+        description: 'Comparer un réseau de neurones (MobileNet) à l\'empreinte (environ 20 minutes)'
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -65,6 +69,12 @@ jobs:
         run: |
           node scripts/experiment-fingerprints.mjs --data data --cache .images --out out --sample 600
           cat out/experiment.md >> "$GITHUB_STEP_SUMMARY"
+      - name: Comparer MobileNet à l'empreinte
+        if: inputs.embeddings
+        run: |
+          npm install --no-save @tensorflow/tfjs-node@4.22.0 @tensorflow-models/mobilenet@2.1.1
+          node scripts/experiment-embeddings.mjs --data data --cache .images --out out --sample 400
+          cat out/embeddings.md >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v7
         with:
           name: fingerprints
