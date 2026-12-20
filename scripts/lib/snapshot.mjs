@@ -1,6 +1,5 @@
 /** Instantané du jour et variations. Prix en centimes, variations en % à une décimale. */
 import { lowestSince, LOW_WINDOWS } from '../../site/lib/series.js';
-import { lowSignals } from '../../site/lib/deals.js';
 const TOLERANCE_DAYS = 3;
 
 const shift = (date, days) => new Date(Date.parse(`${date}T00:00:00Z`) - days * 86400000).toISOString().slice(0, 10);
@@ -28,11 +27,9 @@ export function pctChange(history, id, date, days) {
 }
 
 /**
- * snapshot = { date, approx: { d7, d30 }, lowReady: { 30, 90 },
- *   cards: { [id]: [trend, low, avg1, avg7, avg30, d7, d30, lowDays, lowGap, lowStreak, prevLow, medLow, sales, salesN] } }
+ * snapshot = { date, approx: { d7, d30 }, lowReady: { 30, 90 }, cards: { [id]: [trend, low, avg1, avg7, avg30, d7, d30, lowDays, lowGap] } }
  * lowDays / lowGap : « au plus bas depuis 30 ou 90 jours » et écart à la médiane (lowestSince) ; lowReady dit si
  * l'historique remonte déjà assez loin pour chaque durée.
- * lowStreak … salesN : signaux de l'annonce la moins chère pour « À saisir » (lowSignals), null sans annonce.
  * Les variations portent sur le prix retenu (moyenne 7 j). Tant que l'historique ne remonte pas assez loin,
  * elles valent null (on n'estime plus) et `approx` le signale (true = pas encore disponible).
  */
@@ -53,10 +50,7 @@ export function buildSnapshot({ date, prices, histories, catalog }) {
     const d30 = approx.d30 ? null : pctChange(h, card.id, date, 30);
     const at = h?.dates.indexOf(date) ?? -1;
     const low = at >= 0 ? lowestSince(h.dates, h.cards[card.id]?.p, at) : null;
-    const series = h?.cards[card.id];
-    const sig = at >= 0 && p.l !== null && p.l !== undefined && series ? lowSignals(series.l, series.a, at) : null;
-    cards[card.id] = [p.t ?? null, p.l ?? null, p.a ?? null, p.a7 ?? null, p.a30 ?? null, d7, d30, low?.days ?? null, low?.gapPct ?? null,
-      sig?.streak ?? null, sig?.prevLow ?? null, sig?.medLow ?? null, sig?.sales ?? null, sig?.salesN ?? null];
+    cards[card.id] = [p.t ?? null, p.l ?? null, p.a ?? null, p.a7 ?? null, p.a30 ?? null, d7, d30, low?.days ?? null, low?.gapPct ?? null];
   }
   // Le signal « au plus bas depuis N jours » existe-t-il déjà ? (l'historique doit remonter assez loin)
   const firstDate = all.map((h) => h.dates[0]).filter(Boolean).sort()[0];
