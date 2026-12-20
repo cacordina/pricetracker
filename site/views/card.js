@@ -5,7 +5,6 @@ import { formatEuro, formatPct, formatUsd } from '../lib/format.js';
 import { cardmarketUrl, ebaySoldUrl, vintedUrl } from '../lib/links.js';
 import { alignTo } from '../lib/series.js';
 import { usdToEur, usGap } from '../lib/market.js';
-import { dealOf } from '../lib/deals.js';
 import { cardImg, chips, onChip, pctSpan, rarityTag, esc, RANGES, loadPrefs, savePrefs } from '../lib/ui.js';
 import { renderPriceChart, frDate } from '../lib/chart.js';
 import { renderMine } from '../lib/holding.js';
@@ -59,7 +58,6 @@ export async function render(root, { catalog, snapshot, store, param }) {
         ${priced ? `
           <div class="big" style="margin-top:10px">${formatEuro(price)}</div>
           <div class="muted" style="font-size:12px">${SOURCE_LABEL[source]}</div>
-          ${snapTag(dealOf(row))}
           ${row[COL.lowDays] ? `<div style="margin:4px 0"><span class="tag">Au plus bas depuis ${row[COL.lowDays]} jours</span> <span class="muted" style="font-size:12px">${formatPct(row[COL.lowGap])} sous la médiane</span></div>` : ''}
           <div>${row[COL.d7] === null && row[COL.d30] === null
             ? '<span class="muted" style="font-size:13px">Variations après 7 jours de relevés</span>'
@@ -124,11 +122,4 @@ export async function render(root, { catalog, snapshot, store, param }) {
 
 export function mounted(root) {
   root._draw?.(); // le graphique a besoin d'être dans la page pour connaître sa largeur
-}
-
-/** Annonce la moins chère sous la valeur de la carte (« À saisir » du Marché), avec ce qui fait douter. */
-function snapTag(deal) {
-  if (!deal) return '';
-  const why = [deal.kind === 'any' ? 'affaire même abîmée' : 'affaire si bon état', ...deal.reasons, ...deal.notes].join(' · ');
-  return `<div style="margin:4px 0"><span class="tag">À saisir : annonce à ${formatEuro(deal.low)} (${formatPct(deal.gapPct)})</span> <span class="muted" style="font-size:12px">${esc(why)}</span></div>`;
 }
