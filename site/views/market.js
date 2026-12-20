@@ -2,6 +2,8 @@
 import { formatEuro } from '../lib/format.js';
 import { marketList, cheaperInEurope } from '../lib/market.js';
 import { dealList } from '../lib/deals.js';
+import { cardmarketUrl } from '../lib/links.js';
+import { CARDMARKET_FILTERS } from '../config.js';
 import { loadUsSnapshot } from '../lib/data.js';
 import { cardRow, chips, onChip, loadPrefs, savePrefs, esc, exploreTabs, loadMine, OWN_CHIPS, ownFilter, MAX_CHIPS, maxCents } from '../lib/ui.js';
 import { frDate } from '../lib/chart.js';
@@ -77,11 +79,12 @@ export async function render(root, { catalog, snapshot, store }) {
         ...(mine ? [{ key: 'own', label: 'Ma collection', options: OWN_CHIPS, value: prefs.own }] : []),
       ], { open: panel.open })}
       ${prefs.tab === 'deals' && prefs.deal !== 'avg' ? `<div class="muted" style="font-size:13px">Cartes dont le prix est le plus bas depuis ${lowDays} jours et nettement sous leur médiane sur la période ; écart à cette médiane à droite.</div>` : ''}
-      ${prefs.tab === 'snap' ? `<div class="muted" style="font-size:13px">Annonce la moins chère sur Cardmarket (état et vendeur inconnus) nettement sous la valeur de la carte (moyenne des ventes 7 j) : sous 40 %, c’est une affaire même abîmée ; sous 75 %, si elle est en bon état. Prix de l’annonce et écart à la valeur à droite. Une vraie affaire part vite : regardez dans la journée.</div>` : ''}
+      ${prefs.tab === 'snap' ? `<div class="muted" style="font-size:13px">Annonce la moins chère sur Cardmarket (état et vendeur inconnus) nettement sous la valeur de la carte (moyenne des ventes 7 j) : sous 40 %, c’est une affaire même abîmée ; sous 75 %, si elle est en bon état. Prix de l’annonce et écart à la valeur à droite. Une vraie affaire part vite : regardez dans la journée.</div><div class="banner">Attention : ce prix vaut pour toutes les langues (japonais, coréen, chinois), Cardmarket ne publie pas de plus bas par langue. Le lien sous chaque carte ouvre ses offres en japonais pour vérifier.</div>` : ''}
       ${lowWaiting ? `<div class="banner">Ce critère demande ${lowDays} jours d’historique${readyOn ? ` : disponible vers le ${esc(frDate(readyOn))}` : ''}. En attendant, choisissez « Sous la moyenne 30 j » dans les filtres.</div>` : ''}
       ${approx ? `<div class="banner">Les variations sur ${prefs.window} jours apparaîtront après ${prefs.window} jours de relevés de la moyenne des ventes 7 j (prix suivi par le site depuis le changement). En attendant, voyez les bonnes affaires.</div>` : ''}
       ${list.length
-        ? list.map(({ card, trend, change, usEur, sub }) => cardRow(card, catalog.sets, { trend, change, mine, ...(usEur !== undefined ? { sub: `TCGplayer ≈ ${formatEuro(usEur)}` } : sub ? { sub } : {}) })).join('')
+        ? list.map(({ card, trend, change, usEur, sub }) => cardRow(card, catalog.sets, { trend, change, mine, ...(usEur !== undefined ? { sub: `TCGplayer ≈ ${formatEuro(usEur)}` } : sub ? { sub } : {}) })
+          + (prefs.tab === 'snap' ? `<a class="muted snaplink" href="${esc(cardmarketUrl(card.id, CARDMARKET_FILTERS))}" target="_blank" rel="noopener">Offres en japonais sur Cardmarket ↗</a>` : '')).join('')
         : `<p class="state">${empty}</p>`}
       ${list.length === 100 ? '<p class="muted" style="text-align:center;margin-top:12px">100 premières cartes affichées.</p>' : ''}`;
   }

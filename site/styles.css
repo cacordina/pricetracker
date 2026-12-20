@@ -147,6 +147,7 @@ select.chip option { color: var(--text); background: var(--panel); }
 .row .price { text-align: right; white-space: nowrap; font: 600 17px/1.25 var(--num); font-variant-numeric: tabular-nums; }
 .row .price > div { font-size: 14px; }
 .row .noimg { font-size: 0; }
+.snaplink { display: block; margin: -4px 0 8px 62px; font-size: 13px; text-decoration: underline; }
 .row .noimg::after { content: "?"; font-size: 16px; }
 /* « Possédée » et « envie » dans les listes : discrètes, mais repérables d'un coup d'œil. */
 .mine { display: inline-block; font: 700 11px/1 var(--num); border-radius: 5px; padding: 3px 6px; vertical-align: 1px; margin-left: 4px; }
