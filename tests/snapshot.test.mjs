@@ -37,13 +37,13 @@ const prices = new Map([
 test('historique court : pas de variation estimée, approx le signale', () => {
   const s = buildSnapshot({ date: d(10), prices, histories: { A: { dates: [d(9), d(10)], cards: { 1: series([110, 120]) } } }, catalog });
   assert.deepEqual(s.approx, { d7: true, d30: true });
-  assert.deepEqual(s.cards[1], [120, 60, 115, 100, 150, null, null, null, null]);
+  assert.deepEqual(s.cards[1], [120, 60, 115, 100, 150, null, null, null, null, 0, null, null, 0, 0]);
   assert.equal(s.date, d(10));
 });
 test('carte sans aucun prix : absente', () => {
   const s = buildSnapshot({ date: d(10), prices, histories: { A: { dates: [d(10)], cards: {} } }, catalog });
   assert.equal(2 in s.cards, false);
-  assert.deepEqual(s.cards[3], [50, null, null, null, 0, null, null, null, null]);
+  assert.deepEqual(s.cards[3], [50, null, null, null, 0, null, null, null, null, null, null, null, null, null]); // sans annonce : pas de signaux
 });
 test('historique d’au moins 7 jours : d7 calculé sur le prix retenu, d30 pas encore', () => {
   const s = buildSnapshot({ date: d(10), prices, histories: { A: h }, catalog });
@@ -64,7 +64,14 @@ test('au plus bas depuis 30 jours : enregistré dans l’instantané, avec la di
   const today = ds.at(-1);
   const hist = { dates: ds, cards: { 1: series(ds.map((_, i) => (i === ds.length - 1 ? 80 : 100 + (i % 3)))) } };
   const s = buildSnapshot({ date: today, prices: new Map([[1, { t: 80, l: 70, a: 80, a7: 80, a30: 99 }]]), histories: { A: hist }, catalog });
-  assert.deepEqual(s.cards[1].slice(7), [30, -20.8]); // 80 contre une médiane de 101
+  assert.deepEqual(s.cards[1].slice(7, 9), [30, -20.8]); // 80 contre une médiane de 101
   assert.deepEqual(s.lowReady, { 30: true, 90: false });
   assert.equal(s.since, ds[0]);
+});
+
+test('signaux de l’annonce la moins chère, calculés sur l’historique', () => {
+  const hist = { dates: [d(7), d(8), d(9), d(10)], cards: { 1: { p: [1, 1, 1, 1], t: [1, 1, 1, 1], l: [500, 300, 302, 300], a: [10, 10, 12, 13] } } };
+  const s = buildSnapshot({ date: d(10), prices: new Map([[1, { t: 1, l: 300, a: 13, a7: 1, a30: 1 }]]), histories: { A: hist }, catalog });
+  // déjà à 300 (à 2 % près) aux deux relevés précédents ; plus bas des précédents 300 ; 2 ventes sur 3 relevés comparables
+  assert.deepEqual(s.cards[1].slice(9), [2, 300, null, 2, 3]);
 });
