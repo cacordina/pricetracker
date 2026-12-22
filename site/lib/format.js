@@ -17,3 +17,6 @@ export function formatPct(value) {
   const sign = value > 0 ? '+' : value < 0 ? '−' : '';
   return `${sign}${Math.abs(value).toFixed(1).replace('.', ',')}${NBSP}%`;
 }
+
+/** Durée d'une reconnaissance, en secondes : « 0,6 s ». */
+export const delay = (ms) => `${(ms / 1000).toLocaleString('fr-FR', { minimumFractionDigits: 1, maximumFractionDigits: 1 })} s`;

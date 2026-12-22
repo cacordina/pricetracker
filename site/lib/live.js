@@ -6,7 +6,7 @@
 import { CARD_RATIO, hamming, nearest, scanHash, RECORD, SCAN_BYTES } from './fingerprint.js';
 import { quadArea, quadVariants, shrinkAround, uprightQuad, warpQuad } from './detect.js';
 
-/** Grand côté de l'image donnée au détecteur, un passage sur deux : il voit mieux les grandes cartes à 640, les petites à 960. */
+/** Grand côté de l'image donnée au détecteur : passage rapide, puis passage fin. Il voit mieux les grandes cartes à 640, les petites à 960. */
 export const LIVE_SIDES = [640, 960];
 export const LIVE_WIDTH = 1400; // grand côté de l'image envoyée à l'analyse
 const MIN_SIZE = 0.12; // une carte montrée occupe au moins cette part du petit côté de l'image
@@ -76,10 +76,10 @@ export function matchQuad(index, source, sourceWidth, sourceHeight, sourceQuad, 
 }
 
 /**
- * Les cartes d'une image : [{ quad, cards: [{ id, distance }], deep }], les plus grandes d'abord. `deep` : [{ id, sim }], réponse du
- * modèle pour la plus grande carte quand l'empreinte n'en a trouvé aucune de sûre ; vide sinon, ou tant qu'il n'est pas chargé.
+ * Les cartes d'une image : [{ quad, cards: [{ id, distance }] }], les plus grandes d'abord. Quand l'empreinte n'en a trouvé aucune
+ * de sûre, la première porte `crop`, la plus grande carte redressée, à montrer au modèle (voir modelLook).
  */
-export async function lookLive({ index, detector, deep = null }, rgba, width, height, side = LIVE_SIDES[0], options = {}) {
+export async function lookLive({ index, detector }, rgba, width, height, side = LIVE_SIDES[0], options = {}) {
   const min = MIN_SIZE * Math.min(width, height);
   const quads = (await detector.find(rgba, width, height, { side }))
     .map(({ quad }) => ({ quad: uprightQuad(quad), size: Math.sqrt(quadArea(quad)) }))
@@ -91,15 +91,14 @@ export async function lookLive({ index, detector, deep = null }, rgba, width, he
     const look = matchQuad(index, rgba, width, height, quad, options);
     const [best, , third] = look.cards; // la deuxième est souvent une réédition de la première
     const clear = best.distance <= CLEAR || (best.distance <= LIVE_RULE.sure.distance && !(third?.distance < best.distance + LIVE_RULE.sure.gap));
-    out.push({ ...look, deep: [] });
+    out.push(look);
     if (clear) return out; // la carte montrée est trouvée
   }
-  if (deep && out.length) {
-    const [vec] = await deep.embed([warpQuad(rgba, width, height, quads[0].quad)]);
-    out[0].deep = deep.index.nearest(vec, { limit: 5 });
-  }
+  if (out.length) out[0].crop = warpQuad(rgba, width, height, quads[0].quad);
   return out;
 }
+/** Réponse du modèle ([{ id, sim }]) pour une carte, à conclure comme une carte regardée (voir judge). */
+export const modelLook = (deep) => ({ cards: [], deep });
 const centre = (quad) => [0, 1].map((k) => quad.reduce((t, p) => t + p[k], 0) / 4);
 
 /**
@@ -113,8 +112,7 @@ export const LIVE_RULE = { sure: { distance: 64, gap: 8 }, likely: { distance: 7
  * `others` : cartes de même nom presque aussi proches (rééditions). `nameOf(id)` : nom de la carte.
  */
 export function judge({ cards, deep = [] }, nameOf, rule = LIVE_RULE) {
-  const best = cards[0];
-  if (!best) return null;
+  const best = cards[0] ?? { id: null, distance: Infinity };
   const name = nameOf(best.id);
   const rival = cards.find((c) => nameOf(c.id) !== name);
   const gap = (rival?.distance ?? Infinity) - best.distance;
@@ -136,27 +134,32 @@ export function judge({ cards, deep = [] }, nameOf, rule = LIVE_RULE) {
 
 /**
  * Suivi d'un live, image après image : une carte est annoncée dès qu'elle est sûre, ou probable deux fois de suite. Elle ne
- * l'est plus tant qu'elle reste à l'écran, sauf si une réédition du même nom se révèle plus proche.
+ * l'est plus tant qu'elle reste à l'écran, sauf si une réédition du même nom se révèle plus proche. Les analyses d'une image
+ * finissent dans le désordre : `frame` est son numéro (par défaut, la suivante) ; `model` : réponse du modèle, sans avis si rien.
  */
 export function createLiveTracker(nameOf, rule = LIVE_RULE) {
   let maybe = null; // nom de la carte probable de l'image précédente
   let reported = null; // { id, name, distance }
-  let found = false;
+  let found = false, foundAt = 0; // dernière image où une carte est reconnue
+  let latest = 0;
   return {
     /** La dernière image montrait-elle une carte reconnue (déjà annoncée ou non) ? */
     get found() { return found; },
-    push(looks) {
+    push(looks, { frame = latest + 1, model = false } = {}) {
+      latest = Math.max(latest, frame);
       const seen = looks.map((look) => judge(look, nameOf, rule)).filter(Boolean);
       const hit = seen.find((s) => s.level === 2) ?? seen.find((s) => nameOf(s.id) === maybe);
-      maybe = seen[0] ? nameOf(seen[0].id) : null;
-      found = !!hit;
-      if (!hit) return null;
+      if (!model) maybe = seen[0] ? nameOf(seen[0].id) : null;
+      if (!hit) { if (!model && frame > foundAt) found = false; return null; }
       const name = nameOf(hit.id);
+      if (frame < foundAt && reported?.name !== name) return null; // une autre carte a été reconnue depuis
+      found = true;
+      foundAt = Math.max(foundAt, frame);
       if (reported?.name === name && (hit.id === reported.id || hit.distance >= reported.distance - 2)) return null;
       reported = { id: hit.id, name, distance: hit.distance };
       return hit;
     },
-    reset() { maybe = null; reported = null; found = false; },
+    reset() { maybe = null; reported = null; found = false; foundAt = latest; },
   };
 }
 
@@ -183,32 +186,69 @@ export function sketch(rgba, width, height, cols = 16, rows = 22) {
 export const sameImage = (a, b) => a.reduce((t, v, i) => t + Math.abs(v - b[i]), 0) / a.length < 2;
 
 /**
- * Suit un live jusqu'à ce que `current()` soit faux : `grab()` donne l'image à analyser ({ rgba, width, height }, ou null
- * s'il n'y en a pas pour l'instant), `look(part, side)` l'analyse (voir lookLive), `onHit` reçoit chaque carte reconnue. Une
- * image déjà vue par tous les passages n'est pas réanalysée. Tant que le premier passage, le plus rapide, reconnaît la carte
- * d'une vidéo qui bouge, il est seul utilisé. `onFresh(false)` : la carte annoncée n'est plus reconnue à l'écran depuis `lostMs` ;
- * `onFresh(true)` : elle l'est de nouveau, ou une autre l'a remplacée.
+ * Suit un live jusqu'à ce que `current()` soit faux. `grab()` donne l'image à analyser ({ rgba, width, height }, ou null s'il n'y en a
+ * pas pour l'instant) ; `look(part, side)` y cherche les cartes (voir lookLive) ; `recognise(crop)` : réponse du modèle, [{ id, sim }].
+ * Le passage rapide regarde les images l'une après l'autre. Tant qu'il ne reconnaît rien, le passage fin et le modèle travaillent
+ * en même temps que lui, chacun sur la dernière image quand il est libre ; sans carte en vue, le passage fin se repose `idleMs`.
+ * Une image déjà vue n'est pas réanalysée.
+ * `onHit` reçoit chaque carte reconnue, avec `ms`, le temps passé depuis la prise de l'image. `onFresh(false)` : la carte annoncée
+ * n'est plus reconnue à l'écran depuis `lostMs` ; `onFresh(true)` : elle l'est de nouveau, ou une autre l'a remplacée.
  */
-export async function followLive({ grab, look, tracker, current, onHit, onFresh = () => {}, pauseMs = 150, lostMs = 2500 }) {
-  let pass = -1; // dernier passage fait
-  let last = null; // image du dernier passage, réduite
-  let same = 0;
+export async function followLive({ grab, look, recognise = async () => [], tracker, current, onHit, onFresh = () => {}, pauseMs = 150, lostMs = 2500, idleMs = 400 }) {
+  const [fastSide, fineSide] = LIVE_SIDES;
+  let frame = 0;
+  let fastSaw = null, fineSaw = null; // dernière image de chaque passage, réduite
+  let fineBusy = false, fineEnd = -Infinity, cardInView = false;
+  let modelBusy = false, waiting = null; // carte la plus récente à montrer au modèle
+  let failed = null;
   let fresh = true, seenAt = performance.now();
+  const push = (looks, image, model = false) => {
+    if (!current()) return;
+    const hit = tracker.push(looks, { frame: image.frame, model });
+    if (tracker.found) seenAt = performance.now();
+    if (hit) onHit({ ...hit, ms: performance.now() - image.at });
+  };
+  const askModel = async () => {
+    if (modelBusy) return;
+    modelBusy = true;
+    while (waiting && current() && !tracker.found) {
+      const { crop, image } = waiting;
+      waiting = null;
+      push([modelLook(await recognise(crop))], image, true);
+    }
+    waiting = null;
+    modelBusy = false;
+  };
+  const pass = async (image, side) => {
+    const looks = await look(image.part, side);
+    push(looks, image);
+    if (looks[0]?.crop && !tracker.found) {
+      waiting = { crop: looks[0].crop, image };
+      askModel().catch((err) => { failed = err; });
+    }
+    return looks.length > 0;
+  };
+  const startFine = (image) => {
+    if (fineBusy || (fineSaw && sameImage(fineSaw, image.small)) || (!cardInView && performance.now() - fineEnd < idleMs)) return;
+    fineBusy = true;
+    fineSaw = image.small;
+    pass(image, fineSide).then((any) => { cardInView = any; }, (err) => { failed = err; }).finally(() => { fineBusy = false; fineEnd = performance.now(); });
+  };
   while (current()) {
+    const at = performance.now();
     const part = await grab();
     if (!current()) return;
     if (part) {
-      const small = sketch(part.rgba, part.width, part.height);
-      same = last && sameImage(last, small) ? same + 1 : 0;
-      if (same < LIVE_SIDES.length) {
-        last = small;
-        pass = tracker.found && pass === 0 && same === 0 ? 0 : (pass + 1) % LIVE_SIDES.length;
-        const looks = await look(part, LIVE_SIDES[pass]);
+      const image = { part, at, small: sketch(part.rgba, part.width, part.height), frame: ++frame };
+      if (!tracker.found) startFine(image);
+      if (!fastSaw || !sameImage(fastSaw, image.small)) {
+        fastSaw = image.small;
+        if (await pass(image, fastSide)) cardInView = true;
         if (!current()) return;
-        const hit = tracker.push(looks);
-        if (hit) onHit(hit);
+        if (!tracker.found) startFine(image);
       }
     }
+    if (failed) throw failed;
     const now = performance.now();
     if (tracker.found) seenAt = now;
     if (fresh !== now - seenAt < lostMs) onFresh(fresh = !fresh);

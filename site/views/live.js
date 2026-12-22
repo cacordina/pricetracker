@@ -1,13 +1,14 @@
 // Live : pendant une vente en direct (Whatnot…), reconnaît la carte montrée à l'écran et donne son prix et le nombre
 // d'exemplaires possédés. L'image vient du partage d'écran quand le navigateur le propose (iPadOS 27, ordinateur), sinon d'une
 // capture d'écran. Rien n'est envoyé : l'analyse se fait sur l'appareil. Voir lib/live.js.
-import { acquireAnalyzer, releaseAnalyzer } from '../lib/analyzer.js';
+import { releaseAnalyzer } from '../lib/analyzer.js';
+import { acquireLiveAnalyzer } from '../lib/live-analyzer.js';
 import { loadFingerprints } from '../lib/data.js';
 import { DATA_URL } from '../config.js';
 import { displayName, priceOf } from '../lib/model.js';
-import { formatEuro } from '../lib/format.js';
+import { formatEuro, delay } from '../lib/format.js';
 import { cardImg, cardRow, esc, loadMine, loadPrefs, savePrefs, mineTags, rarityTag } from '../lib/ui.js';
-import { LIVE_SIDES, LIVE_WIDTH, fitZone, createLiveTracker, nameOfCard, SEEN_KEY, addSeen, followLive } from '../lib/live.js';
+import { LIVE_SIDES, LIVE_WIDTH, fitZone, modelLook, createLiveTracker, nameOfCard, SEEN_KEY, addSeen, followLive } from '../lib/live.js';
 
 const canShare = () => !!navigator.mediaDevices?.getDisplayMedia;
 
@@ -51,7 +52,7 @@ export async function render(root, { catalog, snapshot, store }) {
     const clear = $('clear');
     if (clear) clear.onclick = () => { seen = []; savePrefs(SEEN_KEY, { ids: [] }); drawSeen(); };
   }
-  function show({ id, others }) {
+  function show({ id, others, ms }) {
     const card = catalog.byId.get(id);
     if (!card) return;
     const qty = mine?.owned.get(id) ?? 0;
@@ -59,7 +60,7 @@ export async function render(root, { catalog, snapshot, store }) {
       : qty ? `<b class="up">Vous l’avez${qty > 1 ? ` ×${qty}` : ''}</b>` : '<b>Vous ne l’avez pas</b>';
     const alike = others.filter((o) => catalog.byId.has(o));
     now.innerHTML = `<a class="live-card" href="#/carte/${id}" target="_blank" rel="noopener">${cardImg(card, catalog.sets)}
-      <div><b>${esc(displayName(card))}</b><div class="muted">${esc(card.s)} ${esc(card.n)}${rarityTag(card)} ${mineTags(id, mine)}</div>
+      <div><b>${esc(displayName(card))}</b><div class="muted">${esc(card.s)} ${esc(card.n)}${rarityTag(card)} ${mineTags(id, mine)}${ms ? ` · ${delay(ms)}` : ''}</div>
       <div class="live-price">${formatEuro(priceOf(snapshot.cards[id]))}</div><div>${own}</div></div></a>
       ${alike.length ? `<details open><summary class="muted">Même illustration, autre édition : ${alike.length} autre${alike.length > 1 ? 's' : ''}</summary>${alike.map(row).join('')}</details>` : ''}`;
     now.classList.remove('old');
@@ -127,12 +128,13 @@ export async function render(root, { catalog, snapshot, store }) {
     return { rgba: ctx.getImageData(0, 0, canvas.width, canvas.height).data, width: canvas.width, height: canvas.height };
   }
   const look = (part, side) => analyzer.live(part.rgba.slice(), part.width, part.height, side);
+  const recognise = (crop) => analyzer.recognise(crop);
 
   async function ready() {
     if (!analyzer) {
       const index = await loadFingerprints();
       if (!alive || !index) return false;
-      analyzer ??= acquireAnalyzer(index, { liveBase: new URL(`${DATA_URL}/cardcorpus`, location.href).href });
+      analyzer ??= acquireLiveAnalyzer(index, { liveBase: new URL(`${DATA_URL}/cardcorpus`, location.href).href });
     }
     return analyzer.whenLive();
   }
@@ -153,7 +155,9 @@ export async function render(root, { catalog, snapshot, store }) {
         const search = async () => {
           for (const side of LIVE_SIDES) {
             if (hit || !current()) return;
-            hit = tracker.push(await look(part, side));
+            const looks = await look(part, side);
+            hit = tracker.push(looks);
+            if (!hit && looks[0]?.crop) hit = tracker.push([modelLook(await recognise(looks[0].crop))], { model: true });
           }
         };
         const complete = analyzer.deepReady; // le modèle, plus long à charger, reconnaît les cartes sous un reflet
@@ -167,7 +171,7 @@ export async function render(root, { catalog, snapshot, store }) {
         return;
       }
       say('Le live est suivi : le cadre doit entourer la vidéo, sans ce site.');
-      await followLive({ grab: () => (video.readyState >= 2 && !drag && !document.hidden ? grab() : null), look, tracker, current, onHit: show, onFresh: (fresh) => now.classList.toggle('old', !fresh) });
+      await followLive({ grab: () => (video.readyState >= 2 && !drag && !document.hidden ? grab() : null), look, recognise, tracker, current, onHit: show, onFresh: (fresh) => now.classList.toggle('old', !fresh) });
     } catch (err) {
       console.warn('Live :', err);
       if (current()) say(`Analyse impossible : ${err.message}`);

@@ -6,9 +6,10 @@ import { lookPhoto } from './contour.js';
 
 /**
  * Adresse (absolue) du dossier des modèles, chargés en arrière-plan dans le worker : `deepBase` pour le scanner (second
- * recours, deep.js), `liveBase` pour un live (détecteur de cartes, puis second recours ; pas OpenCV). Rien sans.
+ * recours, deep.js), `liveBase` pour un live (pas OpenCV), avec `liveParts` : 'detector' (cartes d'une image), puis 'model'
+ * (second recours). Rien sans.
  */
-export function createAnalyzer(index, { deepBase = null, liveBase = null } = {}) {
+export function createAnalyzer(index, { deepBase = null, liveBase = null, liveParts = ['detector', 'model'] } = {}) {
   const inline = () => {
     const search = createPoseSearch();
     return {
@@ -46,8 +47,8 @@ export function createAnalyzer(index, { deepBase = null, liveBase = null } = {})
   let liveReady = false; // détecteur du live chargé dans le worker
   let settleLive;
   const liveSettled = new Promise((resolve) => { settleLive = resolve; }); // true : détecteur chargé ; false : il ne viendra pas
-  if (!liveBase) settleLive(false);
-  if (!deepBase && !liveBase) settleDeep(false);
+  if (!liveBase || !liveParts.includes('detector')) settleLive(false);
+  if (!deepBase && !(liveBase && liveParts.includes('model'))) settleDeep(false);
   const waiting = new Map();
   const fail = () => {
     fallback ??= inline();
@@ -63,13 +64,13 @@ export function createAnalyzer(index, { deepBase = null, liveBase = null } = {})
     if (data.type === 'deep-ready') { deepReady = true; settleDeep(true); return; }
     if (data.type === 'deep-failed') { settleDeep(false); return; }
     if (data.type === 'live-ready') { liveReady = true; settleLive(true); return; }
-    if (data.type === 'live-failed') { settleLive(false); settleDeep(false); return; }
+    if (data.type === 'live-failed') { settleLive(false); return; }
     const job = waiting.get(data.id);
     if (!job) return;
     waiting.delete(data.id);
     if (data.error) job.reject(new Error(data.error)); else job.resolve(data);
   };
-  worker.postMessage({ type: 'index', index, deep: deepBase, live: liveBase });
+  worker.postMessage({ type: 'index', index, deep: deepBase, live: liveBase, liveParts });
   return {
     get threaded() { return !fallback; },
     get bitmaps() { return !fallback && bitmaps; },
@@ -113,6 +114,15 @@ export function createAnalyzer(index, { deepBase = null, liveBase = null } = {})
         worker.postMessage({ type: 'live', id, buffer: rgba.buffer, width, height, side }, [rgba.buffer]);
       });
     },
+    /** Live : réponse du modèle pour une carte redressée, [{ id, sim }]. */
+    recognise(rgba, width, height) {
+      if (fallback || !deepReady) return Promise.resolve([]);
+      const id = next++;
+      return new Promise((resolve, reject) => {
+        waiting.set(id, { resolve: ({ top }) => resolve(top), reject });
+        worker.postMessage({ type: 'recognise', id, buffer: rgba.buffer, width, height }, [rgba.buffer]);
+      });
+    },
     /** Second recours sur la dernière image analysée : { top: [{ id, sim }], ran, ms }. */
     deep({ turn = 0, frame = false } = {}) {
       if (fallback || !deepReady) return Promise.resolve({ top: [], ran: false });
@@ -132,7 +142,7 @@ export function createAnalyzer(index, { deepBase = null, liveBase = null } = {})
 const IDLE_MS = 3 * 60 * 1000;
 let kept = null; // { analyzer, index, live, timer }
 
-/** L'analyseur gardé s'il convient encore, sinon un nouveau. À rendre avec releaseAnalyzer. */
+/** L'analyseur gardé s'il convient encore, sinon un nouveau (`create`). À rendre avec releaseAnalyzer. */
 export function acquireAnalyzer(index, options, { create = createAnalyzer } = {}) {
   const live = !!options.liveBase;
   if (kept) {

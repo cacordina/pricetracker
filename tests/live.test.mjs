@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { judge, createLiveTracker, matchQuad, lookLive, fitZone, nameOfCard, addSeen, sketch, sameImage, followLive, LIVE_SIDES } from '../site/lib/live.js';
+import { judge, modelLook, createLiveTracker, matchQuad, lookLive, fitZone, nameOfCard, addSeen, sketch, sameImage, followLive, LIVE_SIDES } from '../site/lib/live.js';
 import { encodeIndex, scanHash } from '../site/lib/fingerprint.js';
 
 // 1 et 11 : deux éditions de la même carte
@@ -97,18 +97,43 @@ test('suivre un live : images absentes ignorées, image inchangée analysée une
     pauseMs: 0, tracker: createLiveTracker(nameOf), current: () => frames.length > 0, grab: () => frames.shift(), onHit: (h) => hits.push(h.id),
     look: async (part, side) => { looked.push([part.rgba[0], side]); return [look([1, 55], [2, 75])]; },
   });
-  assert.deepEqual(looked, LIVE_SIDES.map((side) => [100, side])); // la dernière image : `current` est déjà faux
+  assert.deepEqual(looked, [...LIVE_SIDES].reverse().map((side) => [100, side])); // la dernière image : `current` est déjà faux
   assert.deepEqual(hits, [1]);
 });
-test('suivre un live : le passage rapide seul tant qu’il reconnaît la carte, les deux dès qu’il ne la voit plus', async () => {
-  const frames = [100, 110, 120, 130, 140, 150].map((v) => ({ rgba: new Uint8ClampedArray(64 * 88 * 4).fill(v), width: 64, height: 88 }));
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+/** Vidéo factice de `count` images, toutes différentes. */
+const video = (count) => {
+  let v = 0;
+  return { current: () => v < count, grab: async () => { v += 1; return { rgba: new Uint8ClampedArray(64 * 88 * 4).fill(v * 5), width: 64, height: 88, n: v }; } };
+};
+test('suivre un live : le passage rapide seul tant qu’il reconnaît la carte, le fin en renfort sinon', async () => {
   const sides = [];
   await followLive({
-    pauseMs: 0, tracker: createLiveTracker(nameOf), current: () => frames.length > 0, grab: () => frames.shift(), onHit: () => {},
-    look: async (part, side) => { sides.push(side); return part.rgba[0] < 120 ? [look([1, 55], [2, 75])] : []; },
+    ...video(8), pauseMs: 0, tracker: createLiveTracker(nameOf), onHit: () => {},
+    look: async (part, side) => { sides.push([part.n, side]); await wait(2); return part.n < 5 ? [look([1, 55], [2, 75])] : [look([3, 90])]; },
   });
   const [fast, fine] = LIVE_SIDES;
-  assert.deepEqual(sides, [fast, fast, fast, fine, fast]);
+  assert.deepEqual(sides.filter(([, side]) => side === fast).map(([n]) => n), [1, 2, 3, 4, 5, 6, 7]);
+  const helped = sides.filter(([, side]) => side === fine).map(([n]) => n);
+  assert.equal(helped[0], 1); // rien de reconnu encore
+  assert.equal(helped[1], 5); // la carte a changé
+});
+test('suivre un live : le modèle n’arrête pas les passages, et ne regarde que la dernière carte', async () => {
+  const asked = [], hits = [];
+  let fast = 0;
+  await followLive({
+    ...video(30), pauseMs: 0, tracker: createLiveTracker(nameOf), onHit: (h) => hits.push([h.id, h.ms >= 20]),
+    look: async (part, side) => { await wait(2); if (side === LIVE_SIDES[0]) fast += 1; return side === LIVE_SIDES[0] && !hits.length ? [{ ...look([3, 90]), crop: part.n }] : []; },
+    recognise: async (crop) => { asked.push(crop); await wait(20); return asked.length > 1 ? [{ id: 1, sim: 0.95 }] : []; },
+  });
+  assert.deepEqual(hits, [[1, true]]);
+  assert.equal(asked.length, 2);
+  assert.ok(asked[1] > 3 && fast > 10, `${asked} ${fast}`);
+});
+test('suivre un live : une panne de l’analyse est signalée', async () => {
+  await assert.rejects(followLive({
+    ...video(50), pauseMs: 0, tracker: createLiveTracker(nameOf), onHit: () => {}, look: async (_, side) => { if (side === LIVE_SIDES[1]) throw new Error('moteur'); await wait(1); return []; },
+  }), /moteur/);
 });
 test('conclusion : le modèle seul, quand il est sûr, l’emporte sur une empreinte douteuse', () => {
   const doubt = look([2, 83], [3, 91]);
@@ -117,16 +142,28 @@ test('conclusion : le modèle seul, quand il est sûr, l’emporte sur une empre
   assert.equal(judge({ ...doubt, deep: [{ id: 1, sim: 0.9 }, { id: 3, sim: 0.88 }] }, nameOf), null);
   assert.equal(judge({ ...look([2, 50], [3, 80]), deep: [{ id: 1, sim: 0.97 }] }, nameOf).id, 2);
 });
-test('image : le modèle n’est consulté que si l’empreinte ne tranche pas', async () => {
+test('image : une carte à montrer au modèle seulement si l’empreinte ne tranche pas', async () => {
   const { rgba, width, height } = scene(QUAD);
-  let asked = 0;
-  const deep = { embed: async (list) => { asked += 1; return list; }, index: { nearest: () => [{ id: 3, sim: 0.9 }] } };
   const detector = { find: async () => [{ score: 0.9, quad: QUAD }] };
-  assert.deepEqual((await lookLive({ index, detector, deep }, rgba, width, height))[0].deep, []);
-  assert.equal(asked, 0);
+  assert.equal((await lookLive({ index, detector }, rgba, width, height))[0].crop, undefined);
   const far = encodeIndex(cards.map(({ id, card }) => ({ id, hash: scanHash(card.rgba, card.width, card.height).map((v) => v ^ 255) })));
-  assert.deepEqual((await lookLive({ index: far, detector, deep }, rgba, width, height))[0].deep, [{ id: 3, sim: 0.9 }]);
-  assert.equal(asked, 1);
+  assert.equal((await lookLive({ index: far, detector }, rgba, width, height))[0].crop.width, 252);
+});
+test('conclusion : réponse du modèle seule', () => {
+  assert.equal(judge(modelLook([{ id: 1, sim: 0.9 }, { id: 3, sim: 0.7 }]), nameOf).id, 1);
+  assert.equal(judge(modelLook([]), nameOf), null);
+});
+test('suivi : les analyses qui finissent dans le désordre', () => {
+  const t = createLiveTracker(nameOf);
+  const mew = [look([1, 55], [2, 75])], abra = [look([2, 55], [3, 75])];
+  assert.equal(t.push(mew, { frame: 3 }).id, 1);
+  assert.equal(t.push(abra, { frame: 2 }), null); // image plus ancienne : la carte d'avant ne revient pas
+  t.push([], { frame: 3 }); // l'autre passage n'a rien vu sur la même image
+  assert.equal(t.found, true);
+  t.push([], { frame: 4 });
+  assert.equal(t.found, false);
+  t.push([modelLook([])], { frame: 5, model: true }); // modèle sans avis
+  assert.equal(t.push(abra, { frame: 5 }).id, 2);
 });
 test('suivre un live : la carte annoncée est signalée quand elle quitte l’écran, puis quand elle revient', async () => {
   const seen = [1, 1, 0, 0, 0, 0, 1, 1], states = [];

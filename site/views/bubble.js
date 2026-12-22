@@ -4,11 +4,11 @@
 // Échanges, par un port que l'application n'envoie qu'à ce site :
 //   → { t: 'frame' }   ← { t: 'frame', jpeg } (base64 ; null : rien à analyser pour l'instant)
 //   → { t: 'open', id }               ouvre la fiche dans l'application
-import { acquireAnalyzer } from '../lib/analyzer.js';
+import { acquireLiveAnalyzer } from '../lib/live-analyzer.js';
 import { loadFingerprints } from '../lib/data.js';
 import { DATA_URL } from '../config.js';
 import { displayName, priceOf } from '../lib/model.js';
-import { formatEuro } from '../lib/format.js';
+import { formatEuro, delay } from '../lib/format.js';
 import { cardImg, esc, loadMine, loadPrefs, savePrefs } from '../lib/ui.js';
 import { SEEN_KEY, nameOfCard, createLiveTracker, followLive, addSeen } from '../lib/live.js';
 
@@ -46,7 +46,7 @@ export async function render(root, { catalog, snapshot, store }) {
   window.addEventListener('hashchange', () => { stop(); document.body.classList.remove('in-bubble'); }, { once: true });
 
   const mine = await loadMine(store);
-  function show({ id, others }) {
+  function show({ id, others, ms }) {
     const card = catalog.byId.get(id);
     if (!card) return;
     if (id !== shown) console.info(`Bulle : ${card.s} ${card.n}, ${id}`); // lu par le test de l'application
@@ -57,7 +57,7 @@ export async function render(root, { catalog, snapshot, store }) {
     const own = !mine ? '<span class="muted">Non connecté</span>'
       : qty ? `<b class="up">Vous l’avez${qty > 1 ? ` ×${qty}` : ''}</b>` : '<b>Vous ne l’avez pas</b>';
     box.innerHTML = `${cardImg(card, catalog.sets)}<div class="txt"><div><b>${esc(displayName(card))}</b></div>
-      <div class="muted">${esc(card.s)} ${esc(card.n)} · prix JP</div><div class="live-price">${formatEuro(priceOf(snapshot.cards[id]))}</div><div>${own}</div>
+      <div class="muted">${esc(card.s)} ${esc(card.n)} · prix JP · ${delay(ms)}</div><div class="live-price">${formatEuro(priceOf(snapshot.cards[id]))}</div><div>${own}</div>
       ${twin ? `<div class="muted">ou ${esc(twin.s)} ${esc(twin.n)} : ${formatEuro(priceOf(snapshot.cards[twin.id]))}</div>` : ''}</div>`;
     const seen = addSeen(loadPrefs(SEEN_KEY, { ids: [] }).ids.map((x) => ({ id: x })), { id });
     savePrefs(SEEN_KEY, { ids: seen.map((e) => e.id) }); // retrouvées dans l'écran Live de l'application
@@ -87,7 +87,7 @@ export async function render(root, { catalog, snapshot, store }) {
   async function start() {
     const index = await loadFingerprints();
     if (!index) throw new Error('empreintes indisponibles');
-    const analyzer = acquireAnalyzer(index, { liveBase: new URL(`${DATA_URL}/cardcorpus`, location.href).href });
+    const analyzer = acquireLiveAnalyzer(index, { liveBase: new URL(`${DATA_URL}/cardcorpus`, location.href).href });
     say('Chargement de la reconnaissance…');
     if (!await analyzer.whenLive()) throw new Error('modèle indisponible');
     await connected;
@@ -96,6 +96,7 @@ export async function render(root, { catalog, snapshot, store }) {
       grab, tracker: createLiveTracker(nameOfCard(catalog)), current: () => alive, onHit: show, pauseMs: PAUSE_MS,
       onFresh: (fresh) => { if (shown) box.classList.toggle('old', !fresh); },
       look: (part, side) => analyzer.live(part.rgba.slice(), part.width, part.height, side),
+      recognise: (crop) => analyzer.recognise(crop),
     });
   }
   start().catch((err) => { console.warn('Bulle :', err); say(`Reconnaissance impossible : ${err.message}`); });
