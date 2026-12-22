@@ -46,6 +46,30 @@ async function answerAnr() {
   tapNode(wait);
   await sleep(3000);
 }
+/** Position de la bulle, comme si l'utilisateur l'y avait laissée (application arrêtée). */
+function placeBubble({ x, y }) {
+  sh(`am force-stop ${PKG}`);
+  const prefs = `<?xml version='1.0' encoding='utf-8' standalone='yes' ?><map><int name="bx" value="${x}" /><int name="by" value="${y}" /></map>`;
+  execFileSync('adb', ['shell', `run-as ${PKG} sh -c 'mkdir -p shared_prefs && cat > shared_prefs/bulle.xml'`], { input: prefs });
+}
+/** Accord de partage d'Android : choisit ce qui est partagé (`what`), puis accepte. */
+async function consent(what, name) {
+  const SCOPE = /(single|one) app$|entire screen$/i;
+  const scope = await until('l’accord de partage', () => {
+    const all = nodes();
+    const again = all.find((n) => /^lancer la bulle$/i.test(n.text)); // toucher perdu pendant l'ouverture, sur une machine lente
+    if (again) tapNode(again);
+    return all.find((n) => SCOPE.test(n.text));
+  }, 60000);
+  await shot(name);
+  if (!what.test(scope.text)) {
+    tapNode(scope);
+    await sleep(1500);
+    tapNode(await until(`le choix ${what}`, () => nodes().find((n) => SCOPE.test(n.text) && what.test(n.text)), 20000));
+    await sleep(1500);
+  }
+  tapNode(await until('le bouton d’accord', () => nodes().find((n) => /^(start( now)?|share screen|next)$/i.test(n.text)), 20000));
+}
 const running = () => sh(`dumpsys activity services ${PKG}`).includes('LiveService');
 
 // ---------- Site de test : l'écran principal montre la carte en grand, la bulle est la vraie page ----------
@@ -93,9 +117,7 @@ try {
   await until('la page du site', () => nodes().find((n) => n.cls === 'android.webkit.WebView' && n.box[3] - n.box[1] > H / 2), 90000);
   // bulle en bas de l'écran, pour ne pas couvrir la carte
   const bubble = { x: Math.round(10 * dp), y: Math.round(H - 220 * dp) };
-  sh(`am force-stop ${PKG}`);
-  const prefs = `<?xml version='1.0' encoding='utf-8' standalone='yes' ?><map><int name="bx" value="${bubble.x}" /><int name="by" value="${bubble.y}" /></map>`;
-  execFileSync('adb', ['shell', `run-as ${PKG} sh -c 'mkdir -p shared_prefs && cat > shared_prefs/bulle.xml'`], { input: prefs });
+  placeBubble(bubble);
 
   step = 'lancement de la bulle';
   adb('logcat', '-c');
@@ -104,14 +126,7 @@ try {
   const page = nodes().find((n) => n.cls === 'android.webkit.WebView');
   const bubbleTop = bubble.y + page.box[1]; // la bulle se place sous la barre d'état, comme la page
   tapNode(button);
-  await sleep(3000);
-  await shot('1-accord');
-  tapNode(await until('l’accord de partage', () => {
-    const all = nodes();
-    const again = all.find((n) => /^lancer la bulle$/i.test(n.text)); // toucher perdu pendant l'ouverture, sur une machine lente
-    if (again) tapNode(again);
-    return all.find((n) => /^(start( now)?|share screen|next)$/i.test(n.text));
-  }, 60000));
+  await consent(/entire screen/i, '1-accord');
   await until('le service', running, 20000);
   sh(`am start -n ${PKG}/.MainActivity`); // l'écran montre alors la carte
 
@@ -137,6 +152,23 @@ try {
   tap(bubble.x + 20 * dp, bubbleTop + 93 * dp);
   await until('la fin du service', () => !running(), 15000);
   console.log('ok   bulle fermée par ✕');
+
+  // Une seule application partagée : la bulle, posée sur la carte, n'est pas dans l'image et ne doit pas la masquer.
+  step = 'une seule application';
+  placeBubble({ x: bubble.x, y: Math.round(60 * dp) });
+  adb('logcat', '-c');
+  sh(`am start -n ${PKG}/.MainActivity`);
+  tapNode(await until('le bouton « Lancer la bulle »', () => nodes().find((n) => /^lancer la bulle$/i.test(n.text)), 60000));
+  await consent(/(single|one) app/i, '1-accord-application');
+  await sleep(4000);
+  await shot('1-choix-application');
+  tapNode(await until('l’application dans la liste', () => nodes().find((n) => /^carnet live$/i.test(n.text)), 30000));
+  await until('le service', running, 20000);
+  const alone = await until('une carte reconnue', () => adb('logcat', '-d').match(/Bulle : (\S+ \S+, \d+)/)?.[1], 240000);
+  await shot('3-application');
+  if (alone !== line) throw new Error(`carte attendue ${line}, reconnue : ${alone}`);
+  console.log('ok   une seule application partagée');
+  sh(`am force-stop ${PKG}`);
 
   step = 'caméra du scanner';
   sh(`am start -n ${PKG}/.MainActivity`);

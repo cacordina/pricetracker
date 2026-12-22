@@ -41,11 +41,13 @@ final class Screen {
         return r;
     }
 
-    /** Écran tourné ou plié. */
+    /** Écran tourné ou plié, ou taille de l'application partagée. */
     void resize(int width, int height) {
-        if (display == null) return;
+        if (display == null || width <= 0 || height <= 0) return;
         ImageReader old = reader;
-        reader = createReader(width, height);
+        ImageReader next = createReader(width, height);
+        if (next.getWidth() == old.getWidth() && next.getHeight() == old.getHeight()) { next.close(); return; }
+        reader = next;
         display.resize(reader.getWidth(), reader.getHeight(), dpi);
         display.setSurface(reader.getSurface());
         old.close();
@@ -65,7 +67,23 @@ final class Screen {
         }
     }
 
-    /** L'écran en JPEG base64, la bulle (`hide`, en fractions de l'écran) masquée : elle montre elle-même une carte. null : pas encore d'image. */
+    /**
+     * La bulle est-elle sur l'image ? Oui quand tout l'écran est partagé, non quand c'est une seule application : Android ne
+     * le dit pas, on cherche donc la couleur de son bord gauche, le long de la poignée.
+     */
+    private boolean showsBubble(RectF hide, int w, int h) {
+        int x = Math.round((hide.left + (hide.right - hide.left) * 0.015f) * w);
+        for (float at : new float[] {0.35f, 0.5f, 0.65f}) {
+            int y = Math.round((hide.top + (hide.bottom - hide.top) * at) * h);
+            if (x < 0 || y < 0 || x >= w || y >= h) return true; // en partie hors de l'écran : dans le doute, masquée
+            int seen = latest.getPixel(x, y), own = LiveService.BACKGROUND;
+            if (Math.abs(Color.red(seen) - Color.red(own)) > 24 || Math.abs(Color.green(seen) - Color.green(own)) > 24
+                    || Math.abs(Color.blue(seen) - Color.blue(own)) > 24) return false;
+        }
+        return true;
+    }
+
+    /** L'image en JPEG base64, la bulle (`hide`, en fractions de l'écran) masquée si on l'y voit : elle montre elle-même une carte. null : pas encore d'image. */
     String jpeg(RectF hide) {
         if (latest == null) return null;
         int w = reader.getWidth(), h = reader.getHeight();
@@ -74,7 +92,7 @@ final class Screen {
         canvas.drawBitmap(latest, 0, 0, null);
         Paint grey = new Paint();
         grey.setColor(Color.GRAY);
-        canvas.drawRect(hide.left * w, hide.top * h, hide.right * w, hide.bottom * h, grey);
+        if (showsBubble(hide, w, h)) canvas.drawRect(hide.left * w, hide.top * h, hide.right * w, hide.bottom * h, grey);
         ByteArrayOutputStream bytes = new ByteArrayOutputStream();
         out.compress(Bitmap.CompressFormat.JPEG, 90, bytes);
         out.recycle();

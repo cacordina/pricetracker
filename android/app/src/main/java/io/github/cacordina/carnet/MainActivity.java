@@ -10,7 +10,6 @@ import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.graphics.Insets;
 import android.graphics.drawable.GradientDrawable;
-import android.media.projection.MediaProjectionConfig;
 import android.media.projection.MediaProjectionManager;
 import android.net.Uri;
 import android.os.Build;
@@ -153,10 +152,8 @@ public class MainActivity extends Activity {
             return;
         }
         MediaProjectionManager manager = getSystemService(MediaProjectionManager.class);
-        // Tout l'écran d'office, sans avoir à choisir une application.
-        startActivityForResult(Build.VERSION.SDK_INT >= 34
-                ? manager.createScreenCaptureIntent(MediaProjectionConfig.createConfigForDefaultDisplay())
-                : manager.createScreenCaptureIntent(), CAPTURE);
+        // Depuis Android 14, l'utilisateur choisit : une seule application (Whatnot) ou tout l'écran.
+        startActivityForResult(manager.createScreenCaptureIntent(), CAPTURE);
     }
 
     @Override
