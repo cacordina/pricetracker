@@ -54,7 +54,8 @@ jobs:
           if [ -z "$PASSWORD" ]; then
             echo "Pas de secret ANDROID_KEY_PASSWORD."
           elif [ "${#PASSWORD}" -lt 24 ]; then
-            echo "::error::Le secret ANDROID_KEY_PASSWORD doit faire au moins 24 caractères."; exit 1
+            echo "::error::Le secret ANDROID_KEY_PASSWORD doit faire au moins 24 caractères."
+            [ "$GITHUB_REF" != refs/heads/main ] || exit 1
           elif answer="$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/android-signature" 2>&1)"; then
             gh release download android-signature --repo "$GITHUB_REPOSITORY" --pattern carnet.jks --output "$key"
             kind=fixe

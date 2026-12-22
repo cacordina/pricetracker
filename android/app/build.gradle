@@ -12,6 +12,7 @@ android {
         // -Psite=http://localhost:8080 : version de test, sur un site servi par la machine (voir .github/workflows/android.yml)
         def site = findProperty('site') ?: 'https://cacordina.github.io'
         buildConfigField 'String', 'ORIGIN', "\"$site\""
+        buildConfigField 'String', 'UPDATES', "\"${findProperty('site') ? "$site/release.json" : 'https://api.github.com/repos/cacordina/pricetracker/releases/latest'}\""
         manifestPlaceholders = [cleartext: site.startsWith('http:') as String]
         versionName "1.${System.getenv('GITHUB_RUN_NUMBER') ?: '0'}"
     }
