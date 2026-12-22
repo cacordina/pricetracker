@@ -8,7 +8,7 @@ import { DATA_URL } from '../config.js';
 import { displayName, priceOf } from '../lib/model.js';
 import { formatEuro, delay } from '../lib/format.js';
 import { cardImg, cardRow, esc, loadMine, loadPrefs, savePrefs, mineTags, rarityTag } from '../lib/ui.js';
-import { LIVE_SIDES, LIVE_WIDTH, fitZone, modelLook, createLiveTracker, nameOfCard, SEEN_KEY, addSeen, followLive } from '../lib/live.js';
+import { LIVE_SIDES, LIVE_WIDTH, fitZone, modelLook, createLiveTracker, nameOfCard, SEEN_KEY, addSeen, followLive, createTimes, readTimes } from '../lib/live.js';
 
 const canShare = () => !!navigator.mediaDevices?.getDisplayMedia;
 
@@ -25,7 +25,8 @@ export async function render(root, { catalog, snapshot, store }) {
     ${canShare() ? '<button type="button" class="btn" id="share">Partager l’écran</button>' : ''}
     <label class="btn sec" style="cursor:pointer">Choisir une capture d’écran<input type="file" id="file" accept="image/*" hidden></label>
     <div id="seen"></div>
-    <p class="muted" style="text-align:center;font-size:12px">Prix Cardmarket des cartes japonaises. Une carte chinoise, française ou anglaise est reconnue par son image, mais son prix peut être très différent. Reconnaissance : <a href="https://github.com/cardcorpus/pokemon-card-scanner" target="_blank" rel="noopener">CardCorpus</a> (Apache 2.0, poids sous licence DINOv3). Built with DINOv3.</p>`;
+    <p class="muted" style="text-align:center;font-size:12px">Prix Cardmarket des cartes japonaises. Une carte chinoise, française ou anglaise est reconnue par son image, mais son prix peut être très différent. Reconnaissance : <a href="https://github.com/cardcorpus/pokemon-card-scanner" target="_blank" rel="noopener">CardCorpus</a> (Apache 2.0, poids sous licence DINOv3). Built with DINOv3.</p>
+    <details class="muted" id="diag" style="text-align:center;font-size:12px"><summary>Diagnostic</summary><p></p></details>`;
   const $ = (id) => root.querySelector(`#${id}`);
   const [now, stage, video, still, guide, status, shareBtn] = ['now', 'stage', 'video', 'still', 'guide', 'status', 'share'].map($);
 
@@ -52,7 +53,7 @@ export async function render(root, { catalog, snapshot, store }) {
     const clear = $('clear');
     if (clear) clear.onclick = () => { seen = []; savePrefs(SEEN_KEY, { ids: [] }); drawSeen(); };
   }
-  function show({ id, others, ms }) {
+  function show({ id, others, ms, tries }) {
     const card = catalog.byId.get(id);
     if (!card) return;
     const qty = mine?.owned.get(id) ?? 0;
@@ -60,7 +61,7 @@ export async function render(root, { catalog, snapshot, store }) {
       : qty ? `<b class="up">Vous l’avez${qty > 1 ? ` ×${qty}` : ''}</b>` : '<b>Vous ne l’avez pas</b>';
     const alike = others.filter((o) => catalog.byId.has(o));
     now.innerHTML = `<a class="live-card" href="#/carte/${id}" target="_blank" rel="noopener">${cardImg(card, catalog.sets)}
-      <div><b>${esc(displayName(card))}</b><div class="muted">${esc(card.s)} ${esc(card.n)}${rarityTag(card)} ${mineTags(id, mine)}${ms ? ` · ${delay(ms)}` : ''}</div>
+      <div><b>${esc(displayName(card))}</b><div class="muted">${esc(card.s)} ${esc(card.n)}${rarityTag(card)} ${mineTags(id, mine)}${ms ? ` · ${delay(ms, tries)}` : ''}</div>
       <div class="live-price">${formatEuro(priceOf(snapshot.cards[id]))}</div><div>${own}</div></div></a>
       ${alike.length ? `<details open><summary class="muted">Même illustration, autre édition : ${alike.length} autre${alike.length > 1 ? 's' : ''}</summary>${alike.map(row).join('')}</details>` : ''}`;
     now.classList.remove('old');
@@ -70,6 +71,16 @@ export async function render(root, { catalog, snapshot, store }) {
     navigator.vibrate?.(60);
   }
   drawSeen();
+
+  const times = createTimes('écran Live');
+  /** Temps mesurés sur cet appareil (écran Live ou bulle), pour savoir quoi accélérer. */
+  $('diag').addEventListener('toggle', async () => {
+    const seenTimes = readTimes();
+    const gpu = await Promise.resolve(navigator.gpu?.requestAdapter()).catch(() => null);
+    $('diag').querySelector('p').textContent = [
+      seenTimes ? `${seenTimes.where}, ${new Date(seenTimes.at).toLocaleString('fr-FR')} : ${Object.entries(seenTimes.steps).map(([k, v]) => `${k} ${v} ms`).join(', ')}` : 'Pas encore de mesure : suivez un live, puis revenez ici.',
+      `${navigator.hardwareConcurrency ?? '?'} cœurs`, `processeur graphique ${gpu ? 'utilisable' : 'non utilisable'}`].join(' · ');
+  });
 
   // ---------- Zone ----------
   function placeGuide() {
@@ -127,14 +138,14 @@ export async function render(root, { catalog, snapshot, store }) {
     ctx.drawImage(source, z.x * w, z.y * h, sw, sh, 0, 0, canvas.width, canvas.height);
     return { rgba: ctx.getImageData(0, 0, canvas.width, canvas.height).data, width: canvas.width, height: canvas.height };
   }
-  const look = (part, side) => analyzer.live(part.rgba.slice(), part.width, part.height, side);
+  const look = (part, side, onCrop) => analyzer.live(part.rgba.slice(), part.width, part.height, side, onCrop);
   const recognise = (crop) => analyzer.recognise(crop);
 
   async function ready() {
     if (!analyzer) {
       const index = await loadFingerprints();
       if (!alive || !index) return false;
-      analyzer ??= acquireLiveAnalyzer(index, { liveBase: new URL(`${DATA_URL}/cardcorpus`, location.href).href });
+      analyzer ??= acquireLiveAnalyzer(index, { liveBase: new URL(`${DATA_URL}/cardcorpus`, location.href).href, onTime: times.add });
     }
     return analyzer.whenLive();
   }
@@ -155,9 +166,9 @@ export async function render(root, { catalog, snapshot, store }) {
         const search = async () => {
           for (const side of LIVE_SIDES) {
             if (hit || !current()) return;
-            const looks = await look(part, side);
-            hit = tracker.push(looks);
-            if (!hit && looks[0]?.crop) hit = tracker.push([modelLook(await recognise(looks[0].crop))], { model: true });
+            let crop = null;
+            hit = tracker.push(await look(part, side, (c) => { crop = c; }));
+            if (!hit && crop) hit = tracker.push([modelLook(await recognise(crop))], { model: true });
           }
         };
         const complete = analyzer.deepReady; // le modèle, plus long à charger, reconnaît les cartes sous un reflet
@@ -171,7 +182,7 @@ export async function render(root, { catalog, snapshot, store }) {
         return;
       }
       say('Le live est suivi : le cadre doit entourer la vidéo, sans ce site.');
-      await followLive({ grab: () => (video.readyState >= 2 && !drag && !document.hidden ? grab() : null), look, recognise, tracker, current, onHit: show, onFresh: (fresh) => now.classList.toggle('old', !fresh) });
+      await followLive({ grab: () => (video.readyState >= 2 && !drag && !document.hidden ? grab() : null), look, recognise, tracker, current, onHit: show, onGrab: (ms) => times.add('capture', ms), onFresh: (fresh) => now.classList.toggle('old', !fresh) });
     } catch (err) {
       console.warn('Live :', err);
       if (current()) say(`Analyse impossible : ${err.message}`);

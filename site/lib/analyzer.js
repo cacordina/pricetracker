@@ -67,6 +67,7 @@ export function createAnalyzer(index, { deepBase = null, liveBase = null, livePa
     if (data.type === 'live-failed') { settleLive(false); return; }
     const job = waiting.get(data.id);
     if (!job) return;
+    if (data.type === 'crop') { job.onCrop?.(data.crop); return; }
     waiting.delete(data.id);
     if (data.error) job.reject(new Error(data.error)); else job.resolve(data);
   };
@@ -105,12 +106,12 @@ export function createAnalyzer(index, { deepBase = null, liveBase = null, livePa
     whenLive: () => liveSettled.then((ok) => ok && !fallback),
     /** De même pour le second recours. */
     whenDeep: () => deepSettled.then((ok) => ok && !fallback),
-    /** Live (voir lookLive dans live.js) : les cartes d'une image, `side` étant le grand côté donné au détecteur. */
-    live(rgba, width, height, side) {
+    /** Live (voir lookLive dans live.js) : les cartes d'une image, `side` étant le grand côté donné au détecteur ; `onCrop` : voir lookLive. */
+    live(rgba, width, height, side, onCrop) {
       if (fallback || !liveReady) return Promise.reject(new Error('détecteur indisponible'));
       const id = next++;
       return new Promise((resolve, reject) => {
-        waiting.set(id, { resolve: ({ looks }) => resolve(looks), reject });
+        waiting.set(id, { resolve: ({ looks }) => resolve(looks), reject, onCrop });
         worker.postMessage({ type: 'live', id, buffer: rgba.buffer, width, height, side }, [rgba.buffer]);
       });
     },

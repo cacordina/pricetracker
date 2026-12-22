@@ -9,6 +9,17 @@ import { quadArea, quadVariants, shrinkAround, uprightQuad, warpQuad } from './d
 /** Grand côté de l'image donnée au détecteur : passage rapide, puis passage fin. Il voit mieux les grandes cartes à 640, les petites à 960. */
 export const LIVE_SIDES = [640, 960];
 export const LIVE_WIDTH = 1400; // grand côté de l'image envoyée à l'analyse
+/**
+ * Sur une vidéo de téléphone (image plus haute que 1,6 fois sa largeur), le passage rapide saute le haut et le bas, où l'on trouve les
+ * boutons et la discussion : la carte est vue 1,5 fois plus grande. Sur des captures réelles abîmées, il en reconnaît 15 sur 30 au
+ * lieu de 8. Le passage fin regarde toute l'image.
+ */
+const VIDEO_PART = [0.08, 0.75];
+export function videoPart(part) {
+  const { rgba, width, height } = part;
+  const [top, end] = height > 1.6 * width ? VIDEO_PART.map((v) => Math.round(v * height)) : [0, height];
+  return { ...part, rgba: rgba.subarray(top * width * 4, end * width * 4), height: end - top, top };
+}
 const MIN_SIZE = 0.12; // une carte montrée occupe au moins cette part du petit côté de l'image
 const LOOK_AT = 2; // cartes examinées par image, les plus grandes d'abord
 const WARP_W = 48, WARP_H = 67; // carte redressée pour l'empreinte
@@ -76,16 +87,17 @@ export function matchQuad(index, source, sourceWidth, sourceHeight, sourceQuad, 
 }
 
 /**
- * Les cartes d'une image : [{ quad, cards: [{ id, distance }] }], les plus grandes d'abord. Quand l'empreinte n'en a trouvé aucune
- * de sûre, la première porte `crop`, la plus grande carte redressée, à montrer au modèle (voir modelLook).
+ * Les cartes d'une image : [{ quad, cards: [{ id, distance }] }], les plus grandes d'abord. `onCrop` reçoit la plus grande, redressée,
+ * dès qu'elle est repérée : le modèle (voir modelLook) peut la regarder pendant que l'empreinte la compare au catalogue.
  */
-export async function lookLive({ index, detector }, rgba, width, height, side = LIVE_SIDES[0], options = {}) {
+export async function lookLive({ index, detector }, rgba, width, height, side = LIVE_SIDES[0], { onCrop = () => {}, ...options } = {}) {
   const min = MIN_SIZE * Math.min(width, height);
   const quads = (await detector.find(rgba, width, height, { side }))
     .map(({ quad }) => ({ quad: uprightQuad(quad), size: Math.sqrt(quadArea(quad)) }))
     .filter((c) => c.size >= min).sort((a, b) => b.size - a.size)
     // un même objet encadré deux fois : le premier suffit
     .filter((c, i, all) => !all.slice(0, i).some((o) => Math.hypot(centre(o.quad)[0] - centre(c.quad)[0], centre(o.quad)[1] - centre(c.quad)[1]) < c.size / 3));
+  if (quads.length) onCrop(warpQuad(rgba, width, height, quads[0].quad));
   const out = [];
   for (const { quad } of quads.slice(0, LOOK_AT)) {
     const look = matchQuad(index, rgba, width, height, quad, options);
@@ -94,8 +106,12 @@ export async function lookLive({ index, detector }, rgba, width, height, side = 
     out.push(look);
     if (clear) return out; // la carte montrée est trouvée
   }
-  if (out.length) out[0].crop = warpQuad(rgba, width, height, quads[0].quad);
   return out;
+}
+/** Deux images de suite montrent-elles la même carte ? Elle bouge, mais ne change ni de place ni de taille d'un coup. */
+export function samePlace(a, b) {
+  const [p, q] = [a, b].map(centre), [m, n] = [a, b].map((quad) => Math.sqrt(quadArea(quad)));
+  return Math.hypot(p[0] - q[0], p[1] - q[1]) < Math.max(m, n) / 2 && Math.max(m, n) < 1.6 * Math.min(m, n);
 }
 /** Réponse du modèle ([{ id, sim }]) pour une carte, à conclure comme une carte regardée (voir judge). */
 export const modelLook = (deep) => ({ cards: [], deep });
@@ -147,6 +163,7 @@ export function createLiveTracker(nameOf, rule = LIVE_RULE) {
     get found() { return found; },
     push(looks, { frame = latest + 1, model = false } = {}) {
       latest = Math.max(latest, frame);
+      if (model && frame <= foundAt) return null; // l'empreinte a tranché entre-temps
       const seen = looks.map((look) => judge(look, nameOf, rule)).filter(Boolean);
       const hit = seen.find((s) => s.level === 2) ?? seen.find((s) => nameOf(s.id) === maybe);
       if (!model) maybe = seen[0] ? nameOf(seen[0].id) : null;
@@ -187,26 +204,29 @@ export const sameImage = (a, b) => a.reduce((t, v, i) => t + Math.abs(v - b[i]),
 
 /**
  * Suit un live jusqu'à ce que `current()` soit faux. `grab()` donne l'image à analyser ({ rgba, width, height }, ou null s'il n'y en a
- * pas pour l'instant) ; `look(part, side)` y cherche les cartes (voir lookLive) ; `recognise(crop)` : réponse du modèle, [{ id, sim }].
+ * pas pour l'instant) ; `look(part, side, onCrop)` y cherche les cartes (voir lookLive) ; `recognise(crop)` : réponse du modèle, [{ id, sim }].
  * Le passage rapide regarde les images l'une après l'autre. Tant qu'il ne reconnaît rien, le passage fin et le modèle travaillent
  * en même temps que lui, chacun sur la dernière image quand il est libre ; sans carte en vue, le passage fin se repose `idleMs`.
  * Une image déjà vue n'est pas réanalysée.
- * `onHit` reçoit chaque carte reconnue, avec `ms`, le temps passé depuis la prise de l'image. `onFresh(false)` : la carte annoncée
- * n'est plus reconnue à l'écran depuis `lostMs` ; `onFresh(true)` : elle l'est de nouveau, ou une autre l'a remplacée.
+ * `onHit` reçoit chaque carte reconnue, avec `ms`, le temps passé depuis qu'une carte est à cette place à l'écran, et `tries`, le
+ * nombre d'images regardées pour la reconnaître. `onFresh(false)` : la carte annoncée
+ * n'est plus reconnue à l'écran depuis `lostMs` ; `onFresh(true)` : elle l'est de nouveau, ou une autre l'a remplacée. `onGrab` reçoit le temps pris par chaque capture.
  */
-export async function followLive({ grab, look, recognise = async () => [], tracker, current, onHit, onFresh = () => {}, pauseMs = 150, lostMs = 2500, idleMs = 400 }) {
+export async function followLive({ grab, look, recognise = async () => [], tracker, current, onHit, onFresh = () => {}, onGrab = () => {}, pauseMs = 150, lostMs = 2500, idleMs = 400 }) {
   const [fastSide, fineSide] = LIVE_SIDES;
   let frame = 0;
   let fastSaw = null, fineSaw = null; // dernière image de chaque passage, réduite
   let fineBusy = false, fineEnd = -Infinity, cardInView = false;
   let modelBusy = false, waiting = null; // carte la plus récente à montrer au modèle
   let failed = null;
+  let appeared = null; // carte en vue, pas encore reconnue : { at, frame } de sa première image, { quad, last } de la dernière
   let fresh = true, seenAt = performance.now();
   const push = (looks, image, model = false) => {
     if (!current()) return;
     const hit = tracker.push(looks, { frame: image.frame, model });
     if (tracker.found) seenAt = performance.now();
-    if (hit) onHit({ ...hit, ms: performance.now() - image.at });
+    if (hit) onHit({ ...hit, ms: performance.now() - Math.min(image.at, appeared?.at ?? Infinity), tries: image.frame - Math.min(image.frame, appeared?.frame ?? Infinity) + 1 });
+    if (tracker.found) appeared = null;
   };
   const askModel = async () => {
     if (modelBusy) return;
@@ -220,12 +240,16 @@ export async function followLive({ grab, look, recognise = async () => [], track
     modelBusy = false;
   };
   const pass = async (image, side) => {
-    const looks = await look(image.part, side);
-    push(looks, image);
-    if (looks[0]?.crop && !tracker.found) {
-      waiting = { crop: looks[0].crop, image };
+    const part = side === fastSide ? videoPart(image.part) : { ...image.part, top: 0 };
+    const looks = await look(part, side, (crop) => {
+      if (tracker.found) return;
+      waiting = { crop, image };
       askModel().catch((err) => { failed = err; });
-    }
+    });
+    const quad = looks[0]?.quad?.map(([x, y]) => [x, y + part.top]);
+    if (appeared && quad && (!samePlace(appeared.quad, quad) || image.at - appeared.last > 1000)) appeared = null; // une autre carte
+    push(looks, image);
+    if (quad && !tracker.found) appeared = { at: image.at, frame: image.frame, ...appeared, quad, last: image.at };
     return looks.length > 0;
   };
   const startFine = (image) => {
@@ -236,13 +260,16 @@ export async function followLive({ grab, look, recognise = async () => [], track
   };
   while (current()) {
     const at = performance.now();
+    let analysed = false;
     const part = await grab();
     if (!current()) return;
     if (part) {
+      onGrab(performance.now() - at);
       const image = { part, at, small: sketch(part.rgba, part.width, part.height), frame: ++frame };
       if (!tracker.found) startFine(image);
       if (!fastSaw || !sameImage(fastSaw, image.small)) {
         fastSaw = image.small;
+        analysed = true;
         if (await pass(image, fastSide)) cardInView = true;
         if (!current()) return;
         if (!tracker.found) startFine(image);
@@ -252,7 +279,7 @@ export async function followLive({ grab, look, recognise = async () => [], track
     const now = performance.now();
     if (tracker.found) seenAt = now;
     if (fresh !== now - seenAt < lostMs) onFresh(fresh = !fresh);
-    await new Promise((resolve) => setTimeout(resolve, tracker.found ? pauseMs : pauseMs / 3)); // carte pas encore trouvée : on se presse
+    await new Promise((resolve) => setTimeout(resolve, tracker.found ? pauseMs : cardInView && analysed ? 0 : pauseMs / 3)); // carte pas encore trouvée : on se presse
   }
 }
 
@@ -263,4 +290,25 @@ export const SEEN_KEY = 'carnet:live'; // cartes vues, gardées sur l'appareil
 /** Cartes vues pendant le live, la dernière en tête, sans doublon ; `limit` au plus. */
 export function addSeen(seen, entry, limit = 50) {
   return [entry, ...seen.filter((e) => e.id !== entry.id)].slice(0, limit);
+}
+
+const TIMES_KEY = 'carnet:live-temps';
+/** Temps de chaque étape d'un live sur cet appareil, pour le diagnostic de l'écran Live : médiane des 30 dernières mesures. */
+export function createTimes(where, store = globalThis.localStorage) {
+  const kept = {};
+  let savedAt = 0;
+  const median = (list) => Math.round([...list].sort((a, b) => a - b)[list.length >> 1]);
+  return {
+    add(step, ms) {
+      (kept[step] ??= []).push(ms);
+      if (kept[step].length > 30) kept[step].shift();
+      if (Date.now() - savedAt < 2000) return;
+      savedAt = Date.now();
+      try { store.setItem(TIMES_KEY, JSON.stringify({ where, at: savedAt, steps: Object.fromEntries(Object.entries(kept).map(([k, v]) => [k, median(v)])) })); } catch { /* stockage plein ou refusé */ }
+    },
+  };
+}
+/** Les derniers temps mesurés : { where, at, steps }, ou null. */
+export function readTimes(store = globalThis.localStorage) {
+  try { return JSON.parse(store.getItem(TIMES_KEY)); } catch { return null; }
 }

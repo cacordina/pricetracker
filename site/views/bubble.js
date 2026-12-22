@@ -10,7 +10,7 @@ import { DATA_URL } from '../config.js';
 import { displayName, priceOf } from '../lib/model.js';
 import { formatEuro, delay } from '../lib/format.js';
 import { cardImg, esc, loadMine, loadPrefs, savePrefs } from '../lib/ui.js';
-import { SEEN_KEY, nameOfCard, createLiveTracker, followLive, addSeen } from '../lib/live.js';
+import { SEEN_KEY, nameOfCard, createLiveTracker, followLive, addSeen, createTimes } from '../lib/live.js';
 
 const PAUSE_MS = 150; // entre deux passages : ménage la batterie
 const REPLY_MS = 5000; // sans réponse de l'application depuis ce temps, on redemande
@@ -46,7 +46,7 @@ export async function render(root, { catalog, snapshot, store }) {
   window.addEventListener('hashchange', () => { stop(); document.body.classList.remove('in-bubble'); }, { once: true });
 
   const mine = await loadMine(store);
-  function show({ id, others, ms }) {
+  function show({ id, others, ms, tries }) {
     const card = catalog.byId.get(id);
     if (!card) return;
     if (id !== shown) console.info(`Bulle : ${card.s} ${card.n}, ${id}`); // lu par le test de l'application
@@ -57,7 +57,7 @@ export async function render(root, { catalog, snapshot, store }) {
     const own = !mine ? '<span class="muted">Non connecté</span>'
       : qty ? `<b class="up">Vous l’avez${qty > 1 ? ` ×${qty}` : ''}</b>` : '<b>Vous ne l’avez pas</b>';
     box.innerHTML = `${cardImg(card, catalog.sets)}<div class="txt"><div><b>${esc(displayName(card))}</b></div>
-      <div class="muted">${esc(card.s)} ${esc(card.n)} · prix JP · ${delay(ms)}</div><div class="live-price">${formatEuro(priceOf(snapshot.cards[id]))}</div><div>${own}</div>
+      <div class="muted">${esc(card.s)} ${esc(card.n)} · prix JP · ${delay(ms, tries)}</div><div class="live-price">${formatEuro(priceOf(snapshot.cards[id]))}</div><div>${own}</div>
       ${twin ? `<div class="muted">ou ${esc(twin.s)} ${esc(twin.n)} : ${formatEuro(priceOf(snapshot.cards[twin.id]))}</div>` : ''}</div>`;
     const seen = addSeen(loadPrefs(SEEN_KEY, { ids: [] }).ids.map((x) => ({ id: x })), { id });
     savePrefs(SEEN_KEY, { ids: seen.map((e) => e.id) }); // retrouvées dans l'écran Live de l'application
@@ -87,15 +87,16 @@ export async function render(root, { catalog, snapshot, store }) {
   async function start() {
     const index = await loadFingerprints();
     if (!index) throw new Error('empreintes indisponibles');
-    const analyzer = acquireLiveAnalyzer(index, { liveBase: new URL(`${DATA_URL}/cardcorpus`, location.href).href });
+    const times = createTimes('bulle');
+    const analyzer = acquireLiveAnalyzer(index, { liveBase: new URL(`${DATA_URL}/cardcorpus`, location.href).href, onTime: times.add });
     say('Chargement de la reconnaissance…');
     if (!await analyzer.whenLive()) throw new Error('modèle indisponible');
     await connected;
     say('J’attends une carte…');
     await followLive({
-      grab, tracker: createLiveTracker(nameOfCard(catalog)), current: () => alive, onHit: show, pauseMs: PAUSE_MS,
+      grab, tracker: createLiveTracker(nameOfCard(catalog)), current: () => alive, onHit: show, pauseMs: PAUSE_MS, onGrab: (ms) => times.add('capture', ms),
       onFresh: (fresh) => { if (shown) box.classList.toggle('old', !fresh); },
-      look: (part, side) => analyzer.live(part.rgba.slice(), part.width, part.height, side),
+      look: (part, side, onCrop) => analyzer.live(part.rgba.slice(), part.width, part.height, side, onCrop),
       recognise: (crop) => analyzer.recognise(crop),
     });
   }

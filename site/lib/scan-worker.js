@@ -68,7 +68,11 @@ self.onmessage = ({ data }) => {
     index = data.index;
     nearest(index, new Uint8Array(64), { limit: 1 }); // prépare l'index (recopie en mots de 32 bits) dès maintenant
     if (data.live) {
-      const find = data.liveParts.includes('detector') ? loadDetector(data.live).then((d) => { detector = d; self.postMessage({ type: 'live-ready' }); },
+      const find = data.liveParts.includes('detector') ? loadDetector(data.live).then(async (d) => {
+        await d.find(new Uint8ClampedArray(640 * 640 * 4), 640, 640); // la première analyse est deux fois plus lente : faite ici, à vide
+        detector = d;
+        self.postMessage({ type: 'live-ready' });
+      },
         (err) => { console.warn('Live :', err); self.postMessage({ type: 'live-failed' }); }) : Promise.resolve();
       // le modèle ensuite, sans faire attendre : il sert aux cartes que l'empreinte ne reconnaît pas
       if (data.liveParts.includes('model')) find.then(() => loadDeep(data.live)).then((m) => { deep = m; self.postMessage({ type: 'deep-ready' }); },
@@ -95,7 +99,9 @@ self.onmessage = ({ data }) => {
   if (data.type === 'live') {
     // Live (voir live.js) : les cartes de l'image, trouvées par le détecteur et comparées au catalogue.
     const { width, height, side } = data;
-    lookLive({ index, detector }, new Uint8ClampedArray(data.buffer), width, height, side).then((looks) => self.postMessage({ id: data.id, looks }), (err) => self.postMessage({ id: data.id, error: String(err?.message ?? err) }));
+    lookLive({ index, detector }, new Uint8ClampedArray(data.buffer), width, height, side, {
+      onCrop: (crop) => self.postMessage({ type: 'crop', id: data.id, crop }, [crop.rgba.buffer]),
+    }).then((looks) => self.postMessage({ id: data.id, looks }), (err) => self.postMessage({ id: data.id, error: String(err?.message ?? err) }));
     return;
   }
   if (data.type === 'recognise') {
