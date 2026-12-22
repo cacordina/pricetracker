@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { detectorInput, decodeCards, uprightQuad, growQuad, quadVariants, quadArea, warpQuad } from '../site/lib/detect.js';
+import { detectorInput, decodeCards, uprightQuad, growQuad, quadVariants, quadArea, warpQuad, shrinkAround } from '../site/lib/detect.js';
 
 test('entrée : image réduite, côtés multiples de 32, reste gris', () => {
   const { x, w, h, gain } = detectorInput(new Uint8ClampedArray(1000 * 500 * 4).fill(255), 1000, 500, 640);
@@ -33,7 +33,7 @@ test('coins remis dans l’ordre, quel que soit le premier', () => {
 test('variantes : la forme trouvée, et chaque coin caché redéduit des trois autres', () => {
   assert.equal(Math.round(quadArea(growQuad(CARD, 0.5))), Math.round(4 * 63 * 88));
   const hidden = [[0, 30], ...CARD.slice(1)];
-  assert.ok(quadVariants(hidden).some((q) => q.every((p, i) => Math.hypot(p[0] - CARD[i][0], p[1] - CARD[i][1]) < 1e-6)));
+  assert.ok(quadVariants(hidden).flat().some((q) => q.every((p, i) => Math.hypot(p[0] - CARD[i][0], p[1] - CARD[i][1]) < 1e-6)));
 });
 test('redressement : la partie entre les coins, à la taille demandée', () => {
   const w = 100, h = 120, rgba = new Uint8ClampedArray(w * h * 4).fill(0);
@@ -42,4 +42,14 @@ test('redressement : la partie entre les coins, à la taille demandée', () => {
   assert.deepEqual([c.width, c.height], [63, 88]);
   assert.ok(c.rgba.every((v, i) => (i % 4 === 0 ? v > 190 : i % 4 === 3 ? v === 255 : v === 0)));
   assert.equal(warpQuad(rgba, w, h, [[-50, -50], [50, -50], [50, 50], [-50, 50]], 10, 10, { outside: 0 }).rgba[3], 0);
+});
+test('entourage réduit : coins replacés dans l’image d’origine, couleurs moyennées', () => {
+  const [w, h] = [80, 100], rgba = new Uint8ClampedArray(w * h * 4).fill(255);
+  for (let i = 0; i < w * h; i++) rgba[i * 4] = i % 2 ? 100 : 50;
+  const quad = [[30, 30], [50, 30], [50, 60], [30, 60]];
+  const small = shrinkAround(rgba, w, h, quad, 2);
+  assert.deepEqual([small.width, small.height], [20, 30]);
+  assert.deepEqual([...small.rgba.slice(0, 4)], [75, 255, 255, 255]);
+  assert.deepEqual(small.restore(small.quad), quad);
+  assert.equal(shrinkAround(rgba, w, h, quad, 1).rgba, rgba);
 });

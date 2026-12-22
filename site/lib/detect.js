@@ -79,7 +79,7 @@ const VARIANT_INSET = [0.07, 0.14];
 /**
  * Façons de redresser une carte trouvée : un coin caché (doigt, texte par-dessus) est souvent mal placé, il est alors déduit des
  * trois autres (parallélogramme), ou ramené vers son voisin (doigt pris pour le bord) ; et les bords, un peu plus serrés ou
- * plus larges.
+ * plus larges. Un tableau par forme : 9 tailles, la 5e inchangée.
  */
 export function quadVariants(quad) {
   const swap = (k, p) => quad.map((q, i) => (i === k ? p : q));
@@ -90,7 +90,35 @@ export function quadVariants(quad) {
     const beside = quad[k ^ 1]; // l'autre coin du même bord, haut ou bas
     for (const t of VARIANT_INSET) shapes.push(swap(k, [quad[k][0] + (beside[0] - quad[k][0]) * t, quad[k][1] + (beside[1] - quad[k][1]) * t]));
   }
-  return shapes.flatMap((q) => VARIANT_GROW.flatMap((x) => VARIANT_GROW.map((y) => growQuad(q, x, y))));
+  return shapes.map((q) => VARIANT_GROW.flatMap((x) => VARIANT_GROW.map((y) => growQuad(q, x, y))));
+}
+
+/**
+ * Entourage d'une carte (la moitié de sa taille de chaque côté), réduit `step` fois par moyenne de blocs, avec ses coins dans cette
+ * image ; `restore` : des coins trouvés là, dans l'image d'origine.
+ */
+export function shrinkAround(rgba, width, height, quad, step) {
+  if (step <= 1) return { rgba, width, height, quad, restore: (q) => q };
+  const [xs, ys] = [0, 1].map((k) => quad.map((p) => p[k]));
+  const span = (list, size) => {
+    const lo = Math.min(...list), hi = Math.max(...list), margin = (hi - lo) / 2;
+    const from = Math.max(0, Math.min(size - step, Math.floor(lo - margin)));
+    return [from, Math.max(1, Math.floor((Math.min(size, Math.ceil(hi + margin)) - from) / step))];
+  };
+  const [left, w] = span(xs, width), [top, h] = span(ys, height);
+  const out = new Uint8ClampedArray(w * h * 4), n = step * step;
+  for (let y = 0, o = 0; y < h; y++) for (let x = 0; x < w; x++, o += 4) {
+    let r = 0, g = 0, b = 0;
+    for (let j = 0; j < step; j++) {
+      let i = ((top + y * step + j) * width + left + x * step) * 4;
+      for (let k = 0; k < step; k++, i += 4) { r += rgba[i]; g += rgba[i + 1]; b += rgba[i + 2]; }
+    }
+    out[o] = r / n; out[o + 1] = g / n; out[o + 2] = b / n; out[o + 3] = 255;
+  }
+  return {
+    rgba: out, width: w, height: h, quad: quad.map(([x, y]) => [(x - left) / step, (y - top) / step]),
+    restore: (q) => q.map(([x, y]) => [x * step + left, y * step + top]),
+  };
 }
 
 /** Carte redressée à partir de ses coins (perspective), w × h pixels ; hors de l'image, le bord est répété (`outside` : son opacité). */
@@ -98,19 +126,22 @@ export function warpQuad(rgba, width, height, [a, b, c, d], w = 252, h = Math.ro
   const dx1 = b[0] - c[0], dx2 = d[0] - c[0], sx = a[0] - b[0] + c[0] - d[0], dy1 = b[1] - c[1], dy2 = d[1] - c[1], sy = a[1] - b[1] + c[1] - d[1];
   const det = dx1 * dy2 - dx2 * dy1 || 1e-9, g = (sx * dy2 - dx2 * sy) / det, k = (dx1 * sy - sx * dy1) / det;
   const out = new Uint8ClampedArray(w * h * 4);
-  for (let j = 0; j < h; j++) {
-    const v = (j + 0.5) / h;
-    for (let i = 0; i < w; i++) {
-      const u = (i + 0.5) / w, z = g * u + k * v + 1;
-      const px = ((b[0] - a[0] + g * b[0]) * u + (d[0] - a[0] + k * d[0]) * v + a[0]) / z - 0.5, fx = Math.max(0, Math.min(width - 1, px));
-      const py = ((b[1] - a[1] + g * b[1]) * u + (d[1] - a[1] + k * d[1]) * v + a[1]) / z - 0.5, fy = Math.max(0, Math.min(height - 1, py));
-      const x0 = Math.floor(fx), y0 = Math.floor(fy), x1 = Math.min(width - 1, x0 + 1), y1 = Math.min(height - 1, y0 + 1), p = fx - x0, q = fy - y0;
-      const o = (j * w + i) * 4;
-      for (let n = 0; n < 3; n++) {
-        out[o + n] = (rgba[(y0 * width + x0) * 4 + n] * (1 - p) + rgba[(y0 * width + x1) * 4 + n] * p) * (1 - q)
-          + (rgba[(y1 * width + x0) * 4 + n] * (1 - p) + rgba[(y1 * width + x1) * 4 + n] * p) * q;
-      }
-      out[o + 3] = px < -0.5 || py < -0.5 || px > width - 0.5 || py > height - 0.5 ? outside : 255;
+  const xu = b[0] - a[0] + g * b[0], xv = d[0] - a[0] + k * d[0], yu = b[1] - a[1] + g * b[1], yv = d[1] - a[1] + k * d[1];
+  const right = width - 1, bottom = height - 1, line = width * 4;
+  // écrit pour la vitesse : le live redresse une centaine de fois par image
+  for (let j = 0, o = 0; j < h; j++) {
+    const v = (j + 0.5) / h, zv = k * v + 1, px0 = xv * v + a[0], py0 = yv * v + a[1];
+    for (let i = 0; i < w; i++, o += 4) {
+      const u = (i + 0.5) / w, z = 1 / (g * u + zv);
+      const px = (xu * u + px0) * z - 0.5, py = (yu * u + py0) * z - 0.5;
+      const fx = px < 0 ? 0 : px > right ? right : px, fy = py < 0 ? 0 : py > bottom ? bottom : py;
+      const x0 = fx | 0, y0 = fy | 0, p = fx - x0, q = fy - y0;
+      const at = y0 * line + x0 * 4, east = x0 < right ? 4 : 0, south = y0 < bottom ? line : 0;
+      const wb = p * (1 - q), wc = (1 - p) * q, wd = p * q, wa = 1 - p - wc;
+      out[o] = rgba[at] * wa + rgba[at + east] * wb + rgba[at + south] * wc + rgba[at + south + east] * wd;
+      out[o + 1] = rgba[at + 1] * wa + rgba[at + east + 1] * wb + rgba[at + south + 1] * wc + rgba[at + south + east + 1] * wd;
+      out[o + 2] = rgba[at + 2] * wa + rgba[at + east + 2] * wb + rgba[at + south + 2] * wc + rgba[at + south + east + 2] * wd;
+      out[o + 3] = px < -0.5 || py < -0.5 || px > right + 0.5 || py > bottom + 0.5 ? outside : 255;
     }
   }
   return { rgba: out, width: w, height: h };

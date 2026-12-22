@@ -86,9 +86,9 @@ export async function render(root, { catalog, snapshot, store }) {
   async function start() {
     const index = await loadFingerprints();
     if (!index) throw new Error('empreintes indisponibles');
-    const analyzer = acquireAnalyzer(index, { deepBase: new URL(`${DATA_URL}/cardcorpus`, location.href).href });
+    const analyzer = acquireAnalyzer(index, { liveBase: new URL(`${DATA_URL}/cardcorpus`, location.href).href });
     say('Chargement de la reconnaissance…');
-    if (!await analyzer.whenDeep()) throw new Error('modèle indisponible');
+    if (!await analyzer.whenLive()) throw new Error('modèle indisponible');
     await connected;
     say('J’attends une carte…');
     await followLive({

@@ -1,17 +1,17 @@
 // Cartes montrées dans un live (Whatnot…) : l'écran partagé, ou une capture d'écran. La carte y est tenue à la main, de travers,
 // en partie cachée par les doigts ou l'interface, abîmée par la compression, et elle bouge. Le détecteur (detect.js) la trouve
 // par ses quatre coins ; redressée de plusieurs façons, elle est comparée au catalogue par l'empreinte, puis chaque carte
-// proche essaie de s'ajuster au mieux : la bonne « colle » nettement mieux que les autres. En cas de doute, le modèle de
-// deep.js donne un second avis. Mesure : scripts/measure-live.mjs.
-import { hamming, nearest, scanHash, RECORD, SCAN_BYTES } from './fingerprint.js';
-import { quadArea, quadVariants, uprightQuad, warpQuad } from './detect.js';
+// proche essaie de s'ajuster au mieux : la bonne « colle » nettement mieux que les autres. Le modèle du scanner (deep.js) n'y
+// sert pas : consulté en cas de doute, il ne changeait rien au résultat. Mesure : scripts/measure-live.mjs.
+import { CARD_RATIO, hamming, nearest, scanHash, RECORD, SCAN_BYTES } from './fingerprint.js';
+import { quadArea, quadVariants, shrinkAround, uprightQuad, warpQuad } from './detect.js';
 
 /** Grand côté de l'image donnée au détecteur, un passage sur deux : il voit mieux les grandes cartes à 640, les petites à 960. */
 export const LIVE_SIDES = [640, 960];
 export const LIVE_WIDTH = 1400; // grand côté de l'image envoyée à l'analyse
 const MIN_SIZE = 0.12; // une carte montrée occupe au moins cette part du petit côté de l'image
 const LOOK_AT = 2; // cartes examinées par image, les plus grandes d'abord
-const WARP_W = 96, WARP_H = 134; // carte redressée pour l'empreinte
+const WARP_W = 48, WARP_H = 67; // carte redressée pour l'empreinte
 
 /** Distance sous laquelle une carte est sûre sans chercher plus loin. */
 const CLEAR = 60;
@@ -31,18 +31,32 @@ function offsets(index) {
 
 /**
  * Carte trouvée (quatre coins, dans l'ordre) → les cartes du catalogue qui lui ressemblent, [{ id, distance }], la plus proche
- * d'abord, et `quad`, les coins ajustés de la première. Environ 200 empreintes calculées.
+ * d'abord, et `quad`, les coins ajustés de la première. Environ 200 empreintes calculées au plus.
  */
-export function matchQuad(index, rgba, width, height, quad, { keep = 3 } = {}) {
-  const hash = (q) => { const c = warpQuad(rgba, width, height, q, WARP_W, WARP_H); return scanHash(c.rgba, c.width, c.height); };
+export function matchQuad(index, source, sourceWidth, sourceHeight, sourceQuad, { keep = 3, card: [w, h] = [WARP_W, WARP_H], shapes = 4 } = {}) {
+  // une grande carte est d'abord réduite par moyenne : la redresser en petit sauterait des pixels
+  const by = Math.max(1, Math.floor(Math.sqrt(quadArea(sourceQuad) * CARD_RATIO) / w));
+  const { rgba, width, height, quad, restore } = shrinkAround(source, sourceWidth, sourceHeight, sourceQuad, by);
+  const hash = (q) => { const c = warpQuad(rgba, width, height, q, w, h); return scanHash(c.rgba, w, h); };
   const found = new Map();
   let closest = Infinity;
-  for (const [i, q] of quadVariants(quad).entries()) {
-    if (i % 9 === 0 && closest <= CLEAR) break; // déjà sans ambiguïté : inutile d'essayer les coins cachés
-    for (const { id, distance } of nearest(index, hash(q), { limit: 2 })) {
+  /** Compare une façon de redresser la carte ; renvoie la distance de la carte la plus proche. */
+  const attempt = (q) => {
+    // seules les `keep` premières cartes seront ajustées : inutile de chercher plus loin que la dernière d'entre elles
+    const within = found.size < keep ? Infinity : [...found.values()].map((c) => c.distance).sort((a, b) => a - b)[keep - 1] + 1;
+    const near = nearest(index, hash(q), { limit: 2, within });
+    for (const { id, distance } of near) {
       closest = Math.min(closest, distance);
       if (!(found.get(id)?.distance <= distance)) found.set(id, { id, distance, quad: q });
     }
+    return near[0]?.distance ?? Infinity;
+  };
+  // les coins trouvés, un peu plus serrés ou plus larges ; puis, si la carte n'est pas déjà sans ambiguïté, les coins cachés
+  const variants = quadVariants(quad);
+  for (const q of variants[0]) attempt(q);
+  if (closest > CLEAR) {
+    const rest = variants.slice(1).map((grown) => ({ grown, distance: attempt(grown[4]) })); // [4] : taille inchangée
+    for (const { grown } of rest.sort((a, b) => a.distance - b.distance).slice(0, shapes)) for (const q of grown) if (q !== grown[4]) attempt(q);
   }
   const at = offsets(index), size = Math.sqrt(quadArea(quad));
   const fitted = [...found.values()].sort((a, b) => a.distance - b.distance).slice(0, closest <= CLEAR ? 2 : keep).map((start) => {
@@ -58,14 +72,11 @@ export function matchQuad(index, rgba, width, height, quad, { keep = 3 } = {}) {
   // une réédition presque identique peut n'être sortie dans aucune variante : on la cherche sur la carte ajustée
   const best = fitted[0];
   for (const { id, distance } of nearest(index, hash(best.quad), { limit: 5 })) if (!fitted.some((c) => c.id === id)) fitted.push({ id, distance });
-  return { quad: best.quad, cards: fitted.map(({ id, distance }) => ({ id, distance })).sort((a, b) => a.distance - b.distance) };
+  return { quad: restore(best.quad), cards: fitted.map(({ id, distance }) => ({ id, distance })).sort((a, b) => a.distance - b.distance) };
 }
 
-/**
- * Les cartes d'une image : [{ quad, cards: [{ id, distance }], deep: [{ id, sim }] }], les plus grandes d'abord. `deep` : second
- * avis du modèle, vide quand l'empreinte suffit ou qu'aucune carte n'est assez proche.
- */
-export async function lookLive({ index, detector, deep = null }, rgba, width, height, side = LIVE_SIDES[0]) {
+/** Les cartes d'une image : [{ quad, cards: [{ id, distance }] }], les plus grandes d'abord. */
+export async function lookLive({ index, detector }, rgba, width, height, side = LIVE_SIDES[0], options = {}) {
   const min = MIN_SIZE * Math.min(width, height);
   const quads = (await detector.find(rgba, width, height, { side }))
     .map(({ quad }) => ({ quad: uprightQuad(quad), size: Math.sqrt(quadArea(quad)) }))
@@ -74,15 +85,10 @@ export async function lookLive({ index, detector, deep = null }, rgba, width, he
     .filter((c, i, all) => !all.slice(0, i).some((o) => Math.hypot(centre(o.quad)[0] - centre(c.quad)[0], centre(o.quad)[1] - centre(c.quad)[1]) < c.size / 3));
   const out = [];
   for (const { quad } of quads.slice(0, LOOK_AT)) {
-    const look = matchQuad(index, rgba, width, height, quad);
-    let second = [];
+    const look = matchQuad(index, rgba, width, height, quad, options);
     const [best, , third] = look.cards; // la deuxième est souvent une réédition de la première
     const clear = best.distance <= CLEAR || (best.distance <= LIVE_RULE.sure.distance && !(third?.distance < best.distance + LIVE_RULE.sure.gap));
-    if (deep && !clear && best.distance <= LIVE_RULE.agree.distance) {
-      const [vec] = await deep.embed([warpQuad(rgba, width, height, look.quad)]);
-      second = deep.index.nearest(vec, { limit: 5 });
-    }
-    out.push({ ...look, deep: second });
+    out.push(look);
     if (clear) break; // la carte montrée est trouvée
   }
   return out;
@@ -91,15 +97,15 @@ const centre = (quad) => [0, 1].map((k) => quad.reduce((t, p) => t + p[k], 0) / 
 
 /**
  * Règle d'acceptation, sur l'empreinte ajustée. `gap` : écart avec la première carte d'un autre nom.
- * - sure : une image suffit ; - likely : deux images qui se suivent ; - agree : le modèle met la même carte en tête.
+ * - sure : une image suffit ; - likely : deux images qui se suivent.
  */
-export const LIVE_RULE = { sure: { distance: 64, gap: 8 }, likely: { distance: 70, gap: 5 }, agree: { distance: 80, sim: 0.7 } };
+export const LIVE_RULE = { sure: { distance: 64, gap: 8 }, likely: { distance: 70, gap: 5 } };
 
 /**
  * Ce que l'on conclut d'une carte regardée : { id, distance, others, level } ou null ; `level` 2 (sûre) ou 1 (à confirmer).
  * `others` : cartes de même nom presque aussi proches (rééditions). `nameOf(id)` : nom de la carte.
  */
-export function judge({ cards, deep = [] }, nameOf, rule = LIVE_RULE) {
+export function judge({ cards }, nameOf, rule = LIVE_RULE) {
   const best = cards[0];
   if (!best) return null;
   const name = nameOf(best.id);
@@ -108,7 +114,6 @@ export function judge({ cards, deep = [] }, nameOf, rule = LIVE_RULE) {
   const others = cards.slice(1).filter((c) => nameOf(c.id) === name && c.distance - best.distance < 12).map((c) => c.id);
   const out = { id: best.id, distance: best.distance, others };
   if (best.distance <= rule.sure.distance && gap >= rule.sure.gap) return { ...out, level: 2 };
-  if (deep[0] && nameOf(deep[0].id) === name && deep[0].sim >= rule.agree.sim && best.distance <= rule.agree.distance) return { ...out, level: 2 };
   if (best.distance <= rule.likely.distance && gap >= rule.likely.gap) return { ...out, level: 1 };
   return null;
 }
@@ -120,18 +125,22 @@ export function judge({ cards, deep = [] }, nameOf, rule = LIVE_RULE) {
 export function createLiveTracker(nameOf, rule = LIVE_RULE) {
   let maybe = null; // nom de la carte probable de l'image précédente
   let reported = null; // { id, name, distance }
+  let found = false;
   return {
+    /** La dernière image montrait-elle une carte reconnue (déjà annoncée ou non) ? */
+    get found() { return found; },
     push(looks) {
       const seen = looks.map((look) => judge(look, nameOf, rule)).filter(Boolean);
       const hit = seen.find((s) => s.level === 2) ?? seen.find((s) => nameOf(s.id) === maybe);
       maybe = seen[0] ? nameOf(seen[0].id) : null;
+      found = !!hit;
       if (!hit) return null;
       const name = nameOf(hit.id);
       if (reported?.name === name && (hit.id === reported.id || hit.distance >= reported.distance - 2)) return null;
       reported = { id: hit.id, name, distance: hit.distance };
       return hit;
     },
-    reset() { maybe = null; reported = null; },
+    reset() { maybe = null; reported = null; found = false; },
   };
 }
 
@@ -160,10 +169,11 @@ export const sameImage = (a, b) => a.reduce((t, v, i) => t + Math.abs(v - b[i]),
 /**
  * Suit un live jusqu'à ce que `current()` soit faux : `grab()` donne l'image à analyser ({ rgba, width, height }, ou null
  * s'il n'y en a pas pour l'instant), `look(part, side)` l'analyse (voir lookLive), `onHit` reçoit chaque carte reconnue. Une
- * image déjà vue par tous les passages n'est pas réanalysée.
+ * image déjà vue par tous les passages n'est pas réanalysée. Tant que le premier passage, le plus rapide, reconnaît la carte
+ * d'une vidéo qui bouge, il est seul utilisé.
  */
 export async function followLive({ grab, look, tracker, current, onHit, pauseMs = 150 }) {
-  let pass = 0;
+  let pass = -1; // dernier passage fait
   let last = null; // image du dernier passage, réduite
   let same = 0;
   while (current()) {
@@ -174,14 +184,14 @@ export async function followLive({ grab, look, tracker, current, onHit, pauseMs 
       same = last && sameImage(last, small) ? same + 1 : 0;
       if (same < LIVE_SIDES.length) {
         last = small;
+        pass = tracker.found && pass === 0 && same === 0 ? 0 : (pass + 1) % LIVE_SIDES.length;
         const looks = await look(part, LIVE_SIDES[pass]);
         if (!current()) return;
-        pass = (pass + 1) % LIVE_SIDES.length;
         const hit = tracker.push(looks);
         if (hit) onHit(hit);
       }
     }
-    await new Promise((resolve) => setTimeout(resolve, pauseMs));
+    await new Promise((resolve) => setTimeout(resolve, tracker.found ? pauseMs : pauseMs / 3)); // carte pas encore trouvée : on se presse
   }
 }
 

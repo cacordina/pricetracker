@@ -24,7 +24,7 @@ export async function render(root, { catalog, snapshot, store }) {
     ${canShare() ? '<button type="button" class="btn" id="share">Partager l’écran</button>' : ''}
     <label class="btn sec" style="cursor:pointer">Choisir une capture d’écran<input type="file" id="file" accept="image/*" hidden></label>
     <div id="seen"></div>
-    <p class="muted" style="text-align:center;font-size:12px">Prix Cardmarket des cartes japonaises. Une carte chinoise, française ou anglaise est reconnue par son image, mais son prix peut être très différent. Reconnaissance : <a href="https://github.com/cardcorpus/pokemon-card-scanner" target="_blank" rel="noopener">CardCorpus</a> (Apache 2.0, poids sous licence DINOv3). Built with DINOv3.</p>`;
+    <p class="muted" style="text-align:center;font-size:12px">Prix Cardmarket des cartes japonaises. Une carte chinoise, française ou anglaise est reconnue par son image, mais son prix peut être très différent. Reconnaissance : <a href="https://github.com/cardcorpus/pokemon-card-scanner" target="_blank" rel="noopener">CardCorpus</a> (Apache 2.0).</p>`;
   const $ = (id) => root.querySelector(`#${id}`);
   const [now, stage, video, still, guide, status, shareBtn] = ['now', 'stage', 'video', 'still', 'guide', 'status', 'share'].map($);
 
@@ -131,9 +131,9 @@ export async function render(root, { catalog, snapshot, store }) {
     if (!analyzer) {
       const index = await loadFingerprints();
       if (!alive || !index) return false;
-      analyzer ??= acquireAnalyzer(index, { deepBase: new URL(`${DATA_URL}/cardcorpus`, location.href).href });
+      analyzer ??= acquireAnalyzer(index, { liveBase: new URL(`${DATA_URL}/cardcorpus`, location.href).href });
     }
-    return analyzer.whenDeep();
+    return analyzer.whenLive();
   }
 
   /** Cadre déplacé ou source changée : la capture est réanalysée, le live reprend de zéro. */
@@ -142,7 +142,7 @@ export async function render(root, { catalog, snapshot, store }) {
     tracker.reset();
     const current = () => alive && mineRun === run && source;
     try {
-      if (!analyzer?.deepReady) say('Chargement de la reconnaissance (30 Mo la première fois)…');
+      if (!analyzer?.liveReady) say('Chargement de la reconnaissance (environ 10 Mo la première fois)…');
       if (!await ready()) { if (current()) say('Reconnaissance indisponible sur cet appareil.'); return; }
       if (!current()) return;
       if (source === still) {

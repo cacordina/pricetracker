@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  HASH_BITS, HASH_BYTES, RECORD, boxDownscale, computeDCT, colorHash, hashToString, hamming, encodeIndex, nearest, confidence,
+  HASH_BITS, HASH_BYTES, RECORD, boxDownscale, computeDCT, lowDCT, colorHash, hashToString, hamming, encodeIndex, nearest, confidence,
   trimBorders, cropRGBA, thumbnail, thumbnailDistance, scanHash, SCAN_BYTES, SCAN_MAX_DISTANCE,
 } from '../site/lib/fingerprint.js';
 
@@ -154,4 +154,16 @@ test('recherche rapide : mêmes cartes, mêmes distances, même ordre que le cal
   // égalités : la carte la plus haut placée dans l'index passe devant, comme avant
   const twins = encodeIndex([{ id: 9, hash: entries[0].hash }, { id: 4, hash: entries[0].hash }]);
   assert.deepEqual(nearest(twins, entries[0].hash, { limit: 2 }).map((r) => r.id), [9, 4]);
+});
+
+test('DCT en deux temps : les mêmes coefficients', () => {
+  const pixels = Array.from({ length: 576 }, (_, i) => (i * 7919) % 256);
+  const slow = computeDCT(pixels, 24, 8), fast = lowDCT(pixels, 24, 8);
+  slow.forEach((v, i) => assert.ok(Math.abs(v - fast[i]) < 1e-9));
+});
+test('recherche limitée à une distance : les mêmes cartes, sans les plus lointaines', () => {
+  const entries = Array.from({ length: 300 }, (_, i) => ({ id: i + 1, hash: Uint8Array.from({ length: 38 }, (_, k) => (Math.imul(i * 131 + k * 17 + 7, 2654435761) >>> 11) & 255) }));
+  const index = encodeIndex(entries), all = nearest(index, entries[5].hash, { limit: 4 });
+  const within = all[2].distance;
+  assert.deepEqual(nearest(index, entries[5].hash, { limit: 4, within }), all.filter((r) => r.distance < within));
 });
