@@ -61,13 +61,18 @@ export async function refreshOffline() {
 
 /**
  * Service worker : site utilisable sans réseau. Renvoie une fonction qui dit si une nouvelle version du site a pris
- * la main : on recharge alors au changement d'écran suivant plutôt que de mêler l'ancien code et le nouveau.
+ * la main : on recharge alors au changement d'écran suivant plutôt que de mêler l'ancien code et le nouveau. La bulle de
+ * l'application Android ne change jamais d'écran, et peut rester ouverte des heures : elle se recharge tout de suite.
  */
 export function registerServiceWorker() {
   let updateReady = false;
   if ('serviceWorker' in navigator) {
     const hadController = Boolean(navigator.serviceWorker.controller);
-    navigator.serviceWorker.addEventListener('controllerchange', () => { if (hadController) updateReady = true; });
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (!hadController) return;
+      updateReady = true;
+      if (location.hash === '#/bulle') location.reload();
+    });
     // Notification touchée alors que le site était ouvert : le service worker demande d'aller à la carte.
     navigator.serviceWorker.addEventListener('message', (event) => {
       if (event.data?.type === 'open') location.hash = new URL(event.data.url).hash;
