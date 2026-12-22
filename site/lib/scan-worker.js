@@ -4,6 +4,7 @@
 import { createPoseSearch, acceptMatch, lookRect, GUIDE, POSES } from './scan.js';
 import { nearest, cropRGBA, glareShare, rotateQuarter, CARD_RATIO, SCAN_RULE } from './fingerprint.js';
 import { loadOpenCV, lookAny, lookPhoto, warpCard } from './contour.js';
+import { liveCards } from './live.js';
 import { loadDeep, agreeing, acceptDeep, photoWindows, windowsAround, bestWindow, DEEP_MARGINS } from './deep.js';
 
 const RULE = SCAN_RULE;
@@ -73,7 +74,7 @@ self.onmessage = ({ data }) => {
       deepState = 'chargement';
       const t0 = performance.now();
       loadDeep(data.deep).then((m) => { deep = m; deepState = 'prêt'; deepMs = performance.now() - t0; self.postMessage({ type: 'deep-ready' }); },
-        (err) => { deepState = `erreur : ${String(err?.message ?? err)}`; });
+        (err) => { deepState = `erreur : ${String(err?.message ?? err)}`; self.postMessage({ type: 'deep-failed' }); });
     }
     // Images reçues toutes faites (ImageBitmap réduite par le navigateur) si l'on peut les lire ici.
     self.postMessage({ type: 'ready', bitmaps: typeof OffscreenCanvas === 'function' });
@@ -82,6 +83,16 @@ self.onmessage = ({ data }) => {
   if (data.type === 'reset') { search.reset(); last = null; return; }
   if (data.type === 'deep') {
     deepLook(last, data).then((r) => self.postMessage({ id: data.id, ...r, deep: deepState }), (err) => self.postMessage({ id: data.id, error: String(err?.message ?? err) }));
+    return;
+  }
+  if (data.type === 'live') {
+    // Live (voir live.js) : les découpages d'un passage, chacun comparé au catalogue par le modèle.
+    const run = async () => {
+      if (!deep) throw new Error('modèle pas encore chargé');
+      const vecs = await deep.embed(liveCards(new Uint8ClampedArray(data.buffer), data.width, data.height, data.pass));
+      return vecs.map((v) => deep.index.nearest(v, { limit: 5 }));
+    };
+    run().then((tops) => self.postMessage({ id: data.id, tops }), (err) => self.postMessage({ id: data.id, error: String(err?.message ?? err) }));
     return;
   }
   if (data.type === 'photo') {

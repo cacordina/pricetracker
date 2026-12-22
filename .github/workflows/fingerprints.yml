@@ -38,6 +38,10 @@ on:
         description: 'Second recours sans contour, avec le moteur du site (environ 10 minutes)'
         type: boolean
         default: false
+      live:
+        description: 'Cartes vues dans un live, avec le moteur du site (environ 10 minutes)'
+        type: boolean
+        default: false
       cardcorpus_variants:
         description: 'CardCorpus : précision selon la compression et le prétraitement (environ 40 minutes)'
         type: boolean
@@ -140,6 +144,12 @@ jobs:
           mkdir -p .ort && npm install --prefix .ort --no-save "onnxruntime-web@$(node scripts/check-model.mjs --version)"
           node scripts/measure-deep.mjs --data data --cache .images --ort .ort/node_modules/onnxruntime-web --out out
           cat out/deep.md >> "$GITHUB_STEP_SUMMARY"
+      - name: Mesurer la reconnaissance pendant un live
+        if: inputs.live
+        run: |
+          mkdir -p .ort && npm install --prefix .ort --no-save "onnxruntime-web@$(node scripts/check-model.mjs --version)"
+          node scripts/measure-live.mjs --data data --cache .images --ort .ort/node_modules/onnxruntime-web --out out
+          cat out/live.md >> "$GITHUB_STEP_SUMMARY"
       - name: Ménage des cartes abîmées
         if: always()
         run: rm -rf out/degraded

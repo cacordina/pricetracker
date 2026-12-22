@@ -299,6 +299,18 @@ p .link, .muted .link { text-decoration: underline; text-underline-offset: 3px; 
 .scan-torch.on { background: var(--gold); color: var(--on-gold); border-color: var(--gold); }
 .scan-toast { position: absolute; left: 8px; right: 8px; top: 48px; background: #5bd6a8; color: #06281a; font-weight: 700; border-radius: 10px; padding: 9px 12px; font-size: 14px; text-align: center; }
 
+/* Live : image partagée (ou capture d'écran), cadre à poser sur les cartes, carte reconnue en grand. */
+.live-stage { position: relative; aspect-ratio: var(--ratio, 1); width: min(100%, calc(55vh * var(--ratio, 1))); margin: 10px auto; border-radius: 12px; overflow: hidden; background: var(--panel); touch-action: none; user-select: none; -webkit-user-select: none; }
+.live-stage[hidden] { display: none; }
+.live-stage video, .live-stage canvas { width: 100%; height: 100%; display: block; }
+.live-stage video[hidden], .live-stage canvas[hidden] { display: none; }
+.live-guide { position: absolute; border: 3px solid var(--gold); border-radius: 6px; box-shadow: 0 0 0 999px #0f122659; cursor: move; }
+.live-grip { position: absolute; right: -18px; bottom: -18px; width: 44px; height: 44px; cursor: nwse-resize; }
+.live-grip::after { content: ''; position: absolute; left: 14px; top: 14px; width: 16px; height: 16px; border-radius: 50%; background: var(--gold); }
+.live-card { display: flex; gap: 14px; align-items: center; padding: 12px; margin-top: 10px; border-radius: 14px; background: var(--panel); border: 1px solid var(--line); color: var(--text); text-decoration: none; }
+.live-card img, .live-card .noimg { width: 92px; flex: none; border-radius: 6px; }
+.live-price { font: 700 30px var(--num); font-variant-numeric: tabular-nums; }
+
 /* uPlot */
 .uplot, .uplot * { font-family: var(--num); }
 .u-legend { display: none; }

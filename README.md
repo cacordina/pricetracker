@@ -129,6 +129,14 @@ Le site s'installe comme une application : sur iPhone, Safari → Partager → *
 
 Écran `#/scan`, accessible depuis la recherche. Dès l'ouverture, sans appui, la caméra cherche la série et le numéro imprimés en bas à gauche de la carte (« sv8a 212/187 ») avec Tesseract.js, chargé depuis jsDelivr au premier usage (environ 6 Mo). Trois passes de lecture par image, cumulées d'une image à l'autre ; une carte est retenue quand son numéro concorde avec la série ou le total officiel. À la première carte reconnue, l'image se fige et le résultat s'affiche (prix, ajout à la collection, fiche) ; « Scanner une autre carte » relance. Les cartes à fond sombre et chargé sont les plus difficiles à lire.
 
+## Cartes vues dans un live
+
+Écran `#/live` (lien dans le scanner) : pendant une vente en direct (Whatnot…), la carte montrée est reconnue et s'affiche avec son prix et le nombre d'exemplaires possédés ; les cartes vues restent dans une liste. Rien n'est envoyé, l'analyse se fait sur l'appareil, et le site n'agit jamais sur Whatnot : il ne lit que l'image que l'on partage.
+
+- **iPad (iPadOS 27) et ordinateur** : « Partager l'écran », le live ouvert à côté du site. **Android** : Chrome ne permet pas aux sites de lire l'écran ; faire une capture du live et la choisir dans l'écran.
+- Un cadre se pose là où le vendeur montre ses cartes (`site/lib/live.js`) : chercher partout dans l'image donne de fausses cartes. Huit découpages autour du cadre passent dans le modèle CardCorpus et doivent s'accorder. Mesure : `scripts/measure-live.mjs`, option `live` de *Empreintes des cartes*.
+- Seules les cartes japonaises sont au catalogue : une carte française ou anglaise est comparée à sa version japonaise, et c'est le prix japonais qui s'affiche.
+
 ## Limites connues
 
 - eBay et Vinted : la fiche carte ouvre la recherche des ventes conclues sur ebay.fr (nom anglais, numéro, « japanese ») et des annonces en cours sur vinted.fr (nom français, numéro). Vinted n'a ni API publique ni historique des ventes.
