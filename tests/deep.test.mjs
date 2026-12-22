@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { resizeRGBA, modelInput, createDeepIndex, acceptDeep, loadDeep, dropStale, modelUrl, IN_W, IN_H } from '../site/lib/deep.js';
+import { resizeRGBA, modelInput, createDeepIndex, acceptDeep, agreeing, photoWindows, windowsAround, bestWindow, loadDeep, dropStale, modelUrl, IN_W, IN_H } from '../site/lib/deep.js';
 
 const solid = (w, h, [r, g, b]) => {
   const px = new Uint8ClampedArray(w * h * 4);
@@ -45,7 +45,7 @@ test('acceptDeep : similarité, et écart avec la dernière candidate comparée'
   assert.equal(acceptDeep([{ sim: 0.5 }]), false);
   assert.equal(acceptDeep([]), false);
   // écart mesuré avec une candidate plus lointaine : les rééditions de la même illustration ne bloquent plus
-  assert.equal(acceptDeep([{ sim: 0.9 }, { sim: 0.89 }, { sim: 0.6 }], { minSim: 0.8, minGap: 0.06, gapRank: 2 }), true);
+  assert.equal(acceptDeep([{ sim: 0.9 }, { sim: 0.89 }, { sim: 0.6 }], [{ minSim: 0.8, minGap: 0.06, gapRank: 2 }]), true);
 });
 
 test('loadDeep : modèle non publié, erreur claire', async () => {
@@ -64,4 +64,32 @@ test('dropStale : efface les anciennes versions, garde les fichiers utilisés', 
   const cache = { keys: async () => urls.map((url) => ({ url })), delete: async ({ url }) => { urls = urls.filter((u) => u !== url); } };
   await dropStale(cache, ['https://x.test/m?v=2', 'https://x.test/ids?v=1']);
   assert.deepEqual(urls, ['https://x.test/m?v=2', 'https://x.test/ids?v=1']);
+});
+
+test('acceptDeep : carte brillante tenue à la main (valeurs d’une capture réelle)', () => {
+  assert.equal(acceptDeep([0.88, 0.77, 0.75, 0.74, 0.74].map((sim) => ({ sim }))), true);
+  assert.equal(acceptDeep([0.77, 0.77, 0.77, 0.75, 0.74].map((sim) => ({ sim }))), false);
+});
+
+test('agreeing : deux découpages doivent désigner la même carte, à une réédition près', () => {
+  const t = (...ids) => ids.map((id, i) => ({ id, sim: 0.9 - i / 100 }));
+  assert.equal(agreeing(t(1, 2, 3), t(1, 4, 5))[0].id, 1);
+  assert.equal(agreeing(t(1, 2, 3), t(2, 1, 5)).length, 3);
+  assert.deepEqual(agreeing(t(1, 2, 3), t(4, 1, 5)), []);
+  assert.deepEqual(agreeing([], t(1)), []);
+});
+
+test('photoWindows : fenêtres aux proportions d’une carte, dans la photo', () => {
+  const list = photoWindows(450, 800, 63 / 88);
+  assert.equal(list.length, 16);
+  for (const r of [...list, ...windowsAround(list[0]), ...windowsAround(list[15])]) {
+    assert.ok(r.x >= 0 && r.y >= 0 && r.x + r.w <= 1.0001 && r.y + r.h <= 1.0001);
+    assert.ok(Math.abs((r.w * 450) / (r.h * 800) - 63 / 88) < 1e-6);
+  }
+});
+
+test('bestWindow : carte sûre, confirmée par une autre fenêtre', () => {
+  const t = (id, sim) => [{ id, sim }, ...[1, 2, 3, 4].map((k) => ({ id: 100 + k, sim: 0.6 }))];
+  assert.equal(bestWindow([t(1, 0.9), t(2, 0.7), t(1, 0.7)])[0].id, 1);
+  assert.deepEqual(bestWindow([t(1, 0.9), t(2, 0.7)]), []);
 });

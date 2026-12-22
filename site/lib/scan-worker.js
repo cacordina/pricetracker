@@ -2,9 +2,9 @@
 // temps sur un autre cœur. Reçoit l'index des empreintes une fois, puis les images de l'aperçu (RGBA, transférées).
 // OpenCV (contour de la carte, voir contour.js) est chargé en arrière-plan ; en attendant, les découpages du cadre seuls.
 import { createPoseSearch, acceptMatch, lookRect, GUIDE, POSES } from './scan.js';
-import { nearest, cropRGBA, glareShare, rotateQuarter, SCAN_RULE } from './fingerprint.js';
+import { nearest, cropRGBA, glareShare, rotateQuarter, CARD_RATIO, SCAN_RULE } from './fingerprint.js';
 import { loadOpenCV, lookAny, lookPhoto, warpCard } from './contour.js';
-import { loadDeep } from './deep.js';
+import { loadDeep, agreeing, acceptDeep, photoWindows, windowsAround, bestWindow, DEEP_MARGINS } from './deep.js';
 
 const RULE = SCAN_RULE;
 let index = null;
@@ -19,17 +19,46 @@ let deepState = 'absent'; // absent, chargement, prêt, ou « erreur : … »
 let deepMs = null;
 let last = null; // dernière image analysée et son contour, pour le second recours
 
-/** Second recours sur la dernière image (ou `target`) : la carte (contour, sinon le cadre de visée) dans les deux sens. */
-async function deepLook(target = last) {
+/**
+ * Second recours sur la dernière image (ou `target`) : la carte trouvée par le contour (ou la partie `rect`), dans les deux
+ * sens ; sans contour, ou avec `frame`, le cadre de visée, tourné de `turn` quarts de tour.
+ */
+async function deepLook(target = last, { turn = 0, frame = false } = {}) {
   if (!deep || !target) return { top: [], ran: false };
   const t0 = performance.now();
-  const { rgba, width, height, contour, rect = GUIDE } = target;
+  const { rgba, width, height, contour, rect } = target;
+  if ((frame || !contour) && !rect) {
+    // Carte non trouvée par le contour (main, pochette, fond chargé) : deux découpages du cadre, qui doivent s'accorder.
+    const cards = DEEP_MARGINS.map((m) => cropRGBA(rgba, width, height, { x: GUIDE.x + m, y: GUIDE.y + m, w: GUIDE.w - 2 * m, h: GUIDE.h - 2 * m }))
+      .map((c) => (turn ? { ...rotateQuarter(c.rgba, c.width, c.height, turn) } : c));
+    const [a, b] = (await deep.embed(cards)).map((v) => deep.index.nearest(v, { limit: 5 }));
+    return { top: agreeing(a, b), best: (a[0].sim >= b[0].sim ? a : b)[0].sim, ran: true, ms: performance.now() - t0, contour: false };
+  }
   const card = contour && cv ? warpCard(cv, rgba, width, height, contour) : cropRGBA(rgba, width, height, rect);
   const turned = { ...rotateQuarter(card.rgba, card.width, card.height, 2) };
   const vecs = await deep.embed([card, turned]);
   const tops = vecs.map((v) => deep.index.nearest(v, { limit: 5 }));
   const top = tops[0][0]?.sim >= (tops[1][0]?.sim ?? -1) ? tops[0] : tops[1];
-  return { top, ran: true, ms: performance.now() - t0, contour: !!contour };
+  return { top, best: top[0]?.sim, ran: true, ms: performance.now() - t0, contour: !!contour };
+}
+
+/** Photo où rien n'a été reconnu : le modèle passe sur des fenêtres qui couvrent toute l'image (quelques secondes). */
+async function deepWindows(rgba, width, height) {
+  if (!deep) return [];
+  const run = async (list) => {
+    const tops = [];
+    for (let i = 0; i < list.length; i += 2) {
+      const vecs = await deep.embed(list.slice(i, i + 2).map((rect) => cropRGBA(rgba, width, height, rect)));
+      tops.push(...vecs.map((v) => deep.index.nearest(v, { limit: 5 })));
+    }
+    return tops;
+  };
+  const list = photoWindows(width, height, CARD_RATIO);
+  const tops = await run(list);
+  const found = bestWindow(tops);
+  if (found.length) return found;
+  const at = tops.reduce((best, t, i) => (t[0].sim > tops[best][0].sim ? i : best), 0);
+  return bestWindow([tops[at], ...await run(windowsAround(list[at]))]);
 }
 
 self.onmessage = ({ data }) => {
@@ -52,7 +81,7 @@ self.onmessage = ({ data }) => {
   }
   if (data.type === 'reset') { search.reset(); last = null; return; }
   if (data.type === 'deep') {
-    deepLook().then((r) => self.postMessage({ id: data.id, ...r, deep: deepState }), (err) => self.postMessage({ id: data.id, error: String(err?.message ?? err) }));
+    deepLook(last, data).then((r) => self.postMessage({ id: data.id, ...r, deep: deepState }), (err) => self.postMessage({ id: data.id, error: String(err?.message ?? err) }));
     return;
   }
   if (data.type === 'photo') {
@@ -63,7 +92,9 @@ self.onmessage = ({ data }) => {
       const look = lookPhoto(cv, index, rgba, width, height, { rule: RULE, accept: acceptMatch, poses: POSES, lookRect });
       // Second recours tout de suite, sur la photo : la caméra continue d'envoyer ses images entre-temps.
       const help = acceptMatch(look.top, RULE) ? null : deepLook({ rgba, width, height, contour: look.seen, rect: look.rect }).catch(() => null);
-      return Promise.resolve(help).then((r) => self.postMessage({ id, ...look, width, height, deepTop: r?.top ?? [] }));
+      return Promise.resolve(help)
+        .then((r) => (!help || acceptDeep(r?.top ?? []) ? r?.top : deepWindows(rgba, width, height).catch(() => [])))
+        .then((deepTop) => self.postMessage({ id, ...look, width, height, deepTop: deepTop ?? [] }));
     }).catch((err) => self.postMessage({ id: data.id, error: String(err?.message ?? err) }));
     return;
   }

@@ -13,12 +13,27 @@ export const ORT_BASE = `https://cdn.jsdelivr.net/npm/onnxruntime-web@${ORT_VERS
 export const IN_W = 224, IN_H = 313; // carte redressée vue par le modèle ; il n'en garde que le carré central
 export const DEEP_W = IN_W, DEEP_H = IN_H;
 /**
- * Acceptation d'un résultat du modèle : similarité de la meilleure carte, et écart avec la 5e (gapRank 4), comme pour
- * l'empreinte : les rééditions d'une même illustration, presque à égalité, ne bloquent pas ; le numéro lu les départage.
- * Mesure (400 cartes × 7 situations, 239 images sans carte) : 92,0 % reconnues et aucune fausse reconnaissance, contre
- * 90,7 % et 1,3 % avec la règle précédente (0,8, et 0,06 d'écart avec la 2e).
+ * Acceptation d'un résultat du modèle, si l'une des règles convient : similarité de la meilleure carte, et écart avec la
+ * 5e (gapRank 4), comme pour l'empreinte : les rééditions d'une même illustration, presque à égalité, ne bloquent pas ; le
+ * numéro lu les départage. Mesure (400 cartes × 7 situations, 239 images sans carte) : 92 % reconnues avec chacune des
+ * deux règles, aucune fausse reconnaissance. La seconde sert aux cartes brillantes tenues à la main : très ressemblantes
+ * (0,86 à 0,89 sur une capture réelle), mais dont l'écart ne dépasse pas 0,15.
  */
-export const DEEP_RULE = { minSim: 0.75, minGap: 0.2, gapRank: 4 };
+export const DEEP_RULES = [{ minSim: 0.75, minGap: 0.2, gapRank: 4 }, { minSim: 0.85, minGap: 0.1, gapRank: 4 }];
+
+/**
+ * Sans contour, la place exacte de la carte est inconnue : deux découpages du cadre de visée (rentrés de tant, en fraction de
+ * l'aperçu), qui doivent désigner la même carte (voir agreeing). Une carte tenue à la main remplit rarement tout le cadre.
+ */
+export const DEEP_MARGINS = [0.05, 0.12];
+/** Règle pour ces découpages : un peu moins stricte sur la similarité (du fond reste visible), l'accord des deux en plus. */
+export const DEEP_FRAME_RULES = [{ minSim: 0.82, minGap: 0.1, gapRank: 4 }];
+/** Résultats de deux découpages : le meilleur s'ils désignent la même carte (à une réédition près), sinon rien. */
+export function agreeing(a, b) {
+  const names = (top, id) => top.slice(0, 3).some((r) => r.id === id);
+  if (!a[0] || !b[0] || !names(a, b[0].id) || !names(b, a[0].id)) return [];
+  return a[0].sim >= b[0].sim ? a : b;
+}
 
 /** Image RGBA réduite (ou agrandie) en bilinéaire à w × h. */
 export function resizeRGBA(rgba, width, height, w, h) {
@@ -94,9 +109,32 @@ export function createDeepIndex({ ids, mean, pca, scale, rows }) {
   };
 }
 
+/** Fenêtres aux proportions d'une carte qui couvrent une photo (fractions), pour une carte que le contour n'a pas trouvée. */
+export function photoWindows(width, height, ratio, { sizes = [0.6], steps = 4 } = {}) {
+  const full = Math.min(width, height * ratio); // plus grande carte qui tient dans la photo
+  return sizes.flatMap((size) => {
+    const w = (full * size) / width, h = (full * size) / ratio / height;
+    return Array.from({ length: steps * steps }, (_, i) => ({ x: ((1 - w) * (i % steps)) / (steps - 1), y: ((1 - h) * Math.floor(i / steps)) / (steps - 1), w, h }));
+  });
+}
+/** Fenêtres resserrées et décalées autour de `r`, pour préciser une première trouvaille. */
+export function windowsAround(r) {
+  const around = [[0.85, 0, 0], [0.7, 0, 0], [0.85, -1, 0], [0.85, 1, 0], [0.85, 0, -1], [0.85, 0, 1]];
+  return around.map(([k, dx, dy]) => {
+    const w = r.w * k, h = r.h * k;
+    const inside = (v, size) => Math.max(0, Math.min(1 - size, v));
+    return { x: inside(r.x + (r.w - w) / 2 + dx * r.w * 0.12, w), y: inside(r.y + (r.h - h) / 2 + dy * r.h * 0.12, h), w, h };
+  });
+}
+/** Fenêtres d'une photo : le meilleur résultat sûr, si une autre fenêtre met aussi cette carte en tête ; sinon rien. */
+export function bestWindow(tops) {
+  const sure = tops.filter((t) => acceptDeep(t)).sort((a, b) => b[0].sim - a[0].sim);
+  return sure.find((t) => tops.some((o) => o !== t && o[0]?.id === t[0].id)) ?? [];
+}
+
 /** Le modèle donne-t-il une carte sûre ? */
-export const acceptDeep = (top, { minSim, minGap, gapRank = 1 } = DEEP_RULE) =>
-  !!top[0] && top[0].sim >= minSim && (!top[1] || top[0].sim - top[Math.min(gapRank, top.length - 1)].sim >= minGap);
+export const acceptDeep = (top, rules = DEEP_RULES) => rules.some(({ minSim, minGap, gapRank = 1 }) =>
+  !!top[0] && top[0].sim >= minSim && (!top[1] || top[0].sim - top[Math.min(gapRank, top.length - 1)].sim >= minGap));
 
 const openCache = async () => (typeof caches !== 'undefined' ? caches.open('scanner-models').catch(() => null) : null);
 

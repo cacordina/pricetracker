@@ -34,6 +34,10 @@ on:
         description: 'Comparer le modèle de CardCorpus (entraîné sur les cartes) à l''empreinte (environ 30 minutes)'
         type: boolean
         default: false
+      deep:
+        description: 'Second recours sans contour, avec le moteur du site (environ 10 minutes)'
+        type: boolean
+        default: false
       cardcorpus_variants:
         description: 'CardCorpus : précision selon la compression et le prétraitement (environ 40 minutes)'
         type: boolean
@@ -124,6 +128,12 @@ jobs:
           mkdir -p .ort && npm install --prefix .ort --no-save "onnxruntime-web@$(node scripts/check-model.mjs --version)"
           node scripts/check-model.mjs out/cardcorpus .ort/node_modules/onnxruntime-web \
             || { echo "::error::Le modèle ne se charge pas dans le site : il n'est pas publié."; rm -rf out/cardcorpus; }
+      - name: Mesurer le second recours sans contour
+        if: inputs.deep
+        run: |
+          mkdir -p .ort && npm install --prefix .ort --no-save "onnxruntime-web@$(node scripts/check-model.mjs --version)"
+          node scripts/measure-deep.mjs --data data --cache .images --ort .ort/node_modules/onnxruntime-web --out out
+          cat out/deep.md >> "$GITHUB_STEP_SUMMARY"
       - name: Ménage des cartes abîmées
         if: always()
         run: rm -rf out/degraded
