@@ -51,6 +51,7 @@ export async function render(root, { catalog, snapshot, store }) {
     if (!card) return;
     if (id !== shown) console.info(`Bulle : ${card.s} ${card.n}, ${id}`); // lu par le test de l'application
     shown = id;
+    box.classList.remove('old');
     const twin = catalog.byId.get(others[0]); // même illustration, autre édition : le prix peut être très différent
     const qty = mine?.owned.get(id) ?? 0;
     const own = !mine ? '<span class="muted">Non connecté</span>'
@@ -93,6 +94,7 @@ export async function render(root, { catalog, snapshot, store }) {
     say('J’attends une carte…');
     await followLive({
       grab, tracker: createLiveTracker(nameOfCard(catalog)), current: () => alive, onHit: show, pauseMs: PAUSE_MS,
+      onFresh: (fresh) => { if (shown) box.classList.toggle('old', !fresh); },
       look: (part, side) => analyzer.live(part.rgba.slice(), part.width, part.height, side),
     });
   }

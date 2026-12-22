@@ -324,6 +324,12 @@ body.in-bubble #view { padding: 0; margin: 0; max-width: none; }
 .bubble-card .txt { min-width: 0; font-size: 13px; line-height: 1.25; }
 .bubble-card .txt > div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .bubble-card .live-price { font-size: 24px; line-height: 1.1; }
+/* Carte annoncée qui n'est plus à l'écran : son prix ne doit pas passer pour celui de la carte montrée. */
+.live-now.old > *, .bubble-card.old > * { opacity: .45; }
+.live-now.old::before, .bubble-card.old .txt::before { content: 'Carte précédente'; display: block; font-size: 13px; font-weight: 700; }
+.bubble-card.old .txt { opacity: 1; }
+.bubble-card.old .txt > div { opacity: .5; }
+.bubble-card.old .txt > div:nth-child(2) { display: none; }
 
 /* uPlot */
 .uplot, .uplot * { font-family: var(--num); }

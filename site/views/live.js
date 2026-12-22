@@ -24,7 +24,7 @@ export async function render(root, { catalog, snapshot, store }) {
     ${canShare() ? '<button type="button" class="btn" id="share">Partager l’écran</button>' : ''}
     <label class="btn sec" style="cursor:pointer">Choisir une capture d’écran<input type="file" id="file" accept="image/*" hidden></label>
     <div id="seen"></div>
-    <p class="muted" style="text-align:center;font-size:12px">Prix Cardmarket des cartes japonaises. Une carte chinoise, française ou anglaise est reconnue par son image, mais son prix peut être très différent. Reconnaissance : <a href="https://github.com/cardcorpus/pokemon-card-scanner" target="_blank" rel="noopener">CardCorpus</a> (Apache 2.0).</p>`;
+    <p class="muted" style="text-align:center;font-size:12px">Prix Cardmarket des cartes japonaises. Une carte chinoise, française ou anglaise est reconnue par son image, mais son prix peut être très différent. Reconnaissance : <a href="https://github.com/cardcorpus/pokemon-card-scanner" target="_blank" rel="noopener">CardCorpus</a> (Apache 2.0, poids sous licence DINOv3). Built with DINOv3.</p>`;
   const $ = (id) => root.querySelector(`#${id}`);
   const [now, stage, video, still, guide, status, shareBtn] = ['now', 'stage', 'video', 'still', 'guide', 'status', 'share'].map($);
 
@@ -62,6 +62,7 @@ export async function render(root, { catalog, snapshot, store }) {
       <div><b>${esc(displayName(card))}</b><div class="muted">${esc(card.s)} ${esc(card.n)}${rarityTag(card)} ${mineTags(id, mine)}</div>
       <div class="live-price">${formatEuro(priceOf(snapshot.cards[id]))}</div><div>${own}</div></div></a>
       ${alike.length ? `<details open><summary class="muted">Même illustration, autre édition : ${alike.length} autre${alike.length > 1 ? 's' : ''}</summary>${alike.map(row).join('')}</details>` : ''}`;
+    now.classList.remove('old');
     seen = addSeen(seen, { id });
     savePrefs(SEEN_KEY, { ids: seen.map((e) => e.id) });
     drawSeen();
@@ -149,17 +150,24 @@ export async function render(root, { catalog, snapshot, store }) {
         say('Analyse…');
         const part = grab();
         let hit = null;
-        for (const side of LIVE_SIDES) {
-          if (hit) break;
-          const looks = await look(part, side);
-          if (!current()) return;
-          hit = tracker.push(looks);
+        const search = async () => {
+          for (const side of LIVE_SIDES) {
+            if (hit || !current()) return;
+            hit = tracker.push(await look(part, side));
+          }
+        };
+        const complete = analyzer.deepReady; // le modèle, plus long à charger, reconnaît les cartes sous un reflet
+        await search();
+        if (!hit && !complete && current()) {
+          say('Carte difficile : chargement du modèle…');
+          if (await analyzer.whenDeep()) await search();
         }
+        if (!current()) return;
         if (hit) { show(hit); say('Carte reconnue.'); } else say('Carte non reconnue : entourez-la avec le cadre, ou prenez une capture plus nette.');
         return;
       }
       say('Le live est suivi : le cadre doit entourer la vidéo, sans ce site.');
-      await followLive({ grab: () => (video.readyState >= 2 && !drag && !document.hidden ? grab() : null), look, tracker, current, onHit: show });
+      await followLive({ grab: () => (video.readyState >= 2 && !drag && !document.hidden ? grab() : null), look, tracker, current, onHit: show, onFresh: (fresh) => now.classList.toggle('old', !fresh) });
     } catch (err) {
       console.warn('Live :', err);
       if (current()) say(`Analyse impossible : ${err.message}`);

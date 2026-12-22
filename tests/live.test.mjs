@@ -110,3 +110,31 @@ test('suivre un live : le passage rapide seul tant qu’il reconnaît la carte, 
   const [fast, fine] = LIVE_SIDES;
   assert.deepEqual(sides, [fast, fast, fast, fine, fast]);
 });
+test('conclusion : le modèle seul, quand il est sûr, l’emporte sur une empreinte douteuse', () => {
+  const doubt = look([2, 83], [3, 91]);
+  assert.deepEqual(judge({ ...doubt, deep: [{ id: 1, sim: 0.97 }, { id: 11, sim: 0.95 }, { id: 3, sim: 0.8 }] }, nameOf), { id: 1, distance: 70, others: [11], level: 2 });
+  assert.equal(judge({ ...doubt, deep: [{ id: 1, sim: 0.7 }, { id: 3, sim: 0.5 }] }, nameOf), null);
+  assert.equal(judge({ ...doubt, deep: [{ id: 1, sim: 0.9 }, { id: 3, sim: 0.88 }] }, nameOf), null);
+  assert.equal(judge({ ...look([2, 50], [3, 80]), deep: [{ id: 1, sim: 0.97 }] }, nameOf).id, 2);
+});
+test('image : le modèle n’est consulté que si l’empreinte ne tranche pas', async () => {
+  const { rgba, width, height } = scene(QUAD);
+  let asked = 0;
+  const deep = { embed: async (list) => { asked += 1; return list; }, index: { nearest: () => [{ id: 3, sim: 0.9 }] } };
+  const detector = { find: async () => [{ score: 0.9, quad: QUAD }] };
+  assert.deepEqual((await lookLive({ index, detector, deep }, rgba, width, height))[0].deep, []);
+  assert.equal(asked, 0);
+  const far = encodeIndex(cards.map(({ id, card }) => ({ id, hash: scanHash(card.rgba, card.width, card.height).map((v) => v ^ 255) })));
+  assert.deepEqual((await lookLive({ index: far, detector, deep }, rgba, width, height))[0].deep, [{ id: 3, sim: 0.9 }]);
+  assert.equal(asked, 1);
+});
+test('suivre un live : la carte annoncée est signalée quand elle quitte l’écran, puis quand elle revient', async () => {
+  const seen = [1, 1, 0, 0, 0, 0, 1, 1], states = [];
+  let v = 0;
+  await followLive({
+    pauseMs: 0, lostMs: 15, tracker: createLiveTracker(nameOf), current: () => seen.length > 0, onHit: () => {}, onFresh: (f) => states.push(f),
+    grab: async () => { await new Promise((resolve) => setTimeout(resolve, 10)); v += 30; return { rgba: new Uint8ClampedArray(64 * 88 * 4).fill(v), width: 64, height: 88 }; },
+    look: async () => (seen.shift() ? [look([1, 55], [2, 75])] : []),
+  });
+  assert.deepEqual(states, [false, true]);
+});
