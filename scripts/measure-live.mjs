@@ -27,6 +27,8 @@ const fileOf = new Map(cards.map((f) => [Number(f.split('-')[0]), f]));
 const picks = samplePool([...fileOf.keys()].sort((a, b) => a - b), Number(values.sample));
 const jobs = [
   ...Object.keys(LEVELS).flatMap((level) => picks.map((id) => ({ level, id, file: fileOf.get(id) }))),
+  // cadre posé beaucoup trop grand autour de la carte
+  ...picks.map((id) => ({ level: 'moyenne', id, file: fileOf.get(id), loose: 1.7 })),
   // sans carte : fond seul, ou un produit scellé à la place de la carte
   ...Array.from({ length: 240 }, (_, k) => ({ level: Object.keys(LEVELS)[k % 3], id: null, file: k % 2 ? boxes[k % boxes.length] : null })),
 ].map((job, i) => ({ ...job, seed: 1000 + i * 7919 }));
@@ -46,15 +48,16 @@ async function main() {
   const pos = rows.filter((r) => r.id !== null), neg = rows.filter((r) => r.id === null);
   const right = (r) => r.vote && (r.vote.id === r.id || r.vote.others.includes(r.id));
   const cells = (rule) => [
-    ...Object.keys(LEVELS).map((level) => pct(pos.filter((r) => r.level === level), (r) => right(r) && acceptVote(r.vote, rule))),
+    ...Object.keys(LEVELS).map((level) => pct(pos.filter((r) => r.level === level && !r.loose), (r) => right(r) && acceptVote(r.vote, rule))),
+    pct(pos.filter((r) => r.loose), (r) => right(r) && acceptVote(r.vote, rule)),
     pct(pos, (r) => !right(r) && acceptVote(r.vote, rule)), pct(neg, (r) => acceptVote(r.vote, rule)),
   ].join(' | ');
   const ms = rows.map((r) => r.ms).sort((a, b) => a - b)[rows.length >> 1];
   const lines = ['# Live : carte dans le cadre posé par l’utilisateur', '',
-    `${picks.length} cartes × 3 qualités de vidéo, ${neg.length} scènes sans carte. ${Math.round(ms)} ms par découpage (${shards} processus à la fois).`, '',
-    '| accord ≥ | similarité ≥ | écart ≥ | bonne | moyenne | mauvaise | mauvaise carte | fausses (sans carte) |', '|---:|---:|---:|---:|---:|---:|---:|---:|',
+    `${picks.length} cartes × 3 qualités de vidéo et un cadre 1,7 fois trop grand, ${neg.length} scènes sans carte. ${Math.round(ms)} ms par découpage (${shards} processus à la fois).`, '',
+    '| accord ≥ | similarité ≥ | écart ≥ | bonne | moyenne | mauvaise | cadre trop grand | mauvaise carte | fausses (sans carte) |', '|---:|---:|---:|---:|---:|---:|---:|---:|---:|',
     `| **règle du site** | ${LIVE_RULE.share} / ${LIVE_RULE.minSim} | ${LIVE_RULE.minGap} | ${cells(LIVE_RULE)} |`,
-    ...[0.5, 0.625, 0.75, 0.875].flatMap((share) => [0.75, 0.8, 0.85].flatMap((minSim) => [0.05, 0.08, 0.1, 0.13, 0.16].map((minGap) => `| ${share} | ${minSim} | ${minGap} | ${cells({ share, minSim, minGap })} |`)))];
+    ...[0.375, 0.5, 0.625, 0.75].flatMap((share) => [0.75, 0.8, 0.85].flatMap((minSim) => [0.08, 0.1, 0.12, 0.14, 0.17].map((minGap) => `| ${share} | ${minSim} | ${minGap} | ${cells({ share, minSim, minGap })} |`)))];
   await mkdir(values.out, { recursive: true });
   await writeFile(join(values.out, 'live.md'), lines.join('\n'));
   console.log(lines.join('\n'));
@@ -71,7 +74,7 @@ async function work() {
   const image = (f) => readFile(join(values.cache, f));
   const W = LIVE_WIDTH, H = Math.round(LIVE_WIDTH / CARD_RATIO);
 
-  async function scene({ file, level, seed }) {
+  async function scene({ file, level, seed, loose = 1 }) {
     let s = seed % 2147483647;
     const rnd = () => { s = (s * 16807) % 2147483647; return s / 2147483647; };
     for (let i = 0; i < 5; i++) rnd();
@@ -83,7 +86,7 @@ async function work() {
     const layers = [];
     let ch = Math.round(H * 0.8);
     if (file) {
-      ch = Math.round((H / LIVE_MARGIN) * (0.85 + rnd() * 0.25)); // cadre posé à peu près aux bords de la carte
+      ch = Math.round((H / LIVE_MARGIN) * (0.85 + rnd() * 0.25) / loose); // cadre posé à peu près aux bords de la carte
       const cw = Math.round(ch * CARD_RATIO);
       const glare = `<svg xmlns="http://www.w3.org/2000/svg" width="${cw}" height="${ch}"><g transform="rotate(${-45 + rnd() * 20} ${cw / 2} ${ch / 2})">${['#f66', '#ff6', '#66f'].map((c, i) => `<rect x="${-cw}" y="${ch * (0.2 + i * 0.12 + rnd() * 0.1)}" width="${cw * 3}" height="${ch * 0.05}" fill="${c}" opacity="0.4"/>`).join('')}</g></svg>`;
       const flat = await sharp(await image(file)).resize(cw, ch, { fit: 'fill' }).composite([{ input: Buffer.from(glare) }]).png().toBuffer();
@@ -107,7 +110,7 @@ async function work() {
     const { rgba, width, height } = await scene(job);
     const t0 = performance.now(), tops = [];
     for (const pass of LIVE_PASSES) tops.push(...(await deep.embed(liveCards(rgba, width, height, pass))).map((v) => deep.index.nearest(v, { limit: 5 })));
-    rows.push({ level: job.level, id: job.id, vote: vote(tops), ms: (performance.now() - t0) / tops.length });
+    rows.push({ level: job.level, loose: !!job.loose, id: job.id, vote: vote(tops), ms: (performance.now() - t0) / tops.length });
   }
   process.send(rows, () => process.exit(0));
 }

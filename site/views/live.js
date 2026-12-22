@@ -3,6 +3,7 @@
 // capture d'écran. Rien n'est envoyé : l'analyse se fait sur l'appareil. Voir lib/live.js.
 import { acquireAnalyzer, releaseAnalyzer } from '../lib/analyzer.js';
 import { loadFingerprints } from '../lib/data.js';
+import { CARD_RATIO } from '../lib/fingerprint.js';
 import { DATA_URL } from '../config.js';
 import { displayName, priceOf } from '../lib/model.js';
 import { formatEuro } from '../lib/format.js';
@@ -14,7 +15,7 @@ const SEEN_KEY = 'carnet:live'; // cartes vues, gardées sur l'appareil
 const canShare = () => !!navigator.mediaDevices?.getDisplayMedia;
 
 export async function render(root, { catalog, snapshot, store }) {
-  const prefs = loadPrefs('live', { frame: { x: 0.5, y: 0.45, w: 0.4 } });
+  const prefs = loadPrefs('live', { frame: null });
   root.innerHTML = `
     <h1>Live</h1>
     <div class="live-now" id="now" aria-live="polite"></div>
@@ -77,6 +78,7 @@ export async function render(root, { catalog, snapshot, store }) {
     const { w, h } = size();
     if (!w) return;
     stage.style.setProperty('--ratio', w / h);
+    frame ??= { x: 0.5, y: 0.45, w: (0.35 * h * CARD_RATIO) / w }; // premier usage : un tiers de la hauteur
     const f = fitFrame(frame, w, h);
     Object.assign(guide.style, { left: `${(f.x - f.w / 2) * 100}%`, top: `${(f.y - f.h / 2) * 100}%`, width: `${f.w * 100}%`, height: `${f.h * 100}%` });
   }

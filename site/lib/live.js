@@ -5,19 +5,23 @@
 // scripts/measure-live.mjs.
 import { CARD_RATIO, cropRGBA, tiltRGBA } from './fingerprint.js';
 
-/** Découpages essayés : taille par rapport au cadre et inclinaison (degrés), en deux passages de quatre. */
+/**
+ * Découpages essayés : taille par rapport au cadre et inclinaison (degrés), en deux passages de quatre. Plutôt plus petits que
+ * le cadre : le modèle reconnaît une carte dont il ne voit que 65 à 100 %, bien moins une carte entourée de décor, et un cadre
+ * trop grand est l'erreur la plus fréquente.
+ */
 export const LIVE_PASSES = [
-  [{ size: 0.9, tilt: 0 }, { size: 1.05, tilt: 0 }, { size: 0.9, tilt: 5 }, { size: 0.9, tilt: -5 }],
-  [{ size: 0.75, tilt: 0 }, { size: 1.2, tilt: 0 }, { size: 1.05, tilt: 5 }, { size: 1.05, tilt: -5 }],
+  [{ size: 0.6, tilt: 0 }, { size: 0.75, tilt: 5 }, { size: 0.9, tilt: -5 }, { size: 1.05, tilt: 0 }],
+  [{ size: 0.5, tilt: 5 }, { size: 0.7, tilt: -5 }, { size: 0.85, tilt: 0 }, { size: 0.95, tilt: 5 }],
 ];
 /** Partie de l'image envoyée à l'analyse : le cadre, élargi d'autant (contient tous les découpages). */
-export const LIVE_MARGIN = 1.25;
+export const LIVE_MARGIN = 1.15;
 export const LIVE_WIDTH = 420; // largeur de cette partie, une fois réduite
 
 /**
  * Règle d'acceptation : part des découpages d'accord, similarité et écart avec la 5e du meilleur d'entre eux.
  */
-export const LIVE_RULE = { share: 0.75, minSim: 0.8, minGap: 0.1 };
+export const LIVE_RULE = { share: 0.5, minSim: 0.8, minGap: 0.12 };
 
 /** Découpages d'un passage, en fractions de la partie envoyée (voir LIVE_MARGIN). */
 export const liveRects = (pass) => pass.map(({ size, tilt }) => {
