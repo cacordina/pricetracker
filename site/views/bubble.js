@@ -10,7 +10,7 @@ import { DATA_URL } from '../config.js';
 import { displayName, priceOf } from '../lib/model.js';
 import { formatEuro, delay } from '../lib/format.js';
 import { cardImg, esc, loadMine, loadPrefs, savePrefs } from '../lib/ui.js';
-import { SEEN_KEY, nameOfCard, createLiveTracker, followLive, addSeen } from '../lib/live.js';
+import { SEEN_KEY, nameOfCard, createLiveTracker, followLive, addSeen, createTimes } from '../lib/live.js';
 
 const PAUSE_MS = 150; // entre deux passages : ménage la batterie
 const REPLY_MS = 5000; // sans réponse de l'application depuis ce temps, on redemande
@@ -87,13 +87,14 @@ export async function render(root, { catalog, snapshot, store }) {
   async function start() {
     const index = await loadFingerprints();
     if (!index) throw new Error('empreintes indisponibles');
-    const analyzer = acquireLiveAnalyzer(index, { liveBase: new URL(`${DATA_URL}/cardcorpus`, location.href).href });
+    const times = createTimes('bulle');
+    const analyzer = acquireLiveAnalyzer(index, { liveBase: new URL(`${DATA_URL}/cardcorpus`, location.href).href, onTime: times.add });
     say('Chargement de la reconnaissance…');
     if (!await analyzer.whenLive()) throw new Error('modèle indisponible');
     await connected;
     say('J’attends une carte…');
     await followLive({
-      grab, tracker: createLiveTracker(nameOfCard(catalog)), current: () => alive, onHit: show, pauseMs: PAUSE_MS,
+      grab, tracker: createLiveTracker(nameOfCard(catalog)), current: () => alive, onHit: show, pauseMs: PAUSE_MS, onGrab: (ms) => times.add('capture', ms),
       onFresh: (fresh) => { if (shown) box.classList.toggle('old', !fresh); },
       look: (part, side) => analyzer.live(part.rgba.slice(), part.width, part.height, side),
       recognise: (crop) => analyzer.recognise(crop),

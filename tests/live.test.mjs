@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { judge, modelLook, createLiveTracker, matchQuad, lookLive, fitZone, nameOfCard, addSeen, sketch, sameImage, followLive, LIVE_SIDES } from '../site/lib/live.js';
+import { judge, modelLook, createLiveTracker, matchQuad, lookLive, fitZone, nameOfCard, addSeen, sketch, sameImage, followLive, videoPart, createTimes, readTimes, LIVE_SIDES } from '../site/lib/live.js';
 import { encodeIndex, scanHash } from '../site/lib/fingerprint.js';
 
 // 1 et 11 : deux éditions de la même carte
@@ -144,6 +144,18 @@ test('suivre un live : le temps est compté depuis que la carte est là, pas dep
   assert.equal(hits.length, 1);
   assert.equal(hits[0].tries, 4);
   assert.ok(hits[0].ms >= 38 && hits[0].ms < 200, String(hits[0].ms));
+});
+test('passage rapide : le haut et le bas d’une vidéo de téléphone sont sautés, pas ceux d’une image large', () => {
+  const rgba = new Uint8ClampedArray(10 * 100 * 4).map((_, i) => Math.floor(i / 40));
+  const tall = videoPart({ rgba, width: 10, height: 100 });
+  assert.deepEqual([tall.top, tall.height, tall.rgba[0], tall.rgba.length], [8, 67, 8, 67 * 40]);
+  assert.equal(videoPart({ rgba, width: 100, height: 10 }).height, 10);
+});
+test('diagnostic : médiane par étape, gardée sur l’appareil', () => {
+  const kept = {}, store = { setItem: (k, v) => { kept[k] = v; }, getItem: (k) => kept[k] ?? null };
+  assert.equal(readTimes(store), null);
+  createTimes('bulle', store).add('rapide', 120.4);
+  assert.deepEqual(readTimes(store).steps, { rapide: 120 });
 });
 test('suivre un live : une panne de l’analyse est signalée', async () => {
   await assert.rejects(followLive({

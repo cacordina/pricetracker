@@ -3,7 +3,7 @@
 import { acquireAnalyzer, createAnalyzer } from './analyzer.js';
 import { LIVE_SIDES } from './live.js';
 
-export function createLiveAnalyzer(index, { liveBase }, { create = createAnalyzer, cores = globalThis.navigator?.hardwareConcurrency ?? 4 } = {}) {
+export function createLiveAnalyzer(index, { liveBase, onTime = () => {} }, { create = createAnalyzer, cores = globalThis.navigator?.hardwareConcurrency ?? 4 } = {}) {
   let closed = false;
   const all = new Set();
   const fast = create(index, { liveBase, liveParts: cores < 3 ? ['detector', 'model'] : ['detector'] });
@@ -18,6 +18,7 @@ export function createLiveAnalyzer(index, { liveBase }, { create = createAnalyze
     second.whenLive().then((ready) => { if (ready) fine = second; });
   });
   all.add(fast);
+  const timed = async (step, job) => { const t0 = performance.now(), out = await job; onTime(step, performance.now() - t0); return out; };
   return {
     get threaded() { return fast.threaded; },
     get liveReady() { return fast.liveReady; },
@@ -26,9 +27,10 @@ export function createLiveAnalyzer(index, { liveBase }, { create = createAnalyze
     /** Le modèle est-il chargé ? Attend la fin de son chargement. */
     whenDeep: () => started.then(() => (model ? model.whenDeep() : false)),
     /** Les cartes d'une image (voir lookLive) ; `side` dit quel passage. */
-    live: (rgba, width, height, side) => (side === LIVE_SIDES[0] ? fast : fine).live(rgba, width, height, side),
+    live: (rgba, width, height, side) => (side === LIVE_SIDES[0]
+      ? timed('rapide', fast.live(rgba, width, height, side)) : timed('fin', fine.live(rgba, width, height, side))),
     /** Réponse du modèle pour une carte redressée : [{ id, sim }] ; vide s'il n'est pas chargé. */
-    recognise: ({ rgba, width, height }) => (model?.deepReady ? model.recognise(rgba.slice(), width, height) : Promise.resolve([])),
+    recognise: ({ rgba, width, height }) => (model?.deepReady ? timed('modèle', model.recognise(rgba.slice(), width, height)) : Promise.resolve([])),
     reset() { for (const a of all) a.reset(); },
     close() { closed = true; for (const a of all) a.close(); },
   };
