@@ -106,7 +106,7 @@ const centre = (quad) => [0, 1].map((k) => quad.reduce((t, p) => t + p[k], 0) / 
  * Règle d'acceptation, sur l'empreinte ajustée. `gap` : écart avec la première carte d'un autre nom.
  * - sure : une image suffit ; - likely : deux images qui se suivent ; - deep : réponse du modèle, une image suffit.
  */
-export const LIVE_RULE = { sure: { distance: 64, gap: 8 }, likely: { distance: 70, gap: 5 }, deep: { sim: 0.85, gap: 0.08 } };
+export const LIVE_RULE = { sure: { distance: 64, gap: 8 }, likely: { distance: 70, gap: 5 }, deep: { sim: 0.8, gap: 0.1 } };
 
 /**
  * Ce que l'on conclut d'une carte regardée : { id, distance, others, level } ou null ; `level` 2 (sûre) ou 1 (à confirmer).
