@@ -24,7 +24,7 @@ export async function render(root, { catalog, snapshot, store }) {
     ${canShare() ? '<button type="button" class="btn" id="share">Partager l’écran</button>' : ''}
     <label class="btn sec" style="cursor:pointer">Choisir une capture d’écran<input type="file" id="file" accept="image/*" hidden></label>
     <div id="seen"></div>
-    <p class="muted" style="text-align:center;font-size:12px">Prix Cardmarket des cartes japonaises : une carte française ou anglaise est comparée à sa version japonaise. Reconnaissance : <a href="https://github.com/cardcorpus/pokemon-card-scanner" target="_blank" rel="noopener">CardCorpus</a> (Apache 2.0, poids sous licence DINOv3). Built with DINOv3.</p>`;
+    <p class="muted" style="text-align:center;font-size:12px">Prix Cardmarket des cartes japonaises. Une carte chinoise, française ou anglaise est reconnue par son image, mais son prix peut être très différent. Reconnaissance : <a href="https://github.com/cardcorpus/pokemon-card-scanner" target="_blank" rel="noopener">CardCorpus</a> (Apache 2.0, poids sous licence DINOv3). Built with DINOv3.</p>`;
   const $ = (id) => root.querySelector(`#${id}`);
   const [now, stage, video, still, guide, status, shareBtn] = ['now', 'stage', 'video', 'still', 'guide', 'status', 'share'].map($);
 

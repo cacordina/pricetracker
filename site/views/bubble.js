@@ -56,7 +56,7 @@ export async function render(root, { catalog, snapshot, store }) {
     const own = !mine ? '<span class="muted">Non connecté</span>'
       : qty ? `<b class="up">Vous l’avez${qty > 1 ? ` ×${qty}` : ''}</b>` : '<b>Vous ne l’avez pas</b>';
     box.innerHTML = `${cardImg(card, catalog.sets)}<div class="txt"><div><b>${esc(displayName(card))}</b></div>
-      <div class="muted">${esc(card.s)} ${esc(card.n)}</div><div class="live-price">${formatEuro(priceOf(snapshot.cards[id]))}</div><div>${own}</div>
+      <div class="muted">${esc(card.s)} ${esc(card.n)} · prix JP</div><div class="live-price">${formatEuro(priceOf(snapshot.cards[id]))}</div><div>${own}</div>
       ${twin ? `<div class="muted">ou ${esc(twin.s)} ${esc(twin.n)} : ${formatEuro(priceOf(snapshot.cards[twin.id]))}</div>` : ''}</div>`;
     const seen = addSeen(loadPrefs(SEEN_KEY, { ids: [] }).ids.map((x) => ({ id: x })), { id });
     savePrefs(SEEN_KEY, { ids: seen.map((e) => e.id) }); // retrouvées dans l'écran Live de l'application
