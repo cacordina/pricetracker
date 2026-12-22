@@ -31,7 +31,7 @@ function offsets(index) {
 
 /**
  * Carte trouvée (quatre coins, dans l'ordre) → les cartes du catalogue qui lui ressemblent, [{ id, distance }], la plus proche
- * d'abord, et `quad`, les coins ajustés de la première. Au plus une centaine d'empreintes calculées.
+ * d'abord, et `quad`, les coins ajustés de la première. Environ 230 empreintes calculées au plus.
  */
 export function matchQuad(index, source, sourceWidth, sourceHeight, sourceQuad, { keep = 3, card: [w, h] = [WARP_W, WARP_H], shapes = 8 } = {}) {
   // une grande carte est d'abord réduite par moyenne : la redresser en petit sauterait des pixels
