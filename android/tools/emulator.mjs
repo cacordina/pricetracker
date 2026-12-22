@@ -159,7 +159,11 @@ try {
   await sleep(4000);
   await shot('5-choix');
   tapNode(await until('la photo dans la liste', () => nodes().find((n) => /^photo taken|^carte\.webp/i.test(n.text)), 40000));
-  await until('la carte de la photo', () => nodes().some((n) => /Pondralugon|SV7 ?113/.test(n.text)), 90000);
+  await until('la carte de la photo', () => {
+    const texts = nodes().map((n) => n.text);
+    if (texts.some((t) => /pas pu être lue|Photo non reconnue/.test(t))) throw new Error('photo refusée : ' + texts.join(' | '));
+    return texts.some((t) => /Pondralugon|SV7 ?113/.test(t));
+  }, 90000);
   await shot('6-photo');
   console.log('ok   photo choisie et reconnue');
 

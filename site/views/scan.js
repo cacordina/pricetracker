@@ -793,7 +793,8 @@ export async function render(root, { catalog, snapshot, store, param }) {
       if (deepTop.length) return detected(cardsOf(deepTop.map((r) => r.id)));
       pill.textContent = before;
       resultBox.innerHTML = `<div class="banner">Photo non reconnue${result.number ? ` (lu ${esc(result.number)}${result.official ? `/${esc(result.official)}` : ''})` : ''}. Cadrez la carte entière, à plat et sans reflet.</div>`;
-    } catch {
+    } catch (err) {
+      console.warn('Photo illisible :', err);
       pill.textContent = before;
       resultBox.innerHTML = '<div class="banner">Cette photo n’a pas pu être lue.</div>';
     } finally {
