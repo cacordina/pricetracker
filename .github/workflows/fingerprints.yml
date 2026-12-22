@@ -42,6 +42,10 @@ on:
         description: 'Cartes vues dans un live, avec le moteur du site (environ 10 minutes)'
         type: boolean
         default: false
+      detector:
+        description: 'Seulement exporter le détecteur de cartes (environ 3 minutes)'
+        type: boolean
+        default: false
       cardcorpus_variants:
         description: 'CardCorpus : précision selon la compression et le prétraitement (environ 40 minutes)'
         type: boolean
@@ -57,8 +61,22 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  detector:
+    if: inputs.detector
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - run: |
+          pip install -q torch torchvision --index-url https://download.pytorch.org/whl/cpu
+          pip install -q "cardcorpus-scanner @ git+https://github.com/cardcorpus/pokemon-card-scanner" onnxruntime onnx
+          python scripts/export-detector.py
+
   fingerprints:
-    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    if: (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success') && !inputs.detector
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
