@@ -1,0 +1,38 @@
+// Analyse d'un live sur plusieurs cœurs. Un moteur WebAssembly n'en occupe qu'un (GitHub Pages ne permet pas la mémoire partagée) :
+// au lieu de se suivre, le passage rapide, le passage fin et le modèle ont donc chacun leur worker (createAnalyzer).
+import { acquireAnalyzer, createAnalyzer } from './analyzer.js';
+import { LIVE_SIDES } from './live.js';
+
+export function createLiveAnalyzer(index, { liveBase }, { create = createAnalyzer, cores = globalThis.navigator?.hardwareConcurrency ?? 4 } = {}) {
+  let closed = false;
+  const all = new Set();
+  const fast = create(index, { liveBase, liveParts: cores < 3 ? ['detector', 'model'] : ['detector'] });
+  let fine = fast, model = cores < 3 ? fast : null;
+  // les autres ensuite : la première carte n'attend que le passage rapide
+  const started = fast.whenLive().then((ok) => {
+    if (!ok || closed || model) return;
+    const second = create(index, { liveBase, liveParts: cores < 4 ? ['detector', 'model'] : ['detector'] });
+    const third = cores < 4 ? second : create(index, { liveBase, liveParts: ['model'] });
+    model = third;
+    all.add(second).add(third);
+    second.whenLive().then((ready) => { if (ready) fine = second; });
+  });
+  all.add(fast);
+  return {
+    get threaded() { return fast.threaded; },
+    get liveReady() { return fast.liveReady; },
+    get deepReady() { return !!model?.deepReady; },
+    whenLive: () => fast.whenLive(),
+    /** Le modèle est-il chargé ? Attend la fin de son chargement. */
+    whenDeep: () => started.then(() => (model ? model.whenDeep() : false)),
+    /** Les cartes d'une image (voir lookLive) ; `side` dit quel passage. */
+    live: (rgba, width, height, side) => (side === LIVE_SIDES[0] ? fast : fine).live(rgba, width, height, side),
+    /** Réponse du modèle pour une carte redressée : [{ id, sim }] ; vide s'il n'est pas chargé. */
+    recognise: ({ rgba, width, height }) => (model?.deepReady ? model.recognise(rgba.slice(), width, height) : Promise.resolve([])),
+    reset() { for (const a of all) a.reset(); },
+    close() { closed = true; for (const a of all) a.close(); },
+  };
+}
+
+/** L'analyseur du live gardé d'une ouverture à l'autre, ou un nouveau. À rendre avec releaseAnalyzer. */
+export const acquireLiveAnalyzer = (index, options) => acquireAnalyzer(index, options, { create: createLiveAnalyzer });

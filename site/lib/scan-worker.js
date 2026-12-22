@@ -68,14 +68,11 @@ self.onmessage = ({ data }) => {
     index = data.index;
     nearest(index, new Uint8Array(64), { limit: 1 }); // prépare l'index (recopie en mots de 32 bits) dès maintenant
     if (data.live) {
-      loadDetector(data.live).then((d) => {
-        detector = d;
-        self.postMessage({ type: 'live-ready' });
-        // le modèle ensuite, sans faire attendre : il sert aux cartes que l'empreinte ne reconnaît pas
-        loadDeep(data.live).then((m) => { deep = m; self.postMessage({ type: 'deep-ready' }); },
-          (err) => { console.warn('Live, modèle :', err); self.postMessage({ type: 'deep-failed' }); });
-      },
-        (err) => { console.warn('Live :', err); self.postMessage({ type: 'live-failed' }); });
+      const find = data.liveParts.includes('detector') ? loadDetector(data.live).then((d) => { detector = d; self.postMessage({ type: 'live-ready' }); },
+        (err) => { console.warn('Live :', err); self.postMessage({ type: 'live-failed' }); }) : Promise.resolve();
+      // le modèle ensuite, sans faire attendre : il sert aux cartes que l'empreinte ne reconnaît pas
+      if (data.liveParts.includes('model')) find.then(() => loadDeep(data.live)).then((m) => { deep = m; self.postMessage({ type: 'deep-ready' }); },
+        (err) => { console.warn('Live, modèle :', err); self.postMessage({ type: 'deep-failed' }); });
     } else if (data.opencv !== false) {
       const t0 = performance.now();
       cvReady = loadOpenCV().then((m) => { cv = m.cv; cvMs = performance.now() - t0; }, (err) => { cvError = String(err?.message ?? err); });
@@ -98,7 +95,12 @@ self.onmessage = ({ data }) => {
   if (data.type === 'live') {
     // Live (voir live.js) : les cartes de l'image, trouvées par le détecteur et comparées au catalogue.
     const { width, height, side } = data;
-    lookLive({ index, detector, deep }, new Uint8ClampedArray(data.buffer), width, height, side).then((looks) => self.postMessage({ id: data.id, looks }), (err) => self.postMessage({ id: data.id, error: String(err?.message ?? err) }));
+    lookLive({ index, detector }, new Uint8ClampedArray(data.buffer), width, height, side).then((looks) => self.postMessage({ id: data.id, looks }), (err) => self.postMessage({ id: data.id, error: String(err?.message ?? err) }));
+    return;
+  }
+  if (data.type === 'recognise') {
+    deep.embed([{ rgba: new Uint8ClampedArray(data.buffer), width: data.width, height: data.height }])
+      .then(([vec]) => self.postMessage({ id: data.id, top: deep.index.nearest(vec, { limit: 5 }) }), (err) => self.postMessage({ id: data.id, error: String(err?.message ?? err) }));
     return;
   }
   if (data.type === 'photo') {

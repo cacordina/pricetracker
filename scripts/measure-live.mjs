@@ -133,7 +133,12 @@ async function work() {
     if (i % Number(values.shards) !== Number(values.shard)) continue;
     const { rgba, width, height } = await scene(job);
     const t0 = performance.now(), looks = [];
-    for (const side of LIVE_SIDES) looks.push((await lookLive({ index, detector, deep }, rgba, width, height, side)).map(({ cards: near, deep: second }) => ({ cards: near, deep: second.map(({ id, sim }) => ({ id, sim: Math.round(sim * 1000) / 1000 })) })));
+    for (const side of LIVE_SIDES) {
+      const seen = await lookLive({ index, detector }, rgba, width, height, side);
+      // comme pendant un live, le modèle regarde la plus grande carte quand l'empreinte ne tranche pas
+      const second = deep && seen[0]?.crop ? deep.index.nearest((await deep.embed([seen[0].crop]))[0], { limit: 5 }) : [];
+      looks.push(seen.map(({ cards: near }, i) => ({ cards: near, deep: i ? [] : second.map(({ id, sim }) => ({ id, sim: Math.round(sim * 1000) / 1000 })) })));
+    }
     rows.push({ level: job.level, overlay: job.overlay, id: job.id, kind: job.file ? 'objet' : 'fond', looks, ms: (performance.now() - t0) / LIVE_SIDES.length });
   }
   process.send(rows, () => process.exit(0));
