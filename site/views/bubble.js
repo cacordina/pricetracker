@@ -52,7 +52,7 @@ export async function render(root, { catalog, snapshot, store }) {
     if (id !== shown) console.info(`Bulle : ${card.s} ${card.n}, ${id}`); // lu par le test de l'application
     shown = id;
     const qty = mine?.owned.get(id) ?? 0;
-    const own = !mine ? '<span class="muted">Collection : connectez-vous dans l’application</span>'
+    const own = !mine ? '<span class="muted">Non connecté</span>'
       : qty ? `<b class="up">Vous l’avez${qty > 1 ? ` ×${qty}` : ''}</b>` : '<b>Vous ne l’avez pas</b>';
     box.innerHTML = `${cardImg(card, catalog.sets)}<div class="txt"><div><b>${esc(displayName(card))}</b></div>
       <div class="muted">${esc(card.s)} ${esc(card.n)}</div><div class="live-price">${formatEuro(priceOf(snapshot.cards[id]))}</div><div>${own}</div></div>`;

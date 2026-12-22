@@ -95,7 +95,9 @@ try {
   step = 'lancement de la bulle';
   adb('logcat', '-c');
   sh(`am start -n ${PKG}/.MainActivity`);
-  tapNode(await until('le bouton « Lancer la bulle »', () => nodes().find((n) => /^lancer la bulle$/i.test(n.text)), 60000));
+  const button = await until('le bouton « Lancer la bulle »', () => nodes().find((n) => /^lancer la bulle$/i.test(n.text)), 60000);
+  const bubbleTop = bubble.y + button.box[1]; // la bulle se place sous la barre d'état, comme ce bouton
+  tapNode(button);
   await sleep(3000);
   await shot('1-accord');
   tapNode(await until('l’accord de partage', () => nodes().find((n) => /^(start( now)?|share screen|next)$/i.test(n.text)), 60000));
@@ -112,7 +114,7 @@ try {
   await answerAnr();
 
   step = 'réglage du cadre';
-  tap(bubble.x + 20 * dp, bubble.y + 58 * dp);
+  tap(bubble.x + 20 * dp, bubbleTop + 58 * dp);
   await sleep(2000);
   await shot('3-cadre');
   await answerAnr();
@@ -135,7 +137,7 @@ try {
   console.log('ok   rotation');
 
   step = 'fermeture';
-  tap(bubble.x + 20 * dp, bubble.y + 97 * dp);
+  tap(bubble.x + 20 * dp, bubbleTop + 97 * dp);
   await until('la fin du service', () => !running(), 15000);
   console.log('ok   bulle fermée par ✕');
 
