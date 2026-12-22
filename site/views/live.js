@@ -8,7 +8,7 @@ import { DATA_URL } from '../config.js';
 import { displayName, priceOf } from '../lib/model.js';
 import { formatEuro } from '../lib/format.js';
 import { cardImg, cardRow, esc, loadMine, loadPrefs, savePrefs, mineTags, rarityTag } from '../lib/ui.js';
-import { LIVE_PASSES, LIVE_MARGIN, LIVE_WIDTH, fitFrame, vote, acceptVote, createLiveTracker, addSeen } from '../lib/live.js';
+import { LIVE_PASSES, LIVE_GRID, LIVE_MARGIN, LIVE_WIDTH, fitFrame, vote, acceptVote, createLiveTracker, addSeen, sketch, sameImage } from '../lib/live.js';
 
 const PAUSE_MS = 150; // entre deux passages
 const SEEN_KEY = 'carnet:live'; // cartes vues, gardées sur l'appareil
@@ -135,7 +135,7 @@ export async function render(root, { catalog, snapshot, store }) {
     ctx.drawImage(source, f.x * w - sw / 2, f.y * h - sh / 2, sw, sh, 0, 0, canvas.width, canvas.height);
     return { rgba: ctx.getImageData(0, 0, canvas.width, canvas.height).data, width: canvas.width, height: canvas.height };
   }
-  const look = (part, pass) => analyzer.live(part.rgba.slice(), part.width, part.height, LIVE_PASSES[pass]);
+  const look = (part, pass) => analyzer.live(part.rgba.slice(), part.width, part.height, LIVE_PASSES[pass], LIVE_GRID[pass]);
 
   async function ready() {
     if (!analyzer) {
@@ -158,19 +158,29 @@ export async function render(root, { catalog, snapshot, store }) {
       if (source === still) {
         say('Analyse…');
         const part = grab();
-        const tops = [...await look(part, 0), ...await look(part, 1)];
+        const a = await look(part, 0), b = await look(part, 1);
         if (!current()) return;
-        const v = vote(tops);
+        const v = vote([...a.tops, ...b.tops], [...a.prints, ...b.prints]);
         if (acceptVote(v)) { show(v); say('Touchez une autre carte, ou ajustez le cadre.'); } else say('Carte non reconnue : ajustez le cadre à ses bords, ou prenez une capture plus nette.');
         return;
       }
       say('Le live est suivi : le cadre doit entourer les cartes montrées.');
-      for (let pass = 0; current(); pass = 1 - pass) {
-        if (video.readyState >= 2 && !drag) {
-          const tops = await look(grab(), pass);
-          if (!current()) return;
-          const hit = tracker.push(tops);
-          if (hit) show(hit);
+      let pass = 0;
+      let last = null; // image du dernier passage, réduite
+      let still = 0; // passages de suite sur une même image : après les deux moitiés, rien de neuf à en tirer
+      while (current()) {
+        if (video.readyState >= 2 && !drag && !document.hidden) {
+          const part = grab();
+          const now = sketch(part.rgba, part.width, part.height);
+          still = last && sameImage(last, now) ? still + 1 : 0;
+          if (still < LIVE_PASSES.length) {
+            last = now;
+            const result = await look(part, pass);
+            if (!current()) return;
+            pass = (pass + 1) % LIVE_PASSES.length;
+            const hit = tracker.push(result);
+            if (hit) show(hit);
+          }
         }
         await new Promise((resolve) => setTimeout(resolve, PAUSE_MS));
       }

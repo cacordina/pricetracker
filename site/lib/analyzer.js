@@ -92,13 +92,13 @@ export function createAnalyzer(index, { deepBase = null } = {}) {
     get deepReady() { return !fallback && deepReady; },
     /** Attend la fin du chargement du second recours : true s'il est prêt, false s'il n'est pas disponible. */
     whenDeep: () => deepSettled.then((ok) => ok && !fallback),
-    /** Live (voir live.js) : les cartes les plus proches de chaque découpage de `pass`, [[{ id, sim }]]. */
-    live(rgba, width, height, pass) {
+    /** Live (voir live.js) : { tops, prints }, ce que disent le modèle sur les découpages `pass` et l'empreinte sur `grid`. */
+    live(rgba, width, height, pass, grid) {
       if (fallback || !deepReady) return Promise.reject(new Error('modèle indisponible'));
       const id = next++;
       return new Promise((resolve, reject) => {
-        waiting.set(id, { resolve: (data) => resolve(data.tops), reject });
-        worker.postMessage({ type: 'live', id, buffer: rgba.buffer, width, height, pass }, [rgba.buffer]);
+        waiting.set(id, { resolve, reject });
+        worker.postMessage({ type: 'live', id, buffer: rgba.buffer, width, height, pass, grid }, [rgba.buffer]);
       });
     },
     /** Second recours sur la dernière image analysée : { top: [{ id, sim }], ran, ms }. */

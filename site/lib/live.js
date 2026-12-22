@@ -79,9 +79,11 @@ export function fitFrame({ x, y, w }, width, height) {
 /**
  * Vote des découpages : `tops`, les cartes les plus proches de chacun ([{ id, sim }], la plus proche d'abord). La carte le plus
  * souvent en tête, avec la part des découpages qui l'ont parmi leurs trois premières (une réédition de la même illustration
- * peut passer devant). Renvoie { id, others, share, sim, gap } ou null.
+ * peut passer devant). `prints` (facultatif) : ce
+ * que l'empreinte met en tête sur sa grille (voir livePrints). Renvoie { id, others, share, sim, gap, prints } ou null, `prints` :
+ * nombre de découpages où l'empreinte désigne la même carte.
  */
-export function vote(tops) {
+export function vote(tops, prints = []) {
   const firsts = new Map();
   for (const top of tops) {
     if (!top[0]) continue;
@@ -94,9 +96,10 @@ export function vote(tops) {
   const [id, best] = [...firsts].sort((a, b) => b[1].count - a[1].count || b[1].sim - a[1].sim)[0] ?? [];
   if (!best) return null;
   const agree = tops.filter((top) => top.slice(0, 3).some((r) => r.id === id)).length;
+  const others = best.top.slice(1).filter((r) => best.top[0].sim - r.sim < 0.05).map((r) => r.id);
   return {
-    id, share: agree / tops.length, sim: best.top[0].sim, gap: best.top[0].sim - best.top[best.top.length - 1].sim,
-    others: best.top.slice(1).filter((r) => best.top[0].sim - r.sim < 0.05).map((r) => r.id),
+    id, prints: prints.filter((p) => p.id === id || others.includes(p.id)).length, share: agree / tops.length, sim: best.top[0].sim, gap: best.top[0].sim - best.top[best.top.length - 1].sim,
+    others,
   };
 }
 
@@ -110,11 +113,11 @@ export function createLiveTracker({ rules = LIVE_RULES } = {}) {
   let previous = null;
   let reported = null;
   return {
-    push(tops) {
-      const both = previous && [...previous, ...tops];
-      previous = tops;
+    push({ tops, prints = [] }) {
+      const both = previous && { tops: [...previous.tops, ...tops], prints: [...previous.prints, ...prints] };
+      previous = { tops, prints };
       if (!both) return null;
-      const v = vote(both);
+      const v = vote(both.tops, both.prints);
       if (!acceptVote(v, rules) || v.id === reported || v.others.includes(reported)) return null;
       reported = v.id;
       return v;
@@ -122,6 +125,21 @@ export function createLiveTracker({ rules = LIVE_RULES } = {}) {
     reset() { previous = null; reported = null; },
   };
 }
+
+/** Image réduite à quelques cases (moyennes des trois couleurs), pour savoir si elle a changé. */
+export function sketch(rgba, width, height, cols = 16, rows = 22) {
+  const sum = new Float32Array(cols * rows * 3), count = new Uint32Array(cols * rows);
+  for (let y = 0; y < height; y += 2) {
+    for (let x = 0; x < width; x += 2) {
+      const cell = Math.floor((y * rows) / height) * cols + Math.floor((x * cols) / width), o = (y * width + x) * 4;
+      for (let k = 0; k < 3; k++) sum[cell * 3 + k] += rgba[o + k];
+      count[cell] += 1;
+    }
+  }
+  return sum.map((v, i) => v / count[Math.floor(i / 3)]);
+}
+/** Deux images identiques à la compression près (écart moyen de moins de 2 niveaux sur 255). */
+export const sameImage = (a, b) => a.reduce((t, v, i) => t + Math.abs(v - b[i]), 0) / a.length < 2;
 
 /** Cartes vues pendant le live, la dernière en tête, sans doublon ; `limit` au plus. */
 export function addSeen(seen, entry, limit = 50) {

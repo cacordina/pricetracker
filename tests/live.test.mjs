@@ -23,7 +23,7 @@ test('vote : les rééditions presque à égalité sont proposées', () => {
 });
 test('suivi : deux passages d’accord, une seule annonce par carte', () => {
   const t = createLiveTracker();
-  const pass = (id) => Array.from({ length: 4 }, () => top(id, 90, 91, 92, 93));
+  const pass = (id) => ({ tops: Array.from({ length: 4 }, () => top(id, 90, 91, 92, 93)) });
   assert.equal(t.push(pass(1)), null);
   assert.equal(t.push(pass(1)).id, 1);
   assert.equal(t.push(pass(1)), null);
