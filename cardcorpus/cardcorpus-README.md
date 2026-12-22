@@ -58,7 +58,7 @@ for card in result["cards"]:
 | `models/picker.safetensors` | print picker: PE-Core S/16, fine-tuned | 23.8M | whole card, 448 × 320 |
 | `models/language-classifier.onnx` | language model: LCNet-050, fine-tuned to name which of twelve languages a card is printed in (every language in the index but Dutch, Russian and Polish; one class for both Spanishes), without reading words | 0K | name bar, foot and rules text stacked, 448 × 336 |
 | `models/corner-reader.safetensors` | corner reader: the number reader's CRNN, trained to read the set code and language mark at a card's foot (`MEW EN`, `M6a F`); `corner-reader.json` holds each set's printed code | 1.1M | 90 grey strips, 48 × 384 |
-| `index/` | 258,632 fingerprints of pictures of 216,520 cards, the print picker's gallery (68,422 fingerprints) and the cards they show | | |
+| `index/` | 258,928 fingerprints of pictures of 216,716 cards, the print picker's gallery (68,498 fingerprints) and the cards they show | | |
 | `pipeline.json` | every setting of the scanner | | |
 
 Weights are float32 safetensors; the index is float16. The whole
@@ -115,7 +115,7 @@ then the corner reader, then OCR.
   read off card pictures and fine-tuned on real photos.
 
 The index covers every card in the CardCorpus dataset as of
-16 December 2026: the matcher's
+22 December 2026: the matcher's
 fingerprint of each card's pictures in the dataset, and of further photos
 of many cards, with the card each picture shows.
 
@@ -145,7 +145,7 @@ A binder page of 9 to 12 cards takes about 3.6 s on Apple silicon's GPU
 ## Limits
 
 - It knows the cards in its index. A card released after
-  16 December 2026 isn't there, and the scanner names the closest card it
+  22 December 2026 isn't there, and the scanner names the closest card it
   knows; a new snapshot of this repository adds new sets.
 - A 1st Edition and an Unlimited copy, or a reverse holo and its standard
   copy, are one print to the matcher. The stamp and e-Card scores help
