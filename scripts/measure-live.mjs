@@ -131,17 +131,17 @@ async function work() {
     if (i % Number(values.shards) !== Number(values.shard)) continue;
     const { rgba, width, height } = await scene(job);
     const seen = {};
-    for (const side of LIVE_SIDES) seen[side] = await detector.find(rgba, width, height, { side });
+    for (const side of [512, 640, 800, 960]) seen[side] = await detector.find(rgba, width, height, { side });
     const cached = { find: async (a, b, c, { side }) => seen[side] };
     const tries = {};
     let looks;
-    for (const [name, options] of Object.entries({ A: { shapes: 12, card: [96, 134] }, B: { shapes: 12 }, C: {}, D: { card: [96, 134] }, E: { card: [48, 67] }, F: { keep: 2 }, G: { shapes: 2 } })) {
+    for (const [name, sides, options] of [['s8', LIVE_SIDES, {}], ['s4', LIVE_SIDES, { shapes: 4 }], ['s12', LIVE_SIDES, { shapes: 12 }], ['r96', LIVE_SIDES, { card: [96, 134], shapes: 12 }], ['640-800', [640, 800], {}], ['512-800', [512, 800], {}], ['512-960', [512, 960], {}], ['800', [800], {}]]) {
       const t0 = performance.now(), got = [];
-      for (const side of LIVE_SIDES) got.push((await lookLive({ index, detector: cached }, rgba, width, height, side, options)).map(({ cards: near }) => ({ cards: near })));
-      tries[name] = { looks: got, ms: Math.round((performance.now() - t0) / 2) };
-      if (name === 'C') looks = got;
+      for (const side of sides) got.push((await lookLive({ index, detector: cached }, rgba, width, height, side, options)).map(({ cards: near }) => ({ cards: near })));
+      tries[name] = { looks: got, ms: Math.round((performance.now() - t0) / sides.length) };
+      if (name === 's8') looks = got;
     }
-    rows.push({ level: job.level, overlay: job.overlay, id: job.id, kind: job.file ? 'objet' : 'fond', looks, tries, ms: tries.C.ms });
+    rows.push({ level: job.level, overlay: job.overlay, id: job.id, kind: job.file ? 'objet' : 'fond', looks, tries, ms: tries.s8.ms });
   }
   process.send(rows, () => process.exit(0));
 }

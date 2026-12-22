@@ -3,15 +3,15 @@
 // par ses quatre coins ; redressée de plusieurs façons, elle est comparée au catalogue par l'empreinte, puis chaque carte
 // proche essaie de s'ajuster au mieux : la bonne « colle » nettement mieux que les autres. Le modèle du scanner (deep.js) n'y
 // sert pas : consulté en cas de doute, il ne changeait rien au résultat. Mesure : scripts/measure-live.mjs.
-import { hamming, nearest, scanHash, RECORD, SCAN_BYTES } from './fingerprint.js';
-import { quadArea, quadVariants, uprightQuad, warpQuad } from './detect.js';
+import { CARD_RATIO, hamming, nearest, scanHash, RECORD, SCAN_BYTES } from './fingerprint.js';
+import { quadArea, quadVariants, shrinkAround, uprightQuad, warpQuad } from './detect.js';
 
 /** Grand côté de l'image donnée au détecteur, un passage sur deux : il voit mieux les grandes cartes à 640, les petites à 960. */
 export const LIVE_SIDES = [640, 960];
 export const LIVE_WIDTH = 1400; // grand côté de l'image envoyée à l'analyse
 const MIN_SIZE = 0.12; // une carte montrée occupe au moins cette part du petit côté de l'image
 const LOOK_AT = 2; // cartes examinées par image, les plus grandes d'abord
-const WARP_W = 72, WARP_H = 100; // carte redressée pour l'empreinte
+const WARP_W = 48, WARP_H = 67; // carte redressée pour l'empreinte
 
 /** Distance sous laquelle une carte est sûre sans chercher plus loin. */
 const CLEAR = 60;
@@ -33,7 +33,10 @@ function offsets(index) {
  * Carte trouvée (quatre coins, dans l'ordre) → les cartes du catalogue qui lui ressemblent, [{ id, distance }], la plus proche
  * d'abord, et `quad`, les coins ajustés de la première. Au plus une centaine d'empreintes calculées.
  */
-export function matchQuad(index, rgba, width, height, quad, { keep = 3, card: [w, h] = [WARP_W, WARP_H], shapes = 4 } = {}) {
+export function matchQuad(index, source, sourceWidth, sourceHeight, sourceQuad, { keep = 3, card: [w, h] = [WARP_W, WARP_H], shapes = 8 } = {}) {
+  // une grande carte est d'abord réduite par moyenne : la redresser en petit sauterait des pixels
+  const by = Math.max(1, Math.floor(Math.sqrt(quadArea(sourceQuad) * CARD_RATIO) / w));
+  const { rgba, width, height, quad, restore } = shrinkAround(source, sourceWidth, sourceHeight, sourceQuad, by);
   const hash = (q) => { const c = warpQuad(rgba, width, height, q, w, h); return scanHash(c.rgba, w, h); };
   const found = new Map();
   let closest = Infinity;
@@ -69,7 +72,7 @@ export function matchQuad(index, rgba, width, height, quad, { keep = 3, card: [w
   // une réédition presque identique peut n'être sortie dans aucune variante : on la cherche sur la carte ajustée
   const best = fitted[0];
   for (const { id, distance } of nearest(index, hash(best.quad), { limit: 5 })) if (!fitted.some((c) => c.id === id)) fitted.push({ id, distance });
-  return { quad: best.quad, cards: fitted.map(({ id, distance }) => ({ id, distance })).sort((a, b) => a.distance - b.distance) };
+  return { quad: restore(best.quad), cards: fitted.map(({ id, distance }) => ({ id, distance })).sort((a, b) => a.distance - b.distance) };
 }
 
 /** Les cartes d'une image : [{ quad, cards: [{ id, distance }] }], les plus grandes d'abord. */

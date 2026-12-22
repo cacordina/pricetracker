@@ -30,7 +30,7 @@ function nodes() {
     sh('uiautomator dump /sdcard/ui.xml');
     return [...sh('cat /sdcard/ui.xml').matchAll(/<node [^>]*>/g)].map(([tag]) => {
       const attr = (name) => tag.match(new RegExp(` ${name}="([^"]*)"`))?.[1] ?? '';
-      return { text: attr('text'), cls: attr('class'), box: attr('bounds').match(/\d+/g)?.map(Number) };
+      return { text: attr('text') || attr('content-desc'), cls: attr('class'), box: attr('bounds').match(/\d+/g)?.map(Number) };
     });
   } catch { return []; } // écran en mouvement : au prochain essai
 }
@@ -95,7 +95,8 @@ try {
   adb('logcat', '-c');
   sh(`am start -n ${PKG}/.MainActivity`);
   const button = await until('le bouton « Lancer la bulle »', () => nodes().find((n) => /^lancer la bulle$/i.test(n.text)), 60000);
-  const bubbleTop = bubble.y + button.box[1]; // la bulle se place sous la barre d'état, comme ce bouton
+  const page = nodes().find((n) => n.cls === 'android.webkit.WebView');
+  const bubbleTop = bubble.y + page.box[1]; // la bulle se place sous la barre d'état, comme la page
   tapNode(button);
   await sleep(3000);
   await shot('1-accord');
@@ -106,7 +107,7 @@ try {
     return all.find((n) => /^(start( now)?|share screen|next)$/i.test(n.text));
   }, 60000));
   await until('le service', running, 20000);
-  sh(`am start -n ${PKG}/.MainActivity`);
+  sh(`am start -n ${PKG}/.MainActivity`); // l'écran montre alors la carte
 
   step = 'reconnaissance';
   const line = await until('une carte reconnue', () => adb('logcat', '-d').match(/Bulle : (\S+ \S+, \d+)/)?.[1], 240000);

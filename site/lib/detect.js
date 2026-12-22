@@ -93,6 +93,34 @@ export function quadVariants(quad) {
   return shapes.map((q) => VARIANT_GROW.flatMap((x) => VARIANT_GROW.map((y) => growQuad(q, x, y))));
 }
 
+/**
+ * Entourage d'une carte (la moitié de sa taille de chaque côté), réduit `step` fois par moyenne de blocs, avec ses coins dans cette
+ * image ; `restore` : des coins trouvés là, dans l'image d'origine.
+ */
+export function shrinkAround(rgba, width, height, quad, step) {
+  if (step <= 1) return { rgba, width, height, quad, restore: (q) => q };
+  const [xs, ys] = [0, 1].map((k) => quad.map((p) => p[k]));
+  const span = (list, size) => {
+    const lo = Math.min(...list), hi = Math.max(...list), margin = (hi - lo) / 2;
+    const from = Math.max(0, Math.min(size - step, Math.floor(lo - margin)));
+    return [from, Math.max(1, Math.floor((Math.min(size, Math.ceil(hi + margin)) - from) / step))];
+  };
+  const [left, w] = span(xs, width), [top, h] = span(ys, height);
+  const out = new Uint8ClampedArray(w * h * 4), n = step * step;
+  for (let y = 0, o = 0; y < h; y++) for (let x = 0; x < w; x++, o += 4) {
+    let r = 0, g = 0, b = 0;
+    for (let j = 0; j < step; j++) {
+      let i = ((top + y * step + j) * width + left + x * step) * 4;
+      for (let k = 0; k < step; k++, i += 4) { r += rgba[i]; g += rgba[i + 1]; b += rgba[i + 2]; }
+    }
+    out[o] = r / n; out[o + 1] = g / n; out[o + 2] = b / n; out[o + 3] = 255;
+  }
+  return {
+    rgba: out, width: w, height: h, quad: quad.map(([x, y]) => [(x - left) / step, (y - top) / step]),
+    restore: (q) => q.map(([x, y]) => [x * step + left, y * step + top]),
+  };
+}
+
 /** Carte redressée à partir de ses coins (perspective), w × h pixels ; hors de l'image, le bord est répété (`outside` : son opacité). */
 export function warpQuad(rgba, width, height, [a, b, c, d], w = 252, h = Math.round(w / CARD_RATIO), { outside = 255 } = {}) {
   const dx1 = b[0] - c[0], dx2 = d[0] - c[0], sx = a[0] - b[0] + c[0] - d[0], dy1 = b[1] - c[1], dy2 = d[1] - c[1], sy = a[1] - b[1] + c[1] - d[1];
