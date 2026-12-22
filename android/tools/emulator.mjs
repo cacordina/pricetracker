@@ -36,6 +36,16 @@ function nodes() {
 }
 const tap = (x, y) => sh(`input tap ${Math.round(x)} ${Math.round(y)}`);
 const tapNode = ({ box: [a, b, c, d] }) => tap((a + c) / 2, (b + d) / 2);
+/** « Ne répond pas » : dit ce qui bloquait (fil principal, charge de la machine), puis choisit « Attendre ». */
+async function answerAnr() {
+  const wait = nodes().find((n) => /^wait$/i.test(n.text));
+  if (!wait) return;
+  console.log('NE RÉPOND PAS\n' + adb('logcat', '-d').split('\n').filter((l) => /ActivityManager: /.test(l)).join('\n').match(/ANR in[\s\S]{0,2500}/)?.[0]);
+  const trace = sh('dumpsys activity lastanr-traces').match(/"main" prio=[\s\S]*?\n\n/)?.[0];
+  console.log(trace?.split('\n').slice(0, 45).join('\n') ?? 'pas de trace');
+  tapNode(wait);
+  await sleep(3000);
+}
 const running = () => sh(`dumpsys activity services ${PKG}`).includes('LiveService');
 
 // ---------- Site de test : l'écran principal montre la carte en grand, la bulle est la vraie page ----------
@@ -99,10 +109,13 @@ try {
   if (line !== `${card.s} ${card.n}, ${card.id}`) throw new Error(`carte attendue ${card.s} ${card.n}, reconnue : ${line}`);
   console.log(`ok   carte reconnue dans la bulle : ${line}`);
 
+  await answerAnr();
+
   step = 'réglage du cadre';
   tap(bubble.x + 20 * dp, bubble.y + 58 * dp);
   await sleep(2000);
   await shot('3-cadre');
+  await answerAnr();
   sh(`input swipe ${W / 2} ${Math.round(frame.y * H)} ${W / 2} ${Math.round(frame.y * H + 0.1 * H)} 600`);
   await sleep(1000);
   await shot('4-cadre-glisse');
