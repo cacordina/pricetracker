@@ -1,5 +1,5 @@
 // Un moteur du test de vitesse (speed-test.js), dans son worker : charge un réseau, puis mesure des calculs sur une image d'exemple.
-import { loadCpuRunner, loadGpuRunner, sameVectors, DETECTOR } from './deep.js';
+import { loadCpuRunner, loadGpuRunner } from './deep.js';
 import { sameScores } from './detect.js';
 import { spread } from './live.js';
 
@@ -22,7 +22,7 @@ async function measure({ base, engine, name, dims, runs, forMs }) {
 
 self.onmessage = ({ data }) => {
   const job = data.type === 'same'
-    ? Promise.resolve({ same: (data.name === DETECTOR ? sameScores : sameVectors)(data.a, data.b, data.dims) })
+    ? Promise.resolve({ same: sameScores(data.a, data.b, data.dims) })
     : measure(data);
   job.then((r) => self.postMessage(r), (err) => self.postMessage({ error: String(err?.message ?? err) }));
 };

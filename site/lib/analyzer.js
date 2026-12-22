@@ -45,7 +45,7 @@ export function createAnalyzer(index, { deepBase = null, liveBase = null, livePa
   let settleDeep;
   const deepSettled = new Promise((resolve) => { settleDeep = resolve; }); // true : second recours chargé ; false : il ne viendra pas
   let liveReady = false; // détecteur du live chargé dans le worker
-  const engines = {}; // moteur du détecteur et du modèle (voir engine.js)
+  let last = {}; // dernière image d'un live : { engine, compareMs }, moteur du détecteur (voir engine.js) et temps de la comparaison
   let settleLive;
   const liveSettled = new Promise((resolve) => { settleLive = resolve; }); // true : détecteur chargé ; false : il ne viendra pas
   if (!liveBase || !liveParts.includes('detector')) settleLive(false);
@@ -103,7 +103,8 @@ export function createAnalyzer(index, { deepBase = null, liveBase = null, livePa
     },
     get deepReady() { return !fallback && deepReady; },
     get liveReady() { return !fallback && liveReady; },
-    engines,
+    get engine() { return last.engine; },
+    get compareMs() { return last.looks?.length ? last.compareMs : null; },
     /** Attend la fin du chargement du détecteur du live : true s'il est prêt, false s'il n'est pas disponible. */
     whenLive: () => liveSettled.then((ok) => ok && !fallback),
     /** De même pour le second recours. */
@@ -113,7 +114,7 @@ export function createAnalyzer(index, { deepBase = null, liveBase = null, livePa
       if (fallback || !liveReady) return Promise.reject(new Error('détecteur indisponible'));
       const id = next++;
       return new Promise((resolve, reject) => {
-        waiting.set(id, { resolve: (data) => { engines.live = data.engine; resolve(data.looks); }, reject, onCrop });
+        waiting.set(id, { resolve: (data) => { last = data; resolve(data.looks); }, reject, onCrop });
         worker.postMessage({ type: 'live', id, buffer: rgba.buffer, width, height, side }, [rgba.buffer]);
       });
     },
@@ -122,7 +123,7 @@ export function createAnalyzer(index, { deepBase = null, liveBase = null, livePa
       if (fallback || !deepReady) return Promise.resolve([]);
       const id = next++;
       return new Promise((resolve, reject) => {
-        waiting.set(id, { resolve: (data) => { engines.model = data.engine; resolve(data.top); }, reject });
+        waiting.set(id, { resolve: ({ top }) => resolve(top), reject });
         worker.postMessage({ type: 'recognise', id, buffer: rgba.buffer, width, height }, [rgba.buffer]);
       });
     },

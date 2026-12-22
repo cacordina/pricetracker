@@ -40,7 +40,7 @@ export async function speedTest(base, say = () => {}, { open = openWorker, runs 
   }
   const gpu = open();
   try {
-    for (const s of STEPS) {
+    for (const s of STEPS.filter(({ name }) => name === DETECTOR)) { // le modèle n'y répond pas (voir scan-worker.js)
       say(`Processeur graphique, ${s.step} (peut prendre une minute)…`, out);
       const t0 = performance.now(), r = await ask(gpu, { ...s, base, engine: 'gpu', runs, forMs });
       out.préparation[s.step] = { median: performance.now() - t0 - r.tookMs };
