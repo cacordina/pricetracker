@@ -46,6 +46,12 @@ on:
 permissions:
   contents: write
 
+# Sur main, une exécution à la fois : deux fusions rapprochées publiaient en même temps les mêmes fichiers (conflit, échec de
+# la seconde). Ailleurs, rien n'est publié : les exécutions restent indépendantes.
+concurrency:
+  group: fingerprints-${{ github.ref == 'refs/heads/main' && 'main' || github.run_id }}
+  cancel-in-progress: false
+
 jobs:
   fingerprints:
     if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
