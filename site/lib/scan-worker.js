@@ -5,7 +5,7 @@ import { createPoseSearch, acceptMatch, lookRect, GUIDE, POSES } from './scan.js
 import { nearest, cropRGBA, glareShare, rotateQuarter, CARD_RATIO, SCAN_RULE } from './fingerprint.js';
 import { loadOpenCV, lookAny, lookPhoto, warpCard } from './contour.js';
 import { lookLive } from './live.js';
-import { loadDeep, loadDetector, agreeing, acceptDeep, photoWindows, windowsAround, bestWindow, DEEP_MARGINS } from './deep.js';
+import { loadDeep, loadDetector, loadGpuRunner, DETECTOR, MATCHER, agreeing, acceptDeep, photoWindows, windowsAround, bestWindow, DEEP_MARGINS } from './deep.js';
 
 const RULE = SCAN_RULE;
 let index = null;
@@ -63,6 +63,9 @@ async function deepWindows(rgba, width, height) {
   return bestWindow([tops[at], ...await run(windowsAround(list[at]))]);
 }
 
+/** Propose le processeur graphique à un réseau déjà prêt, en arrière-plan (voir engine.js). */
+const speedUp = ({ engine }, base, name) => loadGpuRunner(base, name).then((run) => (run ? engine.accelerate(run) : engine.refuse('indisponible')), engine.refuse);
+
 self.onmessage = ({ data }) => {
   if (data.type === 'index') {
     index = data.index;
@@ -72,10 +75,11 @@ self.onmessage = ({ data }) => {
         await d.find(new Uint8ClampedArray(640 * 640 * 4), 640, 640); // la première analyse est deux fois plus lente : faite ici, à vide
         detector = d;
         self.postMessage({ type: 'live-ready' });
+        speedUp(d, data.live, DETECTOR);
       },
         (err) => { console.warn('Live :', err); self.postMessage({ type: 'live-failed' }); }) : Promise.resolve();
       // le modèle ensuite, sans faire attendre : il sert aux cartes que l'empreinte ne reconnaît pas
-      if (data.liveParts.includes('model')) find.then(() => loadDeep(data.live)).then((m) => { deep = m; self.postMessage({ type: 'deep-ready' }); },
+      if (data.liveParts.includes('model')) find.then(() => loadDeep(data.live)).then((m) => { deep = m; self.postMessage({ type: 'deep-ready' }); speedUp(m, data.live, MATCHER); },
         (err) => { console.warn('Live, modèle :', err); self.postMessage({ type: 'deep-failed' }); });
     } else if (data.opencv !== false) {
       const t0 = performance.now();
@@ -101,12 +105,12 @@ self.onmessage = ({ data }) => {
     const { width, height, side } = data;
     lookLive({ index, detector }, new Uint8ClampedArray(data.buffer), width, height, side, {
       onCrop: (crop) => self.postMessage({ type: 'crop', id: data.id, crop }, [crop.rgba.buffer]),
-    }).then((looks) => self.postMessage({ id: data.id, looks }), (err) => self.postMessage({ id: data.id, error: String(err?.message ?? err) }));
+    }).then((looks) => self.postMessage({ id: data.id, looks, engine: detector.engine.state }), (err) => self.postMessage({ id: data.id, error: String(err?.message ?? err) }));
     return;
   }
   if (data.type === 'recognise') {
     deep.embed([{ rgba: new Uint8ClampedArray(data.buffer), width: data.width, height: data.height }])
-      .then(([vec]) => self.postMessage({ id: data.id, top: deep.index.nearest(vec, { limit: 5 }) }), (err) => self.postMessage({ id: data.id, error: String(err?.message ?? err) }));
+      .then(([vec]) => self.postMessage({ id: data.id, top: deep.index.nearest(vec, { limit: 5 }), engine: deep.engine.state }), (err) => self.postMessage({ id: data.id, error: String(err?.message ?? err) }));
     return;
   }
   if (data.type === 'photo') {

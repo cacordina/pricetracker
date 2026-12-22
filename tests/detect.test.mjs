@@ -1,6 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { detectorInput, decodeCards, uprightQuad, growQuad, quadVariants, quadArea, warpQuad, shrinkAround } from '../site/lib/detect.js';
+import { engineText } from '../site/lib/engine.js';
+import { sameVectors } from '../site/lib/deep.js';
+import { detectorInput, decodeCards, uprightQuad, growQuad, quadVariants, quadArea, warpQuad, shrinkAround, createDetector } from '../site/lib/detect.js';
 
 test('entrée : image réduite, côtés multiples de 32, reste gris', () => {
   const { x, w, h, gain } = detectorInput(new Uint8ClampedArray(1000 * 500 * 4).fill(255), 1000, 500, 640);
@@ -52,4 +54,45 @@ test('entourage réduit : coins replacés dans l’image d’origine, couleurs m
   assert.deepEqual([...small.rgba.slice(0, 4)], [75, 255, 255, 255]);
   assert.deepEqual(small.restore(small.quad), quad);
   assert.equal(shrinkAround(rgba, w, h, quad, 1).rgba, rgba);
+});
+
+// Processeur graphique : réseaux factices, dont la durée est lue sur une fausse horloge
+const px = new Uint8ClampedArray(32 * 32 * 4), OUT = 15 * 8 * 8;
+const settle = () => new Promise((resolve) => setTimeout(resolve, 5));
+function rig({ cpuMs = 100, gpuMs = 10, shift = 0, failAt = 0 } = {}) {
+  let t = 0;
+  const calls = { cpu: 0, gpu: 0 };
+  const detector = createDetector(async () => { calls.cpu += 1; t += cpuMs; return new Float32Array(OUT); }, { now: () => t });
+  detector.engine.accelerate(async () => { calls.gpu += 1; t += gpuMs; if (calls.gpu === failAt) throw new Error('perdu'); return new Float32Array(OUT).fill(shift); });
+  return { calls, engine: detector.engine, look: async (n) => { for (let k = 0; k < n; k++) { assert.deepEqual(await detector.find(px, 32, 32), []); await settle(); } } };
+}
+test('processeur graphique : gardé s’il trouve la même chose plus vite', async () => {
+  const { calls, engine, look } = rig();
+  await look(4);
+  assert.deepEqual(calls, { cpu: 2, gpu: 6 }); // 1re image et comparaison ; essai (3), puis les 3 images suivantes
+  assert.deepEqual(engine.state, { gpu: true, gpuMs: 10, cpuMs: 100 });
+  assert.equal(engineText(engine.state), 'processeur graphique (10 ms contre 100 ms)');
+});
+test('processeur graphique : écarté s’il est plus lent, différent ou en panne', async () => {
+  for (const options of [{ gpuMs: 90 }, { shift: 0.1 }, { failAt: 1 }, { failAt: 5 }]) {
+    const { calls, engine, look } = rig(options);
+    await look(4);
+    const before = calls.gpu;
+    await look(2);
+    assert.equal(engine.state.gpu, false, JSON.stringify(options));
+    assert.equal(calls.gpu, before);
+  }
+});
+test('processeur graphique : bloqué, les images continuent sur le processeur principal', async () => {
+  const detector = createDetector(async () => new Float32Array(OUT), { firstMs: 20 });
+  detector.engine.accelerate(() => new Promise(() => {}));
+  for (let k = 0; k < 3; k++) await detector.find(px, 32, 32); // sans attendre la fin de l’essai
+  assert.equal(detector.engine.state.error, undefined);
+  await new Promise((resolve) => setTimeout(resolve, 40));
+  assert.match(engineText(detector.engine.state), /sans réponse/);
+});
+test('processeur graphique : vecteurs du modèle comparés carte par carte', () => {
+  assert.ok(sameVectors([1, 0, 0, 1], [2, 0.01, 0, 3], [2]));
+  assert.ok(!sameVectors([1, 0, 0, 1], [1, 0, 1, 0], [2]));
+  assert.ok(!sameVectors([1, 0], [NaN, 0], [1]));
 });
