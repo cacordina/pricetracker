@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { judge, modelLook, createLiveTracker, matchQuad, lookLive, fitZone, nameOfCard, addSeen, sketch, sameImage, followLive, videoPart, createTimes, readTimes, LIVE_SIDES } from '../site/lib/live.js';
+import { createLiveAnalyzer, gpuWanted, wantGpu } from '../site/lib/live-analyzer.js';
 import { encodeIndex, scanHash } from '../site/lib/fingerprint.js';
 
 // 1 et 11 : deux éditions de la même carte
@@ -156,6 +157,13 @@ test('diagnostic : médiane par étape, gardée sur l’appareil', () => {
   assert.equal(readTimes(store), null);
   createTimes('bulle', store).add('rapide', 120.4);
   assert.deepEqual(readTimes(store).steps, { rapide: 120 });
+});
+test('processeur graphique : seulement si on l’a demandé dans le diagnostic', () => {
+  const kept = {}, store = { setItem: (k, v) => { kept[k] = v; }, getItem: (k) => kept[k] ?? null, removeItem: (k) => { delete kept[k]; } };
+  const asked = [], create = (_, options) => { asked.push(options.gpu); return { whenLive: async () => false }; };
+  const open = () => createLiveAnalyzer(index, { liveBase: 'x' }, { create, gpu: gpuWanted(store) });
+  open(); wantGpu(true, store); open(); wantGpu(false, store); open();
+  assert.deepEqual(asked, [false, true, false]);
 });
 test('suivre un live : une panne de l’analyse est signalée', async () => {
   await assert.rejects(followLive({
