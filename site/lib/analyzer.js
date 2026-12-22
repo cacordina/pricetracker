@@ -25,6 +25,7 @@ export function createAnalyzer(index, { deepBase = null, liveBase = null } = {})
       },
       deepReady: false,
       async whenLive() { return false; },
+      async whenDeep() { return false; },
       async deep() { return { top: [], ran: false }; },
       reset() { search.reset(); },
       close() {},
@@ -40,14 +41,18 @@ export function createAnalyzer(index, { deepBase = null, liveBase = null } = {})
   let next = 1;
   let bitmaps = false; // le worker sait lire des ImageBitmap (OffscreenCanvas)
   let deepReady = false; // second recours chargé dans le worker
+  let settleDeep;
+  const deepSettled = new Promise((resolve) => { settleDeep = resolve; }); // true : second recours chargé ; false : il ne viendra pas
   let liveReady = false; // détecteur du live chargé dans le worker
   let settleLive;
   const liveSettled = new Promise((resolve) => { settleLive = resolve; }); // true : détecteur chargé ; false : il ne viendra pas
   if (!liveBase) settleLive(false);
+  if (!deepBase && !liveBase) settleDeep(false);
   const waiting = new Map();
   const fail = () => {
     fallback ??= inline();
     settleLive(false);
+    settleDeep(false);
     worker.terminate();
     for (const [, { reject }] of waiting) reject(new Error('worker indisponible'));
     waiting.clear();
@@ -55,9 +60,10 @@ export function createAnalyzer(index, { deepBase = null, liveBase = null } = {})
   worker.onerror = fail;
   worker.onmessage = ({ data }) => {
     if (data.type === 'ready') { bitmaps = data.bitmaps; return; }
-    if (data.type === 'deep-ready') { deepReady = true; return; }
+    if (data.type === 'deep-ready') { deepReady = true; settleDeep(true); return; }
+    if (data.type === 'deep-failed') { settleDeep(false); return; }
     if (data.type === 'live-ready') { liveReady = true; settleLive(true); return; }
-    if (data.type === 'live-failed') { settleLive(false); return; }
+    if (data.type === 'live-failed') { settleLive(false); settleDeep(false); return; }
     const job = waiting.get(data.id);
     if (!job) return;
     waiting.delete(data.id);
@@ -96,6 +102,8 @@ export function createAnalyzer(index, { deepBase = null, liveBase = null } = {})
     get liveReady() { return !fallback && liveReady; },
     /** Attend la fin du chargement du détecteur du live : true s'il est prêt, false s'il n'est pas disponible. */
     whenLive: () => liveSettled.then((ok) => ok && !fallback),
+    /** De même pour le second recours. */
+    whenDeep: () => deepSettled.then((ok) => ok && !fallback),
     /** Live (voir lookLive dans live.js) : les cartes d'une image, `side` étant le grand côté donné au détecteur. */
     live(rgba, width, height, side) {
       if (fallback || !liveReady) return Promise.reject(new Error('détecteur indisponible'));

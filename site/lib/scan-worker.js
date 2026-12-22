@@ -72,7 +72,8 @@ self.onmessage = ({ data }) => {
         detector = d;
         self.postMessage({ type: 'live-ready' });
         // le modèle ensuite, sans faire attendre : il sert aux cartes que l'empreinte ne reconnaît pas
-        loadDeep(data.live).then((m) => { deep = m; }, (err) => console.warn('Live, modèle :', err));
+        loadDeep(data.live).then((m) => { deep = m; self.postMessage({ type: 'deep-ready' }); },
+          (err) => { console.warn('Live, modèle :', err); self.postMessage({ type: 'deep-failed' }); });
       },
         (err) => { console.warn('Live :', err); self.postMessage({ type: 'live-failed' }); });
     } else if (data.opencv !== false) {

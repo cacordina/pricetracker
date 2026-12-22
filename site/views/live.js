@@ -150,12 +150,19 @@ export async function render(root, { catalog, snapshot, store }) {
         say('Analyse…');
         const part = grab();
         let hit = null;
-        for (const side of LIVE_SIDES) {
-          if (hit) break;
-          const looks = await look(part, side);
-          if (!current()) return;
-          hit = tracker.push(looks);
+        const search = async () => {
+          for (const side of LIVE_SIDES) {
+            if (hit || !current()) return;
+            hit = tracker.push(await look(part, side));
+          }
+        };
+        const complete = analyzer.deepReady; // le modèle, plus long à charger, reconnaît les cartes sous un reflet
+        await search();
+        if (!hit && !complete && current()) {
+          say('Carte difficile : chargement du modèle…');
+          if (await analyzer.whenDeep()) await search();
         }
+        if (!current()) return;
         if (hit) { show(hit); say('Carte reconnue.'); } else say('Carte non reconnue : entourez-la avec le cadre, ou prenez une capture plus nette.');
         return;
       }
