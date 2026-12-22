@@ -295,20 +295,25 @@ export function addSeen(seen, entry, limit = 50) {
 const TIMES_KEY = 'carnet:live-temps';
 /** Temps de chaque étape d'un live sur cet appareil, pour le diagnostic de l'écran Live : médiane des 30 dernières mesures. */
 export function createTimes(where, store = globalThis.localStorage) {
-  const kept = {};
+  const kept = {}, engines = {};
   let savedAt = 0;
   const median = (list) => Math.round([...list].sort((a, b) => a - b)[list.length >> 1]);
   return {
-    add(step, ms) {
+    /** `engine` : moteur de cette étape (voir engine.js) ; les temps repartent de zéro quand il change. */
+    add(step, ms, engine) {
+      if (engine) {
+        if (engines[step] && engines[step].gpu !== engine.gpu) kept[step] = [];
+        engines[step] = engine;
+      }
       (kept[step] ??= []).push(ms);
       if (kept[step].length > 30) kept[step].shift();
       if (Date.now() - savedAt < 2000) return;
       savedAt = Date.now();
-      try { store.setItem(TIMES_KEY, JSON.stringify({ where, at: savedAt, steps: Object.fromEntries(Object.entries(kept).map(([k, v]) => [k, median(v)])) })); } catch { /* stockage plein ou refusé */ }
+      try { store.setItem(TIMES_KEY, JSON.stringify({ where, at: savedAt, steps: Object.fromEntries(Object.entries(kept).map(([k, v]) => [k, median(v)])), engines })); } catch { /* stockage plein ou refusé */ }
     },
   };
 }
-/** Les derniers temps mesurés : { where, at, steps }, ou null. */
+/** Les derniers temps mesurés : { where, at, steps, engines }, ou null. */
 export function readTimes(store = globalThis.localStorage) {
   try { return JSON.parse(store.getItem(TIMES_KEY)); } catch { return null; }
 }

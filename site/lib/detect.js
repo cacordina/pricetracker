@@ -1,6 +1,7 @@
 // Trouver les cartes d'une image par leurs quatre coins : détecteur QuadDet de CardCorpus (scripts/export-detector.py), exécuté
 // par ONNX Runtime Web. Contrairement au contour (contour.js), il voit une carte tenue à la main, en partie cachée ou devant un
 // fond chargé. Fonctions pures testées avec node --test ; le moteur est celui de deep.js.
+import { createEngine } from './engine.js';
 import { CARD_RATIO } from './fingerprint.js';
 
 const STRIDE = 4; // une case de la sortie = 4 × 4 pixels
@@ -147,14 +148,24 @@ export function warpQuad(rgba, width, height, [a, b, c, d], w = 252, h = Math.ro
   return { rgba: out, width: w, height: h };
 }
 
-/** Le détecteur, à partir du fichier et du moteur : `find(rgba, width, height)` → [{ score, quad }] en pixels de l'image. */
-export async function createDetector(ort, bytes) {
-  const session = await ort.InferenceSession.create(new Uint8Array(bytes), { executionProviders: ['wasm'], graphOptimizationLevel: 'all' });
+const SAME = 0.02; // écart permis entre les scores (0 à 1) des deux moteurs
+/** Les deux moteurs voient-ils les mêmes cartes ? Compare les scores des centres et des coins. */
+export function sameScores(a, b, [, , h, w]) {
+  const plane = (w / STRIDE) * (h / STRIDE);
+  if (a.length !== b.length) return false;
+  for (const channel of [0, 12]) for (let i = channel * plane; i < (channel + 1) * plane; i++) if (!(Math.abs(a[i] - b[i]) <= SAME)) return false;
+  return true;
+}
+
+/** Le détecteur : `find(rgba, width, height)` → [{ score, quad }] en pixels de l'image. `run` : le réseau (createRunner). */
+export function createDetector(run, options) {
+  const engine = createEngine(run, { same: sameScores, ...options });
   return {
-    async find(rgba, width, height, { side = DETECT_SIDE, ...options } = {}) {
+    engine,
+    async find(rgba, width, height, { side = DETECT_SIDE, ...decode } = {}) {
       const { x, w, h, gain } = detectorInput(rgba, width, height, side);
-      const { out } = await session.run({ x: new ort.Tensor('float32', x, [1, 3, h, w]) });
-      return decodeCards(out.data, w / STRIDE, h / STRIDE, options).map(({ score, quad }) => ({ score, quad: quad.map(([px, py]) => [px / gain, py / gain]) }));
+      const out = await engine.run({ x, dims: [1, 3, h, w] });
+      return decodeCards(out, w / STRIDE, h / STRIDE, decode).map(({ score, quad }) => ({ score, quad: quad.map(([px, py]) => [px / gain, py / gain]) }));
     },
   };
 }

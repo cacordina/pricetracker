@@ -8,6 +8,7 @@ import { DATA_URL } from '../config.js';
 import { displayName, priceOf } from '../lib/model.js';
 import { formatEuro, delay } from '../lib/format.js';
 import { cardImg, cardRow, esc, loadMine, loadPrefs, savePrefs, mineTags, rarityTag } from '../lib/ui.js';
+import { engineText } from '../lib/engine.js';
 import { LIVE_SIDES, LIVE_WIDTH, fitZone, modelLook, createLiveTracker, nameOfCard, SEEN_KEY, addSeen, followLive, createTimes, readTimes } from '../lib/live.js';
 
 const canShare = () => !!navigator.mediaDevices?.getDisplayMedia;
@@ -26,7 +27,7 @@ export async function render(root, { catalog, snapshot, store }) {
     <label class="btn sec" style="cursor:pointer">Choisir une capture d’écran<input type="file" id="file" accept="image/*" hidden></label>
     <div id="seen"></div>
     <p class="muted" style="text-align:center;font-size:12px">Prix Cardmarket des cartes japonaises. Une carte chinoise, française ou anglaise est reconnue par son image, mais son prix peut être très différent. Reconnaissance : <a href="https://github.com/cardcorpus/pokemon-card-scanner" target="_blank" rel="noopener">CardCorpus</a> (Apache 2.0, poids sous licence DINOv3). Built with DINOv3.</p>
-    <details class="muted" id="diag" style="text-align:center;font-size:12px"><summary>Diagnostic</summary><p></p></details>`;
+    <details class="muted" id="diag" style="text-align:center;font-size:12px;padding-bottom:72px"><summary>Diagnostic</summary><p></p></details>`;
   const $ = (id) => root.querySelector(`#${id}`);
   const [now, stage, video, still, guide, status, shareBtn] = ['now', 'stage', 'video', 'still', 'guide', 'status', 'share'].map($);
 
@@ -79,6 +80,7 @@ export async function render(root, { catalog, snapshot, store }) {
     const gpu = await Promise.resolve(navigator.gpu?.requestAdapter()).catch(() => null);
     $('diag').querySelector('p').textContent = [
       seenTimes ? `${seenTimes.where}, ${new Date(seenTimes.at).toLocaleString('fr-FR')} : ${Object.entries(seenTimes.steps).map(([k, v]) => `${k} ${v} ms`).join(', ')}` : 'Pas encore de mesure : suivez un live, puis revenez ici.',
+      ...['rapide', 'fin', 'modèle'].filter((k) => seenTimes?.engines?.[k]).map((k) => `${k} : ${engineText(seenTimes.engines[k])}`),
       `${navigator.hardwareConcurrency ?? '?'} cœurs`, `processeur graphique ${gpu ? 'utilisable' : 'non utilisable'}`].join(' · ');
   });
 

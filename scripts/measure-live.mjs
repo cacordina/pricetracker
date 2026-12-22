@@ -14,6 +14,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { CARD_RATIO } from '../site/lib/fingerprint.js';
 import { LIVE_RULE, LIVE_SIDES, createLiveTracker, lookLive, nameOfCard } from '../site/lib/live.js';
 import { createDetector, warpQuad } from '../site/lib/detect.js';
+import { createRunner } from '../site/lib/engine.js';
 import { samplePool } from './lib/degrade-card.mjs';
 
 const { values } = parseArgs({ options: {
@@ -84,7 +85,7 @@ async function work() {
   const deep = await loadDeep('modele', { ortImpl: ort, fetchImpl: async (url) => new Response(await readFile(join(values.data, 'cardcorpus', url.split('/').at(-1).split('?')[0]))) });
   const image = (f) => readFile(join(values.cache, f));
   const index = new Uint8Array(await readFile(join(values.data, 'fingerprints.bin')));
-  const detector = await createDetector(ort, await readFile(new URL('../models/detector.onnx', import.meta.url)));
+  const detector = createDetector(await createRunner(ort, await readFile(new URL('../models/detector.onnx', import.meta.url))));
   const W = 720, H = 1280; // vidéo d'un live, tenue comme un téléphone
 
   async function scene({ file, level, seed, overlay = false }) {

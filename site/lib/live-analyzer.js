@@ -18,7 +18,7 @@ export function createLiveAnalyzer(index, { liveBase, onTime = () => {} }, { cre
     second.whenLive().then((ready) => { if (ready) fine = second; });
   });
   all.add(fast);
-  const timed = async (step, job) => { const t0 = performance.now(), out = await job; onTime(step, performance.now() - t0); return out; };
+  const timed = async (step, job, engine) => { const t0 = performance.now(), out = await job; onTime(step, performance.now() - t0, engine()); return out; };
   return {
     get threaded() { return fast.threaded; },
     get liveReady() { return fast.liveReady; },
@@ -27,10 +27,12 @@ export function createLiveAnalyzer(index, { liveBase, onTime = () => {} }, { cre
     /** Le modèle est-il chargé ? Attend la fin de son chargement. */
     whenDeep: () => started.then(() => (model ? model.whenDeep() : false)),
     /** Les cartes d'une image (voir lookLive) ; `side` dit quel passage. */
-    live: (rgba, width, height, side, onCrop) => (side === LIVE_SIDES[0]
-      ? timed('rapide', fast.live(rgba, width, height, side, onCrop)) : timed('fin', fine.live(rgba, width, height, side, onCrop))),
+    live(rgba, width, height, side, onCrop) {
+      const [step, by] = side === LIVE_SIDES[0] ? ['rapide', fast] : ['fin', fine];
+      return timed(step, by.live(rgba, width, height, side, onCrop), () => by.engines?.live);
+    },
     /** Réponse du modèle pour une carte redressée : [{ id, sim }] ; vide s'il n'est pas chargé. */
-    recognise: ({ rgba, width, height }) => (model?.deepReady ? timed('modèle', model.recognise(rgba, width, height)) : Promise.resolve([])),
+    recognise: ({ rgba, width, height }) => (model?.deepReady ? timed('modèle', model.recognise(rgba, width, height), () => model.engines?.model) : Promise.resolve([])),
     reset() { for (const a of all) a.reset(); },
     close() { closed = true; for (const a of all) a.close(); },
   };
