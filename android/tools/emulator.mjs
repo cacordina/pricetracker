@@ -127,7 +127,7 @@ try {
   adb('logcat', '-c');
   sh(`am start -n ${PKG}/.MainActivity`);
   const button = await until('le bouton « Lancer la bulle »', () => nodes().find((n) => /^lancer la bulle$/i.test(n.text)), 60000);
-  const page = nodes().find((n) => n.cls === 'android.webkit.WebView');
+  const page = await until('la page', () => nodes().find((n) => n.cls === 'android.webkit.WebView'), 20000); // un relevé de l'écran échoue parfois
   const bubbleTop = bubble.y + page.box[1]; // la bulle se place sous la barre d'état, comme la page
   tapNode(button);
   await consent(/entire screen/i, '1-accord');
@@ -236,7 +236,8 @@ try {
   await until('la nouvelle version installée', () => updated() !== before, 60000);
   console.log('ok   mise à jour depuis l’application');
 
-  const crash = adb('logcat', '-d').match(/FATAL EXCEPTION[\s\S]{0,1500}/)?.[0];
+  // Plantage de l'application ; uiautomator, l'outil qui lit l'écran, plante parfois tout seul.
+  const crash = [...adb('logcat', '-d').matchAll(/FATAL EXCEPTION(?:(?!FATAL EXCEPTION)[\s\S]){0,1500}/g)].map(([text]) => text).find((text) => text.split('\n', 3).join('\n').includes(`Process: ${PKG}`));
   if (crash) throw new Error(crash);
 } catch (err) {
   console.log(`ÉCHEC (${step}) : ${err.message}`);
