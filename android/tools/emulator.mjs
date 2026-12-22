@@ -38,13 +38,17 @@ const tap = (x, y) => sh(`input tap ${Math.round(x)} ${Math.round(y)}`);
 const tapNode = ({ box: [a, b, c, d] }) => tap((a + c) / 2, (b + d) / 2);
 /** « Ne répond pas » : dit ce qui bloquait (fil principal, charge de la machine), puis choisit « Attendre ». */
 async function answerAnr() {
-  const wait = nodes().find((n) => /^wait$/i.test(n.text));
-  if (!wait) return;
+  if (!nodes().some((n) => /^wait$/i.test(n.text))) return;
   console.log('NE RÉPOND PAS\n' + adb('logcat', '-d').split('\n').filter((l) => /ActivityManager: /.test(l)).join('\n').match(/ANR in[\s\S]{0,2500}/)?.[0]);
   const trace = sh('dumpsys activity lastanr-traces').match(/"main" prio=[\s\S]*?\n\n/)?.[0];
   console.log(trace?.split('\n').slice(0, 45).join('\n') ?? 'pas de trace');
-  tapNode(wait);
-  await sleep(3000);
+  // sur une machine surchargée, le toucher peut se perdre et la fenêtre rester devant la bulle ; si elle ne part pas, c'est une vraie panne
+  await until('la fin de « ne répond pas »', () => {
+    const again = nodes().find((n) => /^wait$/i.test(n.text));
+    if (again) tapNode(again);
+    return !again;
+  }, 30000);
+  await sleep(1000);
 }
 /** Position de la bulle, comme si l'utilisateur l'y avait laissée (application arrêtée). */
 function placeBubble({ x, y }) {
@@ -153,6 +157,7 @@ try {
   console.log('ok   rotation');
 
   step = 'fermeture';
+  await answerAnr();
   tap(bubble.x + 20 * dp, bubbleTop + 93 * dp);
   await until('la fin du service', () => !running(), 15000);
   console.log('ok   bulle fermée par ✕');
