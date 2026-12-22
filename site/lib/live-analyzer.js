@@ -3,16 +3,28 @@
 import { acquireAnalyzer, createAnalyzer } from './analyzer.js';
 import { LIVE_SIDES } from './live.js';
 
-export function createLiveAnalyzer(index, { liveBase, onTime = () => {} }, { create = createAnalyzer, cores = globalThis.navigator?.hardwareConcurrency ?? 4 } = {}) {
+const GPU_KEY = 'carnet:live-gpu';
+/**
+ * Essayer le processeur graphique ? Non, sauf choix fait dans le diagnostic de l'écran Live : sur le téléphone de Cac, le live
+ * est devenu six fois plus lent pendant son chargement et son essai (22/12/2026).
+ */
+export function gpuWanted(store = globalThis.localStorage) {
+  try { return store?.getItem(GPU_KEY) === '1'; } catch { return false; }
+}
+export function wantGpu(on, store = globalThis.localStorage) {
+  try { if (on) store.setItem(GPU_KEY, '1'); else store.removeItem(GPU_KEY); } catch { /* stockage refusé */ }
+}
+
+export function createLiveAnalyzer(index, { liveBase, onTime = () => {} }, { create = createAnalyzer, cores = globalThis.navigator?.hardwareConcurrency ?? 4, gpu = gpuWanted() } = {}) {
   let closed = false;
   const all = new Set();
-  const fast = create(index, { liveBase, liveParts: cores < 3 ? ['detector', 'model'] : ['detector'] });
+  const fast = create(index, { liveBase, gpu, liveParts: cores < 3 ? ['detector', 'model'] : ['detector'] });
   let fine = fast, model = cores < 3 ? fast : null;
   // les autres ensuite : la première carte n'attend que le passage rapide
   const started = fast.whenLive().then((ok) => {
     if (!ok || closed || model) return;
-    const second = create(index, { liveBase, liveParts: cores < 4 ? ['detector', 'model'] : ['detector'] });
-    const third = cores < 4 ? second : create(index, { liveBase, liveParts: ['model'] });
+    const second = create(index, { liveBase, gpu, liveParts: cores < 4 ? ['detector', 'model'] : ['detector'] });
+    const third = cores < 4 ? second : create(index, { liveBase, gpu, liveParts: ['model'] });
     model = third;
     all.add(second).add(third);
     second.whenLive().then((ready) => { if (ready) fine = second; });

@@ -64,7 +64,7 @@ async function deepWindows(rgba, width, height) {
 }
 
 /** Propose le processeur graphique à un réseau déjà prêt, en arrière-plan (voir engine.js). */
-const speedUp = ({ engine }, base, name) => loadGpuRunner(base, name).then((run) => (run ? engine.accelerate(run) : engine.refuse('indisponible')), engine.refuse);
+const speedUp = ({ engine }, { gpu, live }, name) => gpu && loadGpuRunner(live, name).then((run) => (run ? engine.accelerate(run) : engine.refuse('indisponible')), engine.refuse);
 
 self.onmessage = ({ data }) => {
   if (data.type === 'index') {
@@ -75,11 +75,11 @@ self.onmessage = ({ data }) => {
         await d.find(new Uint8ClampedArray(640 * 640 * 4), 640, 640); // la première analyse est deux fois plus lente : faite ici, à vide
         detector = d;
         self.postMessage({ type: 'live-ready' });
-        speedUp(d, data.live, DETECTOR);
+        speedUp(d, data, DETECTOR);
       },
         (err) => { console.warn('Live :', err); self.postMessage({ type: 'live-failed' }); }) : Promise.resolve();
       // le modèle ensuite, sans faire attendre : il sert aux cartes que l'empreinte ne reconnaît pas
-      if (data.liveParts.includes('model')) find.then(() => loadDeep(data.live)).then((m) => { deep = m; self.postMessage({ type: 'deep-ready' }); speedUp(m, data.live, MATCHER); },
+      if (data.liveParts.includes('model')) find.then(() => loadDeep(data.live)).then((m) => { deep = m; self.postMessage({ type: 'deep-ready' }); speedUp(m, data, MATCHER); },
         (err) => { console.warn('Live, modèle :', err); self.postMessage({ type: 'deep-failed' }); });
     } else if (data.opencv !== false) {
       const t0 = performance.now();

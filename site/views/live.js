@@ -2,7 +2,7 @@
 // d'exemplaires possédés. L'image vient du partage d'écran quand le navigateur le propose (iPadOS 27, ordinateur), sinon d'une
 // capture d'écran. Rien n'est envoyé : l'analyse se fait sur l'appareil. Voir lib/live.js.
 import { releaseAnalyzer } from '../lib/analyzer.js';
-import { acquireLiveAnalyzer } from '../lib/live-analyzer.js';
+import { acquireLiveAnalyzer, gpuWanted, wantGpu } from '../lib/live-analyzer.js';
 import { loadFingerprints } from '../lib/data.js';
 import { DATA_URL } from '../config.js';
 import { displayName, priceOf } from '../lib/model.js';
@@ -27,7 +27,7 @@ export async function render(root, { catalog, snapshot, store }) {
     <label class="btn sec" style="cursor:pointer">Choisir une capture d’écran<input type="file" id="file" accept="image/*" hidden></label>
     <div id="seen"></div>
     <p class="muted" style="text-align:center;font-size:12px">Prix Cardmarket des cartes japonaises. Une carte chinoise, française ou anglaise est reconnue par son image, mais son prix peut être très différent. Reconnaissance : <a href="https://github.com/cardcorpus/pokemon-card-scanner" target="_blank" rel="noopener">CardCorpus</a> (Apache 2.0, poids sous licence DINOv3). Built with DINOv3.</p>
-    <details class="muted" id="diag" style="text-align:center;font-size:12px;padding-bottom:72px"><summary>Diagnostic</summary><p></p></details>`;
+    <details class="muted" id="diag" style="text-align:center;font-size:12px;padding-bottom:72px"><summary>Diagnostic</summary><p></p><button type="button" class="link" id="gpu" hidden></button></details>`;
   const $ = (id) => root.querySelector(`#${id}`);
   const [now, stage, video, still, guide, status, shareBtn] = ['now', 'stage', 'video', 'still', 'guide', 'status', 'share'].map($);
 
@@ -82,6 +82,11 @@ export async function render(root, { catalog, snapshot, store }) {
       seenTimes ? `${seenTimes.where}, ${new Date(seenTimes.at).toLocaleString('fr-FR')} : ${Object.entries(seenTimes.steps).map(([k, v]) => `${k} ${v} ms`).join(', ')}` : 'Pas encore de mesure : suivez un live, puis revenez ici.',
       ...['rapide', 'fin', 'modèle'].filter((k) => seenTimes?.engines?.[k]).map((k) => `${k} : ${engineText(seenTimes.engines[k])}`),
       `${navigator.hardwareConcurrency ?? '?'} cœurs`, `processeur graphique ${gpu ? 'utilisable' : 'non utilisable'}`].join(' · ');
+    const button = $('gpu');
+    const label = () => { button.textContent = gpuWanted() ? 'Ne plus utiliser le processeur graphique' : 'Essayer le processeur graphique (au prochain lancement)'; };
+    button.hidden = !gpu;
+    button.onclick = () => { wantGpu(!gpuWanted()); label(); };
+    label();
   });
 
   // ---------- Zone ----------

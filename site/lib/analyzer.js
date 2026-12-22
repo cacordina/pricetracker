@@ -7,9 +7,9 @@ import { lookPhoto } from './contour.js';
 /**
  * Adresse (absolue) du dossier des modèles, chargés en arrière-plan dans le worker : `deepBase` pour le scanner (second
  * recours, deep.js), `liveBase` pour un live (pas OpenCV), avec `liveParts` : 'detector' (cartes d'une image), puis 'model'
- * (second recours). Rien sans.
+ * (second recours). Rien sans. `gpu` : essayer le processeur graphique pour le live (engine.js).
  */
-export function createAnalyzer(index, { deepBase = null, liveBase = null, liveParts = ['detector', 'model'] } = {}) {
+export function createAnalyzer(index, { deepBase = null, liveBase = null, liveParts = ['detector', 'model'], gpu = false } = {}) {
   const inline = () => {
     const search = createPoseSearch();
     return {
@@ -72,7 +72,7 @@ export function createAnalyzer(index, { deepBase = null, liveBase = null, livePa
     waiting.delete(data.id);
     if (data.error) job.reject(new Error(data.error)); else job.resolve(data);
   };
-  worker.postMessage({ type: 'index', index, deep: deepBase, live: liveBase, liveParts });
+  worker.postMessage({ type: 'index', index, deep: deepBase, live: liveBase, liveParts, gpu });
   return {
     get threaded() { return !fallback; },
     get bitmaps() { return !fallback && bitmaps; },
