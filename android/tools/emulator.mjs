@@ -87,6 +87,10 @@ let release = false; // une nouvelle version est annoncée
 const server = createServer(async (req, res) => {
   const path = normalize(decodeURIComponent(new URL(req.url, 'http://x').pathname)).replace(/^\/pricetracker\//, '');
   if (path === 'carte-de-test') { res.writeHead(200, { 'content-type': 'image/webp' }).end(picture); return; }
+  if (path === '/live') {
+    res.writeHead(200, { 'content-type': 'text/html' }).end('<!doctype html><meta name="viewport" content="width=device-width"><title>Live de test</title><body style="margin:0;text-align:center"><img src="/pricetracker/carte-de-test" style="width:60vw">');
+    return;
+  }
   if (path === '/release.json' && release) {
     res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ tag_name: 'android-999999', assets: [{ browser_download_url: 'http://localhost:8080/nouvelle.apk' }] }));
     return;
@@ -153,16 +157,20 @@ try {
   await until('la fin du service', () => !running(), 15000);
   console.log('ok   bulle fermée par ✕');
 
-  // Une seule application partagée : la bulle, posée sur la carte, n'est pas dans l'image et ne doit pas la masquer.
+  // Une seule application partagée (Chrome, qui montre la carte) : la bulle, posée sur la carte, n'est pas dans l'image et ne doit pas la masquer.
   step = 'une seule application';
-  placeBubble({ x: bubble.x, y: Math.round(60 * dp) });
+  placeBubble({ x: bubble.x, y: Math.round(170 * dp) });
+  sh('am set-debug-app --persistent com.android.chrome');
+  execFileSync('adb', ['shell', 'cat > /data/local/tmp/chrome-command-line'], { input: '_ --disable-fre --no-first-run --no-default-browser-check' });
+  sh('am start -n com.android.chrome/com.google.android.apps.chrome.Main -a android.intent.action.VIEW -d http://localhost:8080/live');
+  await until('la page dans Chrome', () => nodes().some((n) => /^Live de test$/.test(n.text)), 60000);
   adb('logcat', '-c');
   sh(`am start -n ${PKG}/.MainActivity`);
   tapNode(await until('le bouton « Lancer la bulle »', () => nodes().find((n) => /^lancer la bulle$/i.test(n.text)), 60000));
   await consent(/(single|one) app/i, '1-accord-application');
   await sleep(4000);
   await shot('1-choix-application');
-  tapNode(await until('l’application dans la liste', () => nodes().find((n) => /^carnet live$/i.test(n.text)), 30000));
+  tapNode(await until('l’application dans la liste', () => nodes().find((n) => /^chrome$/i.test(n.text)), 30000));
   await until('le service', running, 20000);
   const alone = await until('une carte reconnue', () => adb('logcat', '-d').match(/Bulle : (\S+ \S+, \d+)/)?.[1], 240000);
   await shot('3-application');
