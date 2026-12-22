@@ -138,7 +138,7 @@ export async function render(root, { catalog, snapshot, store }) {
     ctx.drawImage(source, z.x * w, z.y * h, sw, sh, 0, 0, canvas.width, canvas.height);
     return { rgba: ctx.getImageData(0, 0, canvas.width, canvas.height).data, width: canvas.width, height: canvas.height };
   }
-  const look = (part, side) => analyzer.live(part.rgba.slice(), part.width, part.height, side);
+  const look = (part, side, onCrop) => analyzer.live(part.rgba.slice(), part.width, part.height, side, onCrop);
   const recognise = (crop) => analyzer.recognise(crop);
 
   async function ready() {
@@ -166,9 +166,9 @@ export async function render(root, { catalog, snapshot, store }) {
         const search = async () => {
           for (const side of LIVE_SIDES) {
             if (hit || !current()) return;
-            const looks = await look(part, side);
-            hit = tracker.push(looks);
-            if (!hit && looks[0]?.crop) hit = tracker.push([modelLook(await recognise(looks[0].crop))], { model: true });
+            let crop = null;
+            hit = tracker.push(await look(part, side, (c) => { crop = c; }));
+            if (!hit && crop) hit = tracker.push([modelLook(await recognise(crop))], { model: true });
           }
         };
         const complete = analyzer.deepReady; // le modèle, plus long à charger, reconnaît les cartes sous un reflet

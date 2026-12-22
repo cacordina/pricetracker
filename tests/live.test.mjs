@@ -123,7 +123,7 @@ test('suivre un live : le modèle n’arrête pas les passages, et ne regarde qu
   let fast = 0;
   await followLive({
     ...video(30), pauseMs: 0, tracker: createLiveTracker(nameOf), onHit: (h) => hits.push([h.id, h.ms >= 20]),
-    look: async (part, side) => { await wait(2); if (side === LIVE_SIDES[0]) fast += 1; return side === LIVE_SIDES[0] && !hits.length ? [{ ...look([3, 90]), crop: part.n }] : []; },
+    look: async (part, side, onCrop) => { if (side === LIVE_SIDES[0]) { fast += 1; if (!hits.length) onCrop(part.n); } await wait(2); return []; },
     recognise: async (crop) => { asked.push(crop); await wait(20); return asked.length > 1 ? [{ id: 1, sim: 0.95 }] : []; },
   });
   assert.deepEqual(hits, [[1, true]]);
@@ -169,12 +169,12 @@ test('conclusion : le modèle seul, quand il est sûr, l’emporte sur une empre
   assert.equal(judge({ ...doubt, deep: [{ id: 1, sim: 0.9 }, { id: 3, sim: 0.88 }] }, nameOf), null);
   assert.equal(judge({ ...look([2, 50], [3, 80]), deep: [{ id: 1, sim: 0.97 }] }, nameOf).id, 2);
 });
-test('image : une carte à montrer au modèle seulement si l’empreinte ne tranche pas', async () => {
-  const { rgba, width, height } = scene(QUAD);
-  const detector = { find: async () => [{ score: 0.9, quad: QUAD }] };
-  assert.equal((await lookLive({ index, detector }, rgba, width, height))[0].crop, undefined);
-  const far = encodeIndex(cards.map(({ id, card }) => ({ id, hash: scanHash(card.rgba, card.width, card.height).map((v) => v ^ 255) })));
-  assert.equal((await lookLive({ index: far, detector }, rgba, width, height))[0].crop.width, 252);
+test('image : la plus grande carte est donnée au modèle dès qu’elle est repérée', async () => {
+  const { rgba, width, height } = scene(QUAD), order = [];
+  const look1 = (quads) => lookLive({ index, detector: { find: async () => quads } }, rgba, width, height, 640, { onCrop: (c) => order.push(c.width) });
+  assert.equal((await look1([{ score: 0.9, quad: QUAD }])).length, 1);
+  await look1([]);
+  assert.deepEqual(order, [252]);
 });
 test('conclusion : réponse du modèle seule', () => {
   assert.equal(judge(modelLook([{ id: 1, sim: 0.9 }, { id: 3, sim: 0.7 }]), nameOf).id, 1);
@@ -190,6 +190,7 @@ test('suivi : les analyses qui finissent dans le désordre', () => {
   t.push([], { frame: 4 });
   assert.equal(t.found, false);
   t.push([modelLook([])], { frame: 5, model: true }); // modèle sans avis
+  assert.equal(t.push([modelLook([{ id: 3, sim: 0.99 }])], { frame: 3, model: true }), null); // l’empreinte avait tranché
   assert.equal(t.push(abra, { frame: 5 }).id, 2);
 });
 test('suivre un live : la carte annoncée est signalée quand elle quitte l’écran, puis quand elle revient', async () => {

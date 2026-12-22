@@ -96,7 +96,7 @@ export async function render(root, { catalog, snapshot, store }) {
     await followLive({
       grab, tracker: createLiveTracker(nameOfCard(catalog)), current: () => alive, onHit: show, pauseMs: PAUSE_MS, onGrab: (ms) => times.add('capture', ms),
       onFresh: (fresh) => { if (shown) box.classList.toggle('old', !fresh); },
-      look: (part, side) => analyzer.live(part.rgba.slice(), part.width, part.height, side),
+      look: (part, side, onCrop) => analyzer.live(part.rgba.slice(), part.width, part.height, side, onCrop),
       recognise: (crop) => analyzer.recognise(crop),
     });
   }

@@ -27,10 +27,10 @@ export function createLiveAnalyzer(index, { liveBase, onTime = () => {} }, { cre
     /** Le modèle est-il chargé ? Attend la fin de son chargement. */
     whenDeep: () => started.then(() => (model ? model.whenDeep() : false)),
     /** Les cartes d'une image (voir lookLive) ; `side` dit quel passage. */
-    live: (rgba, width, height, side) => (side === LIVE_SIDES[0]
-      ? timed('rapide', fast.live(rgba, width, height, side)) : timed('fin', fine.live(rgba, width, height, side))),
+    live: (rgba, width, height, side, onCrop) => (side === LIVE_SIDES[0]
+      ? timed('rapide', fast.live(rgba, width, height, side, onCrop)) : timed('fin', fine.live(rgba, width, height, side, onCrop))),
     /** Réponse du modèle pour une carte redressée : [{ id, sim }] ; vide s'il n'est pas chargé. */
-    recognise: ({ rgba, width, height }) => (model?.deepReady ? timed('modèle', model.recognise(rgba.slice(), width, height)) : Promise.resolve([])),
+    recognise: ({ rgba, width, height }) => (model?.deepReady ? timed('modèle', model.recognise(rgba, width, height)) : Promise.resolve([])),
     reset() { for (const a of all) a.reset(); },
     close() { closed = true; for (const a of all) a.close(); },
   };
