@@ -85,12 +85,12 @@ export function createAnalyzer(index, { deepBase = null } = {}) {
     },
     get deepReady() { return !fallback && deepReady; },
     /** Second recours sur la dernière image analysée : { top: [{ id, sim }], ran, ms }. */
-    deep() {
+    deep({ turn = 0, frame = false } = {}) {
       if (fallback || !deepReady) return Promise.resolve({ top: [], ran: false });
       const id = next++;
       return new Promise((resolve, reject) => {
         waiting.set(id, { resolve, reject });
-        worker.postMessage({ type: 'deep', id });
+        worker.postMessage({ type: 'deep', id, turn, frame });
       });
     },
     reset() { if (fallback) fallback.reset(); else worker.postMessage({ type: 'reset' }); },

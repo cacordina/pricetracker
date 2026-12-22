@@ -10,10 +10,10 @@ import {
   parseScan, mergeScans, pushToPile, pileTotal, createTracker, createEvidence, createImageTracker, preferRead, acceptMatch, checkWithNumber, sideways, poseName, GUIDE, UPRIGHT,
 } from '../lib/scan.js';
 import { prepare, readCardPasses, PASSES } from '../lib/ocr.js';
-import { nearest, SCAN_MAX_DISTANCE, SCAN_MIN_GAP, SCAN_MAX_DISTANCE_WITH_NUMBER, SCAN_FAST, SCAN_RULE } from '../lib/fingerprint.js';
+import { nearest, hamming, SCAN_BYTES, SCAN_MAX_DISTANCE, SCAN_MIN_GAP, SCAN_MAX_DISTANCE_WITH_NUMBER, SCAN_FAST, SCAN_RULE } from '../lib/fingerprint.js';
 import { loadFingerprints } from '../lib/data.js';
 import { acquireAnalyzer, releaseAnalyzer } from '../lib/analyzer.js';
-import { acceptDeep } from '../lib/deep.js';
+import { acceptDeep, DEEP_FRAME_RULES } from '../lib/deep.js';
 import { cardCorners } from '../lib/contour.js';
 import { DATA_URL } from '../config.js';
 import { displayName, priceOf } from '../lib/model.js';
@@ -24,6 +24,8 @@ const CARD_RATIO = 63 / 88;
 
 const UNCLEAR_MS = 1500; // carte vue sans être reconnue depuis ce temps : conseil de reculer le téléphone (image floue)
 const DEEP_EVERY_MS = 2500; // second recours (modèle de reconnaissance) au plus une fois par tant de temps
+const DEEP_SLOWEST_MS = 20000; // … l'attente double à chaque essai sans résultat devant la même image (table vide), jusqu'à ce temps
+const SCENE_BITS = 90; // empreintes plus éloignées que cela : l'image a changé (carte présentée ou retirée)
 const GLARE_HINT = 0.04; // part du cadre en reflet au-delà de laquelle on conseille d'incliner la carte
 const FRAME_WIDTH = 375; // largeur de l'aperçu analysé : la carte y fait environ 300 px (le catalogue : images de 200 à 250 px)
 const PHOTO_SIDE = 800; // plus grand côté d'une photo choisie, pour l'analyse
@@ -161,6 +163,7 @@ export async function render(root, { catalog, snapshot, store, param }) {
       <button type="button" class="scan-torch scan-zoom" id="zoom" hidden aria-pressed="false">Zoom ×2</button>
       <div class="scan-toast" id="toast" hidden></div>
     </div>
+    ${diag ? '<p class="muted" id="diag" style="font-size:12px"></p>' : ''}
     <div id="result"></div>
     <p style="text-align:center"><label class="link" style="cursor:pointer">Choisir une photo<input type="file" id="file" accept="image/*" hidden></label></p>
     <p class="muted" style="text-align:center;font-size:12px">Second recours : modèle de reconnaissance <a href="https://github.com/cardcorpus/pokemon-card-scanner" target="_blank" rel="noopener">CardCorpus</a> (Apache 2.0, poids sous licence DINOv3). Built with DINOv3.</p>`;
@@ -179,21 +182,37 @@ export async function render(root, { catalog, snapshot, store, param }) {
   const RULE = SCAN_RULE;
   const imageTracker = createImageTracker({ ...RULE, fast: SCAN_FAST });
   let cardSeenSince = null; // depuis quand une carte est vue (contour) sans être reconnue
+  let missingSince = null; // depuis quand rien n'est reconnu, carte vue ou non
+  let deepWait = DEEP_EVERY_MS;
+  let deepHash = null; // empreinte de l'image du dernier essai sans contour
+  // Essais à tour de rôle : la carte du contour (qui peut être un autre rectangle), puis le cadre à l'endroit et à l'envers.
+  const DEEP_TRIES = [{}, { frame: true }, { frame: true, turn: 2 }];
+  let deepTry = 0;
   const unclear = () => cardSeenSince !== null && performance.now() - cardSeenSince > UNCLEAR_MS;
   let deepBusy = false;
   let deepAt = 0; // dernier passage du second recours
   let lastDeep = null; // son dernier résultat (diagnostic)
   /**
-   * Second recours : carte vue mais pas reconnue par l'empreinte depuis UNCLEAR_MS, modèle chargé. Lancé sur la dernière
-   * image, sans attendre (le worker reprend les images ensuite) ; une carte sûre est affichée comme une reconnaissance.
+   * Second recours : rien de reconnu par l'empreinte depuis UNCLEAR_MS, modèle chargé. Carte vue par le contour ou non : une
+   * carte brillante tenue à la main devant un fond chargé n'a souvent pas de contour net. Lancé sur la dernière image, sans
+   * attendre (le worker reprend les images ensuite) ; une carte sûre est affichée comme une reconnaissance.
    */
+  const sure = (r) => acceptDeep(r.top, r.contour ? undefined : DEEP_FRAME_RULES);
   function maybeDeep() {
-    if (deepBusy || !analyzer?.deepReady || !unclear() || performance.now() - deepAt < DEEP_EVERY_MS) return;
+    const now = performance.now();
+    missingSince ??= now;
+    if (deepBusy || !analyzer?.deepReady || now - missingSince < UNCLEAR_MS) return;
+    const seen = cardSeenSince !== null;
+    if (!deepHash || (lastHash && hamming(lastHash, deepHash, 0, SCAN_BYTES) > SCENE_BITS)) { deepWait = DEEP_EVERY_MS; deepHash = lastHash; }
+    if (now - deepAt < deepWait) return;
     deepBusy = true;
-    deepAt = performance.now();
-    analyzer.deep().then((r) => {
+    if (!seen && deepTry === 0) deepTry = 1; // pas de contour : le cadre directement
+    analyzer.deep(DEEP_TRIES[deepTry]).then((r) => {
+      if (!r.ran) return;
       lastDeep = r;
-      if (alive && !paused && r.ran && acceptDeep(r.top)) { detected(cardsOf(r.top.map((x) => x.id))); confirmNumber(); }
+      if (alive && !paused && sure(r)) { detected(cardsOf(r.top.map((x) => x.id))); confirmNumber(); return; }
+      deepTry = (deepTry + 1) % DEEP_TRIES.length;
+      if (!deepTry) deepWait = Math.min(DEEP_SLOWEST_MS, deepWait * 2);
     }, (err) => console.warn('Second recours :', err)).finally(() => { deepBusy = false; deepAt = performance.now(); });
   }
   let useBitmaps = typeof createImageBitmap === 'function'; // capture par ImageBitmap (repli sur un canvas si elle échoue)
@@ -370,9 +389,9 @@ export async function render(root, { catalog, snapshot, store, param }) {
       drawOutline(accepted || standsOut ? look : { ...look, contour: null }, accepted);
       if (diag) showDiag(top, look, grabMs, performance.now() - t0);
       // Grand reflet sur la carte : en l'inclinant un peu, le reflet se déplace et l'image suivante passe.
-      else if (!paused) {
+      if (!paused) {
         pill.textContent = glare > GLARE_HINT ? 'Reflet sur la carte : inclinez-la un peu'
-          : deepBusy ? 'Carte vue : analyse approfondie…'
+          : deepBusy && cardSeenSince !== null ? 'Carte vue : analyse approfondie…'
             : unclear() ? 'Carte vue mais floue : éloignez un peu le téléphone'
             : lastNumber ? pill.textContent : 'Recherche d’une carte…';
       }
@@ -383,7 +402,7 @@ export async function render(root, { catalog, snapshot, store, param }) {
         detected(cardsOf([...new Set(ids)]), ALTERNATIVES, 'confirmed');
       } else {
         const hit = imageTracker.push(top);
-        if (hit) { detected(cardsOf(hit.ids)); confirmNumber(); } else maybeDeep();
+        if (hit) { detected(cardsOf(hit.ids)); confirmNumber(); } else if (acceptMatch(top, RULE)) missingSince = null; else maybeDeep();
       }
     } catch (err) {
       console.warn('Reconnaissance par l’image :', err);
@@ -429,7 +448,7 @@ export async function render(root, { catalog, snapshot, store, param }) {
     const gap = top.length > 4 ? top[4].distance - top[0].distance : '—';
     const ok = acceptMatch(top, RULE) ? '✓' : '✗';
     const card = top[0] ? catalog.byId.get(top[0].id) : null;
-    pill.textContent = `${ok} d ${d}/${SCAN_MAX_DISTANCE} (${SCAN_RULE.wide.maxDistance}) · écart ${gap}/${SCAN_MIN_GAP} (${SCAN_RULE.wide.minGap}) · analyse ${Math.round(ms)} ms · ${(frames.length / 2).toFixed(1)} img/s · ${how} · reflet ${Math.round(glare * 100)} % · ${poseName(pose)}${card ? ` · ${card.s} ${card.n}` : ''} · recours ${look.deep ?? '—'}${look.deepMs ? ` (${(look.deepMs / 1000).toFixed(1)} s)` : ''}${lastDeep?.ran ? ` : ${lastDeep.top[0]?.sim.toFixed(2) ?? '—'} en ${Math.round(lastDeep.ms)} ms` : ''}`;
+    root.querySelector('#diag').textContent = `${ok} d ${d}/${SCAN_MAX_DISTANCE} (${SCAN_RULE.wide.maxDistance}) · écart ${gap}/${SCAN_MIN_GAP} (${SCAN_RULE.wide.minGap}) · analyse ${Math.round(ms)} ms · ${(frames.length / 2).toFixed(1)} img/s · ${how} · reflet ${Math.round(glare * 100)} % · ${poseName(pose)}${card ? ` · ${card.s} ${card.n}` : ''} · recours ${look.deep ?? '—'}${look.deepMs ? ` (${(look.deepMs / 1000).toFixed(1)} s)` : ''}${lastDeep?.ran ? ` : ${lastDeep.best?.toFixed(2) ?? '—'} en ${Math.round(lastDeep.ms)} ms (${lastDeep.contour ? 'contour' : 'cadre'}${sure(lastDeep) ? ', sûr' : ''})` : ''}`;
   }
 
   const cardsOf = (ids) => ids.map((id) => catalog.byId.get(id)).filter(Boolean);
@@ -447,6 +466,7 @@ export async function render(root, { catalog, snapshot, store, param }) {
    */
   async function confirmNumber(source = video) {
     const shown = current;
+    if (!shown) return; // rafale : le numéro est lu par burstCheck
     shown.check = 'checking';
     drawResult();
     const result = await read(source, source === video ? { rect: GUIDE, pose, corners } : {}).catch(() => null);
@@ -483,6 +503,9 @@ export async function render(root, { catalog, snapshot, store, param }) {
     evidence.clear();
     lastRead = [];
     lastNumber = null;
+    missingSince = null;
+    deepHash = null;
+    deepTry = 0;
   }
 
   function resume() {
