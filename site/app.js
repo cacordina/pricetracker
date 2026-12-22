@@ -16,13 +16,14 @@ const ROUTES = {
   envies: () => import('./views/wishlist.js'),
   recherche: () => import('./views/search.js'),
   scan: () => import('./views/scan.js'),
+  live: () => import('./views/live.js'),
   carte: () => import('./views/card.js'),
   extensions: () => import('./views/sets.js'),
   extension: () => import('./views/set.js'),
   connexion: () => import('./views/login.js'),
 };
 // Onglet de la barre du bas allumé pour chaque écran (null : aucun).
-const TAB_OF = { marche: 'explorer', extensions: 'explorer', extension: 'explorer', album: 'explorer', recherche: null, carte: null, connexion: null };
+const TAB_OF = { live: 'scan', marche: 'explorer', extensions: 'explorer', extension: 'explorer', album: 'explorer', recherche: null, carte: null, connexion: null };
 
 const view = document.getElementById('view');
 let renderId = 0;
@@ -67,7 +68,7 @@ async function render() {
 }
 
 // Appui long sur une carte, dans n'importe quel écran : ajout rapide à la collection ou aux envies.
-// Le scanner n'est pas redessiné (il perdrait la caméra et sa pile de cartes).
+// Le scanner et le live ne sont pas redessinés (ils perdraient la caméra ou le partage d'écran).
 wireLongPress(view, async (id) => {
   const [catalog, snapshot] = await Promise.all([loadCatalog(), loadSnapshot()]);
   openQuickSheet({
@@ -75,7 +76,7 @@ wireLongPress(view, async (id) => {
     onClose: (changed) => {
       if (!changed) return;
       window.dispatchEvent(new Event('wishes-changed'));
-      if (!location.hash.startsWith('#/scan')) render();
+      if (!/^#\/(scan|live)/.test(location.hash)) render();
     },
   });
 });
@@ -87,8 +88,8 @@ window.addEventListener('hashchange', () => (updateReady() ? location.reload() :
 window.addEventListener('online', () => { refreshOffline(); refreshWishDot(store); });
 window.addEventListener('offline', refreshOffline);
 window.addEventListener('wishes-changed', () => refreshWishDot(store));
-// Thème changé (réglage ou appareil) : l'écran est redessiné pour les courbes, sauf le scanner (caméra en cours).
-window.addEventListener('theme-changed', () => { if (!location.hash.startsWith('#/scan')) render(); });
+// Thème changé (réglage ou appareil) : l'écran est redessiné pour les courbes, sauf le scanner et le live (image en cours).
+window.addEventListener('theme-changed', () => { if (!/^#\/(scan|live)/.test(location.hash)) render(); });
 applyTheme();
 store.onAuthChange(() => { render(); refreshWishDot(store); });
 render();

@@ -1,0 +1,113 @@
+#!/usr/bin/env node
+// Reconnaissance pendant un live (site/lib/live.js), avec le moteur du site : cartes brillantes tenues devant un fond chargé,
+// cadre posé à peu près, image réduite et compressée comme une vidéo ; et scènes sans carte, où rien ne doit être reconnu.
+// Écrit <out>/live.md. Travail réparti sur plusieurs processus.
+//   node scripts/measure-live.mjs --data data --cache .images --ort .ort/node_modules/onnxruntime-web --out out [--sample 100]
+import { readFile, readdir, writeFile, mkdir } from 'node:fs/promises';
+import { fork } from 'node:child_process';
+import { availableParallelism } from 'node:os';
+import { join, resolve } from 'node:path';
+import { parseArgs } from 'node:util';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { CARD_RATIO } from '../site/lib/fingerprint.js';
+import { LIVE_PASSES, LIVE_MARGIN, LIVE_WIDTH, LIVE_RULE, liveCards, vote, acceptVote } from '../site/lib/live.js';
+import { samplePool } from './lib/degrade-card.mjs';
+
+const { values } = parseArgs({ options: {
+  data: { type: 'string', default: 'data' }, cache: { type: 'string', default: '.images' }, ort: { type: 'string' },
+  out: { type: 'string', default: 'out' }, sample: { type: 'string', default: '100' }, shard: { type: 'string' }, shards: { type: 'string' },
+} });
+// Hauteur de la carte dans la vidéo (pixels réellement transmis) et qualité de compression.
+const LEVELS = { bonne: [300, 60], moyenne: [180, 45], mauvaise: [110, 35] };
+
+const names = (await readdir(values.cache)).sort();
+const cards = names.filter((f) => /^\d+-0\.(webp|jpg)$/.test(f));
+const boxes = names.filter((f) => /^box-\d+\.jpg$/.test(f));
+const fileOf = new Map(cards.map((f) => [Number(f.split('-')[0]), f]));
+const picks = samplePool([...fileOf.keys()].sort((a, b) => a - b), Number(values.sample));
+const jobs = [
+  ...Object.keys(LEVELS).flatMap((level) => picks.map((id) => ({ level, id, file: fileOf.get(id) }))),
+  // sans carte : fond seul, ou un produit scellé à la place de la carte
+  ...Array.from({ length: 240 }, (_, k) => ({ level: Object.keys(LEVELS)[k % 3], id: null, file: k % 2 ? boxes[k % boxes.length] : null })),
+].map((job, i) => ({ ...job, seed: 1000 + i * 7919 }));
+
+if (values.shard === undefined) await main(); else await work();
+
+async function main() {
+  const shards = Math.min(4, availableParallelism());
+  const all = await Promise.all(Array.from({ length: shards }, (_, i) => new Promise((done, fail) => {
+    const child = fork(fileURLToPath(import.meta.url), [...process.argv.slice(2), '--shard', String(i), '--shards', String(shards)]);
+    let rows = null;
+    child.on('message', (m) => { rows = m; });
+    child.on('exit', (code) => (rows ? done(rows) : fail(new Error(`processus ${i} : code ${code}`))));
+  })));
+  const rows = all.flat();
+  const pct = (list, test) => `${((100 * list.filter(test).length) / (list.length || 1)).toFixed(1)} %`;
+  const pos = rows.filter((r) => r.id !== null), neg = rows.filter((r) => r.id === null);
+  const right = (r) => r.vote && (r.vote.id === r.id || r.vote.others.includes(r.id));
+  const cells = (rule) => [
+    ...Object.keys(LEVELS).map((level) => pct(pos.filter((r) => r.level === level), (r) => right(r) && acceptVote(r.vote, rule))),
+    pct(pos, (r) => !right(r) && acceptVote(r.vote, rule)), pct(neg, (r) => acceptVote(r.vote, rule)),
+  ].join(' | ');
+  const ms = rows.map((r) => r.ms).sort((a, b) => a - b)[rows.length >> 1];
+  const lines = ['# Live : carte dans le cadre posé par l’utilisateur', '',
+    `${picks.length} cartes × 3 qualités de vidéo, ${neg.length} scènes sans carte. ${Math.round(ms)} ms par découpage (${shards} processus à la fois).`, '',
+    '| accord ≥ | similarité ≥ | écart ≥ | bonne | moyenne | mauvaise | mauvaise carte | fausses (sans carte) |', '|---:|---:|---:|---:|---:|---:|---:|---:|',
+    `| **règle du site** | ${LIVE_RULE.share} / ${LIVE_RULE.minSim} | ${LIVE_RULE.minGap} | ${cells(LIVE_RULE)} |`,
+    ...[0.5, 0.625, 0.75, 0.875].flatMap((share) => [0.75, 0.8, 0.85].flatMap((minSim) => [0.05, 0.08, 0.1, 0.13, 0.16].map((minGap) => `| ${share} | ${minSim} | ${minGap} | ${cells({ share, minSim, minGap })} |`)))];
+  await mkdir(values.out, { recursive: true });
+  await writeFile(join(values.out, 'live.md'), lines.join('\n'));
+  console.log(lines.join('\n'));
+}
+
+async function work() {
+  const sharp = (await import('sharp')).default;
+  sharp.concurrency(1);
+  const { loadDeep } = await import('../site/lib/deep.js');
+  const { decode } = await import('./build-fingerprints.mjs');
+  const ort = await import(pathToFileURL(resolve(values.ort, 'dist/ort.wasm.min.mjs')).href);
+  ort.env.wasm.numThreads = 1; // comme sur le site (page non isolée)
+  const deep = await loadDeep('modele', { ortImpl: ort, fetchImpl: async (url) => new Response(await readFile(join(values.data, 'cardcorpus', url.split('/').at(-1).split('?')[0]))) });
+  const image = (f) => readFile(join(values.cache, f));
+  const W = LIVE_WIDTH, H = Math.round(LIVE_WIDTH / CARD_RATIO);
+
+  async function scene({ file, level, seed }) {
+    let s = seed % 2147483647;
+    const rnd = () => { s = (s * 16807) % 2147483647; return s / 2147483647; };
+    for (let i = 0; i < 5; i++) rnd();
+    const tiles = await Promise.all([0, 1, 2, 3].map(async (k) => ({
+      input: await sharp(await image(boxes[Math.floor(rnd() * boxes.length)])).resize(Math.ceil(W / 2), Math.ceil(H / 2), { fit: 'cover' }).png().toBuffer(),
+      left: (k % 2) * Math.floor(W / 2), top: Math.floor(k / 2) * Math.floor(H / 2),
+    })));
+    const back = await sharp(await sharp({ create: { width: W, height: H, channels: 3, background: '#777' } }).composite(tiles).png().toBuffer()).blur(1 + rnd() * 5).png().toBuffer();
+    const layers = [];
+    let ch = Math.round(H * 0.8);
+    if (file) {
+      ch = Math.round((H / LIVE_MARGIN) * (0.85 + rnd() * 0.25)); // cadre posé à peu près aux bords de la carte
+      const cw = Math.round(ch * CARD_RATIO);
+      const glare = `<svg xmlns="http://www.w3.org/2000/svg" width="${cw}" height="${ch}"><g transform="rotate(${-45 + rnd() * 20} ${cw / 2} ${ch / 2})">${['#f66', '#ff6', '#66f'].map((c, i) => `<rect x="${-cw}" y="${ch * (0.2 + i * 0.12 + rnd() * 0.1)}" width="${cw * 3}" height="${ch * 0.05}" fill="${c}" opacity="0.4"/>`).join('')}</g></svg>`;
+      const flat = await sharp(await image(file)).resize(cw, ch, { fit: 'fill' }).composite([{ input: Buffer.from(glare) }]).png().toBuffer();
+      const card = await sharp(flat).rotate((rnd() - 0.5) * 16, { background: { r: 0, g: 0, b: 0, alpha: 0 } }).png().toBuffer();
+      const m = await sharp(card).metadata();
+      const w = Math.min(W, m.width), h = Math.min(H, m.height);
+      const input = await sharp(card).extract({ left: (m.width - w) >> 1, top: (m.height - h) >> 1, width: w, height: h }).png().toBuffer();
+      const at = (size, len) => Math.max(0, Math.min(size - len, Math.round((size - len) / 2 + (rnd() - 0.5) * 0.2 * len))); // décalé de 10 % au plus
+      layers.push({ input, left: at(W, w), top: at(H, h) });
+    }
+    const [px, quality] = LEVELS[level];
+    const k = Math.min(1, px / ch);
+    const full = await sharp(back).composite(layers).png().toBuffer();
+    const small = await sharp(full).resize(Math.round(W * k), Math.round(H * k)).modulate({ brightness: 0.8 + rnd() * 0.35 }).blur(0.4 + rnd() * 0.4).jpeg({ quality }).toBuffer();
+    return decode(sharp, await sharp(small).resize(W, H, { fit: 'fill' }).png().toBuffer());
+  }
+
+  const rows = [];
+  for (const [i, job] of jobs.entries()) {
+    if (i % Number(values.shards) !== Number(values.shard)) continue;
+    const { rgba, width, height } = await scene(job);
+    const t0 = performance.now(), tops = [];
+    for (const pass of LIVE_PASSES) tops.push(...(await deep.embed(liveCards(rgba, width, height, pass))).map((v) => deep.index.nearest(v, { limit: 5 })));
+    rows.push({ level: job.level, id: job.id, vote: vote(tops), ms: (performance.now() - t0) / tops.length });
+  }
+  process.send(rows, () => process.exit(0));
+}

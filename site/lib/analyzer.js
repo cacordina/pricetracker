@@ -23,6 +23,7 @@ export function createAnalyzer(index, { deepBase = null } = {}) {
         return { ...lookPhoto(null, index, rgba, width, height, { rule: SCAN_RULE, accept: acceptMatch, poses: POSES, lookRect }), width, height };
       },
       deepReady: false,
+      async whenDeep() { return false; },
       async deep() { return { top: [], ran: false }; },
       reset() { search.reset(); },
       close() {},
@@ -38,9 +39,13 @@ export function createAnalyzer(index, { deepBase = null } = {}) {
   let next = 1;
   let bitmaps = false; // le worker sait lire des ImageBitmap (OffscreenCanvas)
   let deepReady = false; // second recours chargé dans le worker
+  let settleDeep;
+  const deepSettled = new Promise((resolve) => { settleDeep = resolve; }); // true : second recours chargé ; false : il ne viendra pas
+  if (!deepBase) settleDeep(false);
   const waiting = new Map();
   const fail = () => {
     fallback ??= inline();
+    settleDeep(false);
     worker.terminate();
     for (const [, { reject }] of waiting) reject(new Error('worker indisponible'));
     waiting.clear();
@@ -48,7 +53,8 @@ export function createAnalyzer(index, { deepBase = null } = {}) {
   worker.onerror = fail;
   worker.onmessage = ({ data }) => {
     if (data.type === 'ready') { bitmaps = data.bitmaps; return; }
-    if (data.type === 'deep-ready') { deepReady = true; return; }
+    if (data.type === 'deep-ready') { deepReady = true; settleDeep(true); return; }
+    if (data.type === 'deep-failed') { settleDeep(false); return; }
     const job = waiting.get(data.id);
     if (!job) return;
     waiting.delete(data.id);
@@ -84,6 +90,17 @@ export function createAnalyzer(index, { deepBase = null } = {}) {
       });
     },
     get deepReady() { return !fallback && deepReady; },
+    /** Attend la fin du chargement du second recours : true s'il est prêt, false s'il n'est pas disponible. */
+    whenDeep: () => deepSettled.then((ok) => ok && !fallback),
+    /** Live (voir live.js) : les cartes les plus proches de chaque découpage de `pass`, [[{ id, sim }]]. */
+    live(rgba, width, height, pass) {
+      if (fallback || !deepReady) return Promise.reject(new Error('modèle indisponible'));
+      const id = next++;
+      return new Promise((resolve, reject) => {
+        waiting.set(id, { resolve: (data) => resolve(data.tops), reject });
+        worker.postMessage({ type: 'live', id, buffer: rgba.buffer, width, height, pass }, [rgba.buffer]);
+      });
+    },
     /** Second recours sur la dernière image analysée : { top: [{ id, sim }], ran, ms }. */
     deep({ turn = 0, frame = false } = {}) {
       if (fallback || !deepReady) return Promise.resolve({ top: [], ran: false });

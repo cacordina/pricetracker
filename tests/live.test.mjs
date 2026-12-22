@@ -1,0 +1,52 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { vote, acceptVote, createLiveTracker, fitFrame, liveRects, liveCards, addSeen, LIVE_PASSES } from '../site/lib/live.js';
+import { CARD_RATIO } from '../site/lib/fingerprint.js';
+
+const top = (...ids) => ids.map((id, i) => ({ id, sim: 0.88 - (i ? 0.15 + i * 0.01 : 0) }));
+
+test('vote : la carte sur laquelle les découpages s’accordent', () => {
+  const v = vote([top(1, 2, 3, 4, 5), top(1, 6, 7, 8, 9), top(1, 2, 3, 4, 5), top(9, 1, 3, 4, 5)]);
+  assert.equal(v.id, 1);
+  assert.equal(v.share, 1); // le 4e la met en deuxième
+  assert.ok(acceptVote(v));
+});
+test('vote : des découpages en désaccord ne donnent rien', () => {
+  assert.ok(!acceptVote(vote([top(1, 2), top(3, 4), top(5, 6), top(7, 8)])));
+  assert.equal(vote([]), null);
+  assert.equal(vote([[]]), null);
+  assert.ok(!acceptVote(null));
+});
+test('vote : les rééditions presque à égalité sont proposées', () => {
+  const v = vote([[{ id: 1, sim: 0.9 }, { id: 2, sim: 0.89 }, { id: 3, sim: 0.7 }]]);
+  assert.deepEqual(v.others, [2]);
+});
+test('suivi : deux passages d’accord, une seule annonce par carte', () => {
+  const t = createLiveTracker();
+  const pass = (id) => Array.from({ length: 4 }, () => top(id, 90, 91, 92, 93));
+  assert.equal(t.push(pass(1)), null);
+  assert.equal(t.push(pass(1)).id, 1);
+  assert.equal(t.push(pass(1)), null);
+  assert.equal(t.push(pass(2)), null); // moitié-moitié : on attend
+  assert.equal(t.push(pass(2)).id, 2);
+  assert.equal(t.push(pass(1)), null);
+  assert.equal(t.push(pass(1)).id, 1); // remontrée après une autre
+});
+test('cadre : proportions d’une carte, toujours dans l’image', () => {
+  for (const [w, h] of [[1080, 2400], [2732, 2048]]) {
+    for (const f of [{ x: 0, y: 1, w: 0.4 }, { x: 0.5, y: 0.5, w: 3 }, { x: 0.9, y: 0.1, w: 0 }]) {
+      const r = fitFrame(f, w, h);
+      assert.ok(Math.abs((r.w * w) / (r.h * h) - CARD_RATIO) < 1e-6);
+      assert.ok(r.x - r.w / 2 >= -1e-9 && r.x + r.w / 2 <= 1 + 1e-9 && r.y - r.h / 2 >= -1e-9 && r.y + r.h / 2 <= 1 + 1e-9);
+    }
+  }
+});
+test('découpages : dans la partie envoyée, un par essai', () => {
+  for (const pass of LIVE_PASSES) {
+    for (const r of liveRects(pass)) assert.ok(r.x >= 0 && r.x + r.w <= 1 + 1e-9);
+    assert.equal(liveCards(new Uint8ClampedArray(63 * 88 * 4), 63, 88, pass).length, pass.length);
+  }
+});
+test('cartes vues : la dernière en tête, sans doublon', () => {
+  assert.deepEqual(addSeen([{ id: 1 }, { id: 2 }], { id: 2 }).map((e) => e.id), [2, 1]);
+});

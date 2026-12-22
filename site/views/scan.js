@@ -165,6 +165,7 @@ export async function render(root, { catalog, snapshot, store, param }) {
     </div>
     ${diag ? '<p class="muted" id="diag" style="font-size:12px"></p>' : ''}
     <div id="result"></div>
+    <p style="text-align:center"><a class="link" href="#/live">Carte vue dans un live ›</a></p>
     <p style="text-align:center"><label class="link" style="cursor:pointer">Choisir une photo<input type="file" id="file" accept="image/*" hidden></label></p>
     <p class="muted" style="text-align:center;font-size:12px">Second recours : modèle de reconnaissance <a href="https://github.com/cardcorpus/pokemon-card-scanner" target="_blank" rel="noopener">CardCorpus</a> (Apache 2.0, poids sous licence DINOv3). Built with DINOv3.</p>`;
 
