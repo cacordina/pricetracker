@@ -160,10 +160,16 @@ try {
   // Une seule application partagée (Chrome, qui montre la carte) : la bulle, posée sur la carte, n'est pas dans l'image et ne doit pas la masquer.
   step = 'une seule application';
   placeBubble({ x: bubble.x, y: Math.round(170 * dp) });
+  sh('pm grant com.android.chrome android.permission.POST_NOTIFICATIONS');
   sh('am set-debug-app --persistent com.android.chrome');
   execFileSync('adb', ['shell', 'cat > /data/local/tmp/chrome-command-line'], { input: '_ --disable-fre --no-first-run --no-default-browser-check' });
   sh('am start -n com.android.chrome/com.google.android.apps.chrome.Main -a android.intent.action.VIEW -d http://localhost:8080/live');
-  await until('la page dans Chrome', () => nodes().some((n) => /^Live de test$/.test(n.text)), 60000);
+  await until('la page dans Chrome', () => {
+    const all = nodes();
+    const no = all.find((n) => /^no thanks$/i.test(n.text)); // Chrome propose ses notifications
+    if (no) tapNode(no);
+    return !no && all.some((n) => /^Live de test$|localhost:8080\/live/.test(n.text));
+  }, 60000);
   adb('logcat', '-c');
   sh(`am start -n ${PKG}/.MainActivity`);
   tapNode(await until('le bouton « Lancer la bulle »', () => nodes().find((n) => /^lancer la bulle$/i.test(n.text)), 60000));
