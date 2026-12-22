@@ -49,6 +49,8 @@ public class LiveService extends Service {
     private static final String CHANNEL = "bulle";
     private static final String READY_TITLE = "carnet-bulle-prete"; // voir site/views/bubble.js
 
+    static final int BACKGROUND = Color.rgb(0x18, 0x1C, 0x3A);
+
     static volatile boolean running;
 
     private final Handler main = new Handler(Looper.getMainLooper());
@@ -89,6 +91,12 @@ public class LiveService extends Service {
         projection.registerCallback(new MediaProjection.Callback() {
             @Override
             public void onStop() { stopSelf(); }
+
+            /** Taille de ce qui est partagé : l'écran, ou la seule application choisie (Android 14). */
+            @Override
+            public void onCapturedContentResize(int width, int height) {
+                capture.post(() -> { if (screen != null) screen.resize(width, height); });
+            }
         }, main);
         Rect size = windows.getMaximumWindowMetrics().getBounds();
         int dpi = getResources().getConfiguration().densityDpi;
@@ -128,7 +136,7 @@ public class LiveService extends Service {
         LinearLayout row = new LinearLayout(context);
         row.setOrientation(LinearLayout.HORIZONTAL);
         GradientDrawable shape = new GradientDrawable();
-        shape.setColor(Color.rgb(0x18, 0x1C, 0x3A));
+        shape.setColor(BACKGROUND);
         shape.setCornerRadius(dp(12));
         shape.setStroke(dp(1), Color.rgb(0xF2, 0xC1, 0x4E));
         row.setBackground(shape);
