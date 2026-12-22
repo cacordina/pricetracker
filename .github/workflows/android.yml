@@ -62,7 +62,13 @@ jobs:
           sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
           tools="$ANDROID_HOME/cmdline-tools/latest/bin"
           image='system-images;android-35;google_apis;x86_64'
-          yes | "$tools/sdkmanager" --install "$image" emulator platform-tools > /dev/null
+          # téléchargements parfois corrompus : on recommence
+          for package in platform-tools emulator "$image"; do
+            for try in 1 2 3; do
+              (yes || true) | "$tools/sdkmanager" --install "$package" > /dev/null && break
+              [ "$try" -lt 3 ] && sleep 5
+            done
+          done
           echo no | "$tools/avdmanager" create avd -n test -k "$image" -d pixel_6
           echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
           nohup "$ANDROID_HOME/emulator/emulator" -avd test -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 4096 > "$RUNNER_TEMP/emulator.log" 2>&1 &
