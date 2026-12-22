@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Carnet Live</string>
+    <string name="start">Lancer la bulle</string>
+    <string name="stop">Arrêter la bulle</string>
+    <string name="overlay_title">Afficher la bulle par-dessus Whatnot</string>
+    <string name="overlay_help">Autorisez « Carnet Live » à s’afficher par-dessus les autres applications, puis revenez ici.\n\nSi le réglage est grisé : ouvrez les réglages de l’application, menu ⋮ en haut à droite, « Autoriser les paramètres restreints », puis recommencez.</string>
+    <string name="overlay_open">Autoriser</string>
+    <string name="app_settings">Réglages de l’app</string>
+    <string name="refused">Lecture de l’écran refusée : la bulle ne peut pas voir les cartes.</string>
+    <string name="open_whatnot">Bulle lancée : ouvrez votre live Whatnot.</string>
+    <string name="channel">Bulle active</string>
+    <string name="reading">Lit l’écran pour reconnaître les cartes. Rien n’est envoyé.</string>
+    <string name="close">Fermer la bulle</string>
+    <color name="icon_background">#0F1226</color>
+    <style name="Theme.Carnet" parent="android:Theme.DeviceDefault.NoActionBar" />
+</resources>

@@ -305,11 +305,25 @@ p .link, .muted .link { text-decoration: underline; text-underline-offset: 3px; 
 .live-stage video, .live-stage canvas { width: 100%; height: 100%; display: block; }
 .live-stage video[hidden], .live-stage canvas[hidden] { display: none; }
 .live-guide { position: absolute; border: 3px solid var(--gold); border-radius: 6px; box-shadow: 0 0 0 999px #0f122659; cursor: move; }
-.live-grip { position: absolute; right: -18px; bottom: -18px; width: 44px; height: 44px; cursor: nwse-resize; }
-.live-grip::after { content: ''; position: absolute; left: 14px; top: 14px; width: 16px; height: 16px; border-radius: 50%; background: var(--gold); }
+.live-grip { position: absolute; width: 44px; height: 44px; cursor: nwse-resize; }
+.live-grip.start { left: -12px; top: -12px; }
+.live-grip.end { right: -12px; bottom: -12px; }
+.live-grip::after { content: ''; position: absolute; width: 16px; height: 16px; border-radius: 50%; background: var(--gold); }
+.live-grip.start::after { left: 6px; top: 6px; }
+.live-grip.end::after { right: 6px; bottom: 6px; }
 .live-card { display: flex; gap: 14px; align-items: center; padding: 12px; margin-top: 10px; border-radius: 14px; background: var(--panel); border: 1px solid var(--line); color: var(--text); text-decoration: none; }
 .live-card img, .live-card .noimg { width: 92px; flex: none; border-radius: 6px; }
 .live-price { font: 700 30px var(--num); font-variant-numeric: tabular-nums; }
+
+/* Bulle de l'application Android (android/) : la carte reconnue, seule, dans une petite fenêtre par-dessus Whatnot. */
+body.in-bubble { padding: 0; background: var(--panel); overflow: hidden; }
+body.in-bubble > .top, body.in-bubble > .tabs, body.in-bubble > .banner { display: none; }
+body.in-bubble #view { padding: 0; margin: 0; max-width: none; }
+.bubble-card { display: flex; gap: 10px; align-items: center; height: 100vh; padding: 6px 10px; color: var(--text); overflow: hidden; }
+.bubble-card img, .bubble-card .noimg { height: calc(100vh - 12px); width: auto; aspect-ratio: 63 / 88; flex: none; border-radius: 4px; font-size: 9px; }
+.bubble-card .txt { min-width: 0; font-size: 13px; line-height: 1.25; }
+.bubble-card .txt > div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.bubble-card .live-price { font-size: 24px; line-height: 1.1; }
 
 /* uPlot */
 .uplot, .uplot * { font-family: var(--num); }

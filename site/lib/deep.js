@@ -6,6 +6,9 @@
 // (data/cardcorpus/), téléchargés à la première utilisation du scanner et gardés dans le cache du navigateur.
 // ONNX Runtime Web vient de jsDelivr, comme OpenCV.
 
+import { createDetector } from './detect.js';
+
+const DETECTOR = 'detector.onnx'; // cartes d'une image, par leurs coins (live)
 // 1.20.1 ne sait pas lire le modèle publié (« Could not find an implementation for ConvInteger ») : avant de changer de
 // version ou de compression, lancer scripts/check-model.mjs (fait aussi avant chaque publication du modèle).
 export const ORT_VERSION = '1.31.1';
@@ -192,15 +195,22 @@ export async function loadDeep(base, { fetchImpl = fetch, ortImpl = null } = {})
   const [model, ids, mean, pca, scale, rows] = await Promise.all([
     bytes('matcher-int8.onnx'), bytes('ids.u32'), bytes('pca-mean.f32'), bytes('pca-128.f32'), bytes('pca-scale.f32'), bytes('catalog-pca128.i8'),
   ]);
-  if (cache) await dropStale(cache, urls).catch(() => {});
+  if (cache) await dropStale(cache, [...urls, modelUrl(base, DETECTOR, spec)]).catch(() => {});
   const session = await ort.InferenceSession.create(new Uint8Array(model), { executionProviders: ['wasm'], graphOptimizationLevel: 'all' });
   const index = createDeepIndex({
     ids: new Uint32Array(ids), mean: new Float32Array(mean), pca: new Float32Array(pca), scale: new Float32Array(scale), rows: new Int8Array(rows),
   });
   const input = session.inputNames[0], output = session.outputNames[0];
+  let detector = null;
   return {
     spec,
     index,
+    /** Détecteur de cartes (detect.js), chargé au premier appel : seul le live s'en sert. */
+    detector() {
+      detector ??= bytes(DETECTOR).then((model) => createDetector(ort, model));
+      detector.catch(() => { detector = null; });
+      return detector;
+    },
     /** Vecteurs (normalisés) de une ou plusieurs cartes redressées [{ rgba, width, height }]. */
     async embed(cards) {
       const plane = 3 * IN_W * IN_W;

@@ -1,0 +1,29 @@
+plugins { id 'com.android.application' version '9.4.0' }
+
+// Aucune bibliothèque : seulement Android. La reconnaissance est celle du site, chargée dans la bulle.
+android {
+    namespace 'io.github.cacordina.carnet'
+    compileSdk 36
+    defaultConfig {
+        applicationId 'io.github.cacordina.carnet'
+        minSdk 30
+        targetSdk 36
+        versionCode Integer.parseInt(System.getenv('GITHUB_RUN_NUMBER') ?: '1')
+        // -Psite=http://localhost:8080 : version de test, sur un site servi par la machine (voir .github/workflows/android.yml)
+        def site = findProperty('site') ?: 'https://cacordina.github.io'
+        buildConfigField 'String', 'ORIGIN', "\"$site\""
+        manifestPlaceholders = [cleartext: site.startsWith('http:') as String]
+        versionName "1.${System.getenv('GITHUB_RUN_NUMBER') ?: '0'}"
+    }
+    buildFeatures { buildConfig true }
+    signingConfigs {
+        release {
+            storeFile file(System.getenv('KEYSTORE') ?: 'absent.jks')
+            storePassword System.getenv('KEYSTORE_PASSWORD')
+            keyAlias 'carnet'
+            keyPassword System.getenv('KEYSTORE_PASSWORD')
+        }
+    }
+    buildTypes { release { signingConfig signingConfigs.release } }
+    compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
+}

@@ -119,16 +119,16 @@ await check('toutes les AR : extensions repliables', async () => {
 await check('fiche carte', async () => { await go(`#/carte/${someCard.id}`); expect(await page.locator('.card-head .big, .card-head p').count() > 0, 'pas de prix'); });
 await check('collection', async () => { await go('#/collection'); expect(await page.locator('.grid .tile').count() === 3, 'les 3 cartes possédées'); });
 await check('envies', async () => { await go('#/envies'); expect(await page.locator('#view .row').count() === 1, 'l’envie'); });
-await check('live : capture d’écran affichée avec son cadre, déplacé au toucher', async () => {
+await check('live : capture d’écran affichée avec son cadre, réduit par le coin', async () => {
   await go('#/live');
   await page.setInputFiles('#file', join(siteDir, 'icons/icon-512.png'));
   await page.locator('#stage:not([hidden])').waitFor();
-  const centre = () => page.locator('#guide').boundingBox().then((b) => [b.x + b.width / 2, b.y + b.height / 2]);
-  const stage = await page.locator('#stage').boundingBox();
-  const target = [stage.x + stage.width * 0.7, stage.y + stage.height * 0.6];
-  await page.mouse.click(...target); await page.waitForTimeout(200);
-  const [x, y] = await centre();
-  expect(Math.hypot(x - target[0], y - target[1]) < 4, `cadre en ${[x, y]}, attendu en ${target}`);
+  const stage = await page.locator('#stage').boundingBox(), guide = () => page.locator('#guide').boundingBox();
+  expect((await guide()).width > stage.width * 0.95, 'le cadre ne couvre pas toute l’image');
+  await page.mouse.move(stage.x + stage.width - 4, stage.y + stage.height - 4); await page.mouse.down();
+  await page.mouse.move(stage.x + stage.width * 0.6, stage.y + stage.height * 0.5); await page.mouse.up();
+  const g = await guide();
+  expect(Math.abs(g.width / stage.width - 0.6) < 0.05 && Math.abs(g.height / stage.height - 0.5) < 0.05, `cadre de ${g.width} × ${g.height} dans ${stage.width} × ${stage.height}`);
   expect(await page.locator('.live-card').count() === 0, 'carte reconnue sur une image sans carte');
 });
 await check('connexion', async () => { await go('#/connexion'); });
