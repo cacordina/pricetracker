@@ -13,7 +13,7 @@ export const ORT_BASE = `https://cdn.jsdelivr.net/npm/onnxruntime-web@${ORT_VERS
 export const IN_W = 224, IN_H = 313; // carte redressée vue par le modèle ; il n'en garde que le carré central
 export const DEEP_W = IN_W, DEEP_H = IN_H;
 /** Acceptation d'un résultat du modèle : similarité de la meilleure carte, et écart avec la deuxième. */
-export const DEEP_RULE = { minSim: 0.8, minGap: 0.06 }; // mesure : 0,4 % de fausses reconnaissances sur 239 images sans carte
+export const DEEP_RULE = { minSim: 0.8, minGap: 0.06, gapRank: 1 }; // mesure : 0,4 % de fausses reconnaissances sur 239 images sans carte
 
 /** Image RGBA réduite (ou agrandie) en bilinéaire à w × h. */
 export function resizeRGBA(rgba, width, height, w, h) {
@@ -90,8 +90,8 @@ export function createDeepIndex({ ids, mean, pca, scale, rows }) {
 }
 
 /** Le modèle donne-t-il une carte sûre ? */
-export const acceptDeep = (top, { minSim, minGap } = DEEP_RULE) =>
-  !!top[0] && top[0].sim >= minSim && (!top[1] || top[0].sim - top[1].sim >= minGap);
+export const acceptDeep = (top, { minSim, minGap, gapRank = 1 } = DEEP_RULE) =>
+  !!top[0] && top[0].sim >= minSim && (!top[1] || top[0].sim - top[Math.min(gapRank, top.length - 1)].sim >= minGap);
 
 const openCache = async () => (typeof caches !== 'undefined' ? caches.open('scanner-models').catch(() => null) : null);
 

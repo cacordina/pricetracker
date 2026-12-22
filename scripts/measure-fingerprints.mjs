@@ -9,9 +9,9 @@ import { readFile, writeFile, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 import { scanHash, nearest, RECORD, SCAN_BYTES, SCAN_BITS, SCAN_MAX_DISTANCE, SCAN_MIN_GAP, SCAN_RULE } from '../site/lib/fingerprint.js';
-import { acceptMatch, lookFrame, createPoseSearch } from '../site/lib/scan.js';
+import { acceptMatch, lookFrame, lookRect, createPoseSearch, POSES } from '../site/lib/scan.js';
 import { decode } from './build-fingerprints.mjs';
-import { lookAny } from '../site/lib/contour.js';
+import { lookAny, lookPhoto } from '../site/lib/contour.js';
 import { createRequire } from 'node:module';
 import { degradations } from './lib/degrade.mjs';
 
@@ -409,6 +409,41 @@ if (cv) {
     `| découpe | ${sitNames.join(' | ')} | moyenne | fausses | ms/image |`, `|---|${sitNames.map(() => '---:').join('|')}|---:|---:|---:|`,
     ...resRows.map((r) => `| ${r.name} | ${sitNames.map((n) => pct(mean2(r.bySit[n]))).join(' | ')} | ${pct(mean2(Object.values(r.bySit).flat()))} | ${pct(r.fp)} | ${r.ms.toFixed(1)} |`), '');
   console.log(`pleine résolution : ${((Date.now() - t0) / 1000).toFixed(0)} s`);
+}
+// ---------- Photos choisies ----------
+// Photo entière (3 × 4, la carte n'importe où, de 35 à 75 % de la largeur) : supposée cadrée sur la carte, ou contour cherché.
+if (cv) {
+  const PW = 600, PH = 800;
+  const opts = { rule: RULE, accept: acceptMatch, poses: POSES, lookRect };
+  const photoOf = async (buf) => {
+    const back = await (await texture(2)).resize(PW, PH, { fit: 'cover' }).png().toBuffer();
+    const layers = [];
+    if (buf) {
+      const w = Math.round(PW * (0.35 + rnd() * 0.4));
+      const card = await sharp(await sharp(buf).resize(w, Math.round(w * 88 / 63), { fit: 'fill' }).png().toBuffer()).rotate((rnd() - 0.5) * 20, { background: { r: 0, g: 0, b: 0, alpha: 0 } }).resize(PW, PH, { fit: 'inside', withoutEnlargement: true }).png().toBuffer();
+      const m = await sharp(card).metadata();
+      layers.push({ input: card, left: Math.floor(rnd() * (PW - m.width + 1)), top: Math.floor(rnd() * (PH - m.height + 1)) });
+    }
+    return raw(sharp(await sharp(back).composite(layers).blur(0.5 + rnd()).jpeg({ quality: 70 }).toBuffer()));
+  };
+  const seenBy = { frame: 0, contour: 0 }, falseBy = { frame: 0, contour: 0 };
+  const picks = sample.slice(0, 300);
+  for (const r of picks) {
+    const f = await photoOf(await readFile(join(values.cache, fileOf(r.id))));
+    for (const [k, c] of [['frame', null], ['contour', cv]]) {
+      const { top } = lookPhoto(c, index, f.rgba, f.width, f.height, opts);
+      if (acceptMatch(top, RULE) && top.slice(0, 3).some((x) => x.id === r.id)) seenBy[k]++;
+    }
+  }
+  const empty = 150;
+  for (let k = 0; k < empty; k++) {
+    const f = await photoOf(null);
+    for (const [m, c] of [['frame', null], ['contour', cv]]) if (acceptMatch(lookPhoto(c, index, f.rgba, f.width, f.height, opts).top, RULE)) falseBy[m]++;
+  }
+  lines.push('## Photos choisies', '', `${picks.length} photos d'une carte placée n'importe où, ${empty} photos sans carte.`, '',
+    '| méthode | reconnues | fausses |', '|---|---:|---:|',
+    `| photo supposée cadrée (avant) | ${pct(seenBy.frame / picks.length)} | ${pct(falseBy.frame / empty)} |`,
+    `| contour | ${pct(seenBy.contour / picks.length)} | ${pct(falseBy.contour / empty)} |`, '');
 }
 await writeFile(join(values.out, 'measure.md'), lines.join('\n'));
 console.log(lines.join('\n'));

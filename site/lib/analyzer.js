@@ -1,7 +1,8 @@
 // Analyse des images de l'aperçu : dans un worker quand le navigateur le permet (modules dans les workers), sinon sur le
 // fil principal, avec le même code (createPoseSearch). `look(rgba, width, height)` → { hash, top, pose, glare, ms }.
-import { createPoseSearch, GUIDE } from './scan.js';
-import { cropRGBA, glareShare } from './fingerprint.js';
+import { createPoseSearch, acceptMatch, lookRect, GUIDE, POSES } from './scan.js';
+import { cropRGBA, glareShare, SCAN_RULE } from './fingerprint.js';
+import { lookPhoto } from './contour.js';
 
 /**
  * `deepBase` : adresse (absolue) du dossier du second recours (deep.js), chargé en arrière-plan dans le worker ; rien sans.
@@ -17,6 +18,9 @@ export function createAnalyzer(index, { deepBase = null } = {}) {
         const look = search.look(index, rgba, width, height);
         const guide = cropRGBA(rgba, width, height, GUIDE);
         return { ...look, glare: glareShare(guide.rgba, guide.width, guide.height), ms: performance.now() - t0 };
+      },
+      async photo(rgba, width, height) {
+        return { ...lookPhoto(null, index, rgba, width, height, { rule: SCAN_RULE, accept: acceptMatch, poses: POSES, lookRect }), width, height };
       },
       deepReady: false,
       async deep() { return { top: [], ran: false }; },
@@ -68,6 +72,15 @@ export function createAnalyzer(index, { deepBase = null } = {}) {
       return new Promise((resolve, reject) => {
         waiting.set(id, { resolve, reject });
         worker.postMessage({ type: 'frame', id, buffer: rgba.buffer, width, height }, [rgba.buffer]);
+      });
+    },
+    /** Photo entière : la carte y est cherchée par son contour, où qu'elle soit (voir lookPhoto dans contour.js). */
+    photo(rgba, width, height) {
+      if (fallback) return fallback.photo(rgba, width, height);
+      const id = next++;
+      return new Promise((resolve, reject) => {
+        waiting.set(id, { resolve, reject });
+        worker.postMessage({ type: 'photo', id, buffer: rgba.buffer, width, height }, [rgba.buffer]);
       });
     },
     get deepReady() { return !fallback && deepReady; },

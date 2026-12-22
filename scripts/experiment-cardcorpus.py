@@ -194,6 +194,27 @@ for name, (score, _) in STORES.items():
         lines.append(f"| {t} | {m} | " + " | ".join(f"{c * 100:.1f} %" for c in cells) + f" | {mean_ * 100:.1f} % | {fp * 100:.1f} % |")
     lines.append("")
 
+# Écart mesuré avec la 2e, la 3e ou la 5e : les rééditions d'une même illustration sont presque à égalité et bloquent la 2e.
+# La bonne carte est comptée parmi les 3 proposées, comme pour l'empreinte (le numéro départage ensuite les rééditions).
+score = STORES["ACP 128, 8 bits"][0]
+_, neg_s = topk(score(neg_q), 5)
+lines += ["## Second recours, rang de l'écart (ACP 128)", "",
+          "| similarité >= | écart >= | avec la | " + " | ".join(s["name"] for s in hashes["situations"]) + " | moyenne | mauvaise carte | fausses (sans carte) |",
+          "|---:|---:|---:|" + "---:|" * (len(hashes["situations"]) + 3)]
+tops = [topk(score(p[2]), 5) for p in per]
+for rank in [1, 2, 4]:
+    for t in [0.75, 0.8, 0.85]:
+        for m in [0.06, 0.1, 0.15, 0.2]:
+            ok = lambda s: (s[:, 0] >= t) & (s[:, 0] - s[:, rank] >= m)
+            cells, wrong = [], []
+            for (sit, want, q, acc, right), (idx, s) in zip(per, tops):
+                in3 = (ids[idx[:, :3]] == want[:, None]).any(1)
+                cells.append(((acc & right) | (~acc & ok(s) & in3)).mean())
+                wrong.append((~acc & ok(s) & ~in3).mean())
+            lines.append(f"| {t} | {m} | {rank + 1}e | " + " | ".join(f"{c * 100:.1f} %" for c in cells)
+                         + f" | {np.mean(cells) * 100:.1f} % | {np.mean(wrong) * 100:.2f} % | {(neg_hash | ok(neg_s)).mean() * 100:.1f} % |")
+lines.append("")
+
 # durée d'une image seule, processeur du serveur, 1 fil (proche d'un cœur de téléphone récent, en plus rapide)
 so1 = ort.SessionOptions(); so1.intra_op_num_threads = 1
 s1 = ort.InferenceSession(str(int8), so1, providers=["CPUExecutionProvider"])

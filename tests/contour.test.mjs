@@ -2,8 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { encodeIndex, scanHash, rotateQuarter } from '../site/lib/fingerprint.js';
-import { findCard, lookCard, lookAny, poseFromCorners } from '../site/lib/contour.js';
-import { createPoseSearch, acceptMatch, lookFrame } from '../site/lib/scan.js';
+import { findCard, lookCard, lookAny, lookPhoto, poseFromCorners, cardCorners } from '../site/lib/contour.js';
+import { createPoseSearch, acceptMatch, lookFrame, lookRect, POSES } from '../site/lib/scan.js';
 
 // OpenCV n'est pas une dépendance du dépôt (le site le charge depuis un CDN) : ces tests ne tournent que s'il est installé
 // (npm install --no-save @techstark/opencv-js@4.10.0-release.1).
@@ -104,4 +104,19 @@ test('contour : carte dans une pochette, c’est la carte qui est redressée', {
   assert.ok(r, 'carte trouvée');
   assert.equal(r.top[0].id, 42);
   assert.ok(r.top[0].distance <= 20, `distance ${r.top[0].distance}`);
+});
+
+test('cardCorners : coins remis dans le sens de la carte', () => {
+  const q = ['hg', 'hd', 'bd', 'bg']; // dans l'image
+  assert.deepEqual(cardCorners(q, { turn: 0 }), q);
+  assert.deepEqual(cardCorners(q, { turn: 2 }), ['bd', 'bg', 'hg', 'hd']);
+  assert.deepEqual(cardCorners(q, { turn: 1 }), ['bg', 'hg', 'hd', 'bd']); // couchée, haut à gauche : comme warpCard
+});
+test('lookPhoto : carte petite et loin du centre d’une photo', { skip }, () => {
+  const f = scene(cards[41], { scale: 0.4, dx: 100 });
+  const opts = { rule: { maxDistance: 70, minGap: 12 }, accept: acceptMatch, poses: POSES, lookRect };
+  const r = lookPhoto(cv, index, f, W, H, opts);
+  assert.equal(r.top[0].id, 42);
+  assert.ok(r.contour);
+  assert.ok(!acceptMatch(lookPhoto(null, index, f, W, H, opts).top, opts.rule), 'pas reconnue sans le contour');
 });
