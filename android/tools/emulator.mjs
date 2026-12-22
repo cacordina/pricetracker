@@ -100,7 +100,12 @@ try {
   tapNode(button);
   await sleep(3000);
   await shot('1-accord');
-  tapNode(await until('l’accord de partage', () => nodes().find((n) => /^(start( now)?|share screen|next)$/i.test(n.text)), 60000));
+  tapNode(await until('l’accord de partage', () => {
+    const all = nodes();
+    const again = all.find((n) => /^lancer la bulle$/i.test(n.text)); // toucher perdu pendant l'ouverture, sur une machine lente
+    if (again) tapNode(again);
+    return all.find((n) => /^(start( now)?|share screen|next)$/i.test(n.text));
+  }, 60000));
   await until('le service', running, 20000);
   sh(`am start -n ${PKG}/.MainActivity`);
 
