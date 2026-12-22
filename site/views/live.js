@@ -8,10 +8,8 @@ import { DATA_URL } from '../config.js';
 import { displayName, priceOf } from '../lib/model.js';
 import { formatEuro } from '../lib/format.js';
 import { cardImg, cardRow, esc, loadMine, loadPrefs, savePrefs, mineTags, rarityTag } from '../lib/ui.js';
-import { LIVE_PASSES, LIVE_GRID, LIVE_MARGIN, LIVE_WIDTH, fitFrame, createLiveTracker, addSeen, sketch, sameImage } from '../lib/live.js';
+import { LIVE_PASSES, LIVE_GRID, LIVE_MARGIN, LIVE_WIDTH, fitFrame, createLiveTracker, SEEN_KEY, addSeen, followLive } from '../lib/live.js';
 
-const PAUSE_MS = 150; // entre deux passages
-const SEEN_KEY = 'carnet:live'; // cartes vues, gardées sur l'appareil
 const canShare = () => !!navigator.mediaDevices?.getDisplayMedia;
 
 export async function render(root, { catalog, snapshot, store }) {
@@ -169,25 +167,7 @@ export async function render(root, { catalog, snapshot, store }) {
         return;
       }
       say('Le live est suivi : le cadre doit entourer les cartes montrées.');
-      let pass = 0;
-      let last = null; // image du dernier passage, réduite
-      let same = 0; // passages de suite sur une même image : après les deux moitiés, rien de neuf à en tirer
-      while (current()) {
-        if (video.readyState >= 2 && !drag && !document.hidden) {
-          const part = grab();
-          const seenNow = sketch(part.rgba, part.width, part.height);
-          same = last && sameImage(last, seenNow) ? same + 1 : 0;
-          if (same < LIVE_PASSES.length) {
-            last = seenNow;
-            const result = await look(part, pass);
-            if (!current()) return;
-            pass = (pass + 1) % LIVE_PASSES.length;
-            const hit = tracker.push(result);
-            if (hit) show(hit);
-          }
-        }
-        await new Promise((resolve) => setTimeout(resolve, PAUSE_MS));
-      }
+      await followLive({ grab: () => (video.readyState >= 2 && !drag && !document.hidden ? grab() : null), look, tracker, current, onHit: show });
     } catch (err) {
       console.warn('Live :', err);
       if (current()) say(`Analyse impossible : ${err.message}`);

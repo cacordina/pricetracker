@@ -17,6 +17,7 @@ const ROUTES = {
   recherche: () => import('./views/search.js'),
   scan: () => import('./views/scan.js'),
   live: () => import('./views/live.js'),
+  bulle: () => import('./views/bubble.js'),
   carte: () => import('./views/card.js'),
   extensions: () => import('./views/sets.js'),
   extension: () => import('./views/set.js'),
@@ -89,7 +90,7 @@ window.addEventListener('online', () => { refreshOffline(); refreshWishDot(store
 window.addEventListener('offline', refreshOffline);
 window.addEventListener('wishes-changed', () => refreshWishDot(store));
 // Thème changé (réglage ou appareil) : l'écran est redessiné pour les courbes, sauf le scanner et le live (image en cours).
-window.addEventListener('theme-changed', () => { if (!/^#\/(scan|live)/.test(location.hash)) render(); });
+window.addEventListener('theme-changed', () => { if (!/^#\/(scan|live|bulle)/.test(location.hash)) render(); });
 applyTheme();
 store.onAuthChange(() => { render(); refreshWishDot(store); });
 render();

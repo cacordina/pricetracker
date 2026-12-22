@@ -144,6 +144,35 @@ export function sketch(rgba, width, height, cols = 16, rows = 22) {
 /** Deux images identiques à la compression près (écart moyen de moins de 2 niveaux sur 255). */
 export const sameImage = (a, b) => a.reduce((t, v, i) => t + Math.abs(v - b[i]), 0) / a.length < 2;
 
+/**
+ * Suit un live jusqu'à ce que `current()` soit faux : `grab()` donne la partie à analyser ({ rgba, width, height }, ou null
+ * s'il n'y en a pas pour l'instant), `look(part, pass)` l'analyse ({ tops, prints }), `onHit` reçoit chaque carte reconnue. Une
+ * image déjà vue par tous les passages n'est pas réanalysée.
+ */
+export async function followLive({ grab, look, tracker, current, onHit, pauseMs = 150 }) {
+  let pass = 0;
+  let last = null; // image du dernier passage, réduite
+  let same = 0;
+  while (current()) {
+    const part = await grab();
+    if (!current()) return;
+    if (part) {
+      const small = sketch(part.rgba, part.width, part.height);
+      same = last && sameImage(last, small) ? same + 1 : 0;
+      if (same < LIVE_PASSES.length) {
+        last = small;
+        const result = await look(part, pass);
+        if (!current()) return;
+        pass = (pass + 1) % LIVE_PASSES.length;
+        const hit = tracker.push(result);
+        if (hit) onHit(hit);
+      }
+    }
+    await new Promise((resolve) => setTimeout(resolve, pauseMs));
+  }
+}
+
+export const SEEN_KEY = 'carnet:live'; // cartes vues, gardées sur l'appareil
 /** Cartes vues pendant le live, la dernière en tête, sans doublon ; `limit` au plus. */
 export function addSeen(seen, entry, limit = 50) {
   return [entry, ...seen.filter((e) => e.id !== entry.id)].slice(0, limit);

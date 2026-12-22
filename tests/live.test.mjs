@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { vote, acceptVote, createLiveTracker, fitFrame, liveRects, liveCards, addSeen, sketch, sameImage, LIVE_PASSES, LIVE_GRID } from '../site/lib/live.js';
+import { vote, acceptVote, createLiveTracker, fitFrame, liveRects, liveCards, addSeen, sketch, sameImage, followLive, LIVE_PASSES, LIVE_GRID } from '../site/lib/live.js';
 import { CARD_RATIO } from '../site/lib/fingerprint.js';
 
 const prints = (id, n) => Array.from({ length: n }, () => ({ id, distance: 70 }));
@@ -59,4 +59,15 @@ test('découpages : dans la partie envoyée, un par essai', () => {
 });
 test('cartes vues : la dernière en tête, sans doublon', () => {
   assert.deepEqual(addSeen([{ id: 1 }, { id: 2 }], { id: 2 }).map((e) => e.id), [2, 1]);
+});
+test('suivre un live : images absentes ignorées, image inchangée analysée une fois par passage', async () => {
+  const img = (v) => ({ rgba: new Uint8ClampedArray(64 * 88 * 4).fill(v), width: 64, height: 88 });
+  const frames = [null, img(100), img(100), img(100), img(100), img(200)];
+  const looked = [], hits = [];
+  await followLive({
+    pauseMs: 0, tracker: createLiveTracker(), current: () => frames.length > 0, grab: () => frames.shift(), onHit: (h) => hits.push(h.id),
+    look: async (part, pass) => { looked.push([part.rgba[0], pass]); return { tops: Array.from({ length: 4 }, () => top(5, 90, 91, 92, 93)), prints: prints(5, 3) }; },
+  });
+  assert.deepEqual(looked, [[100, 0], [100, 1]]); // la dernière image : `current` est déjà faux
+  assert.deepEqual(hits, [5]);
 });

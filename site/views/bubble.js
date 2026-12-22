@@ -1,0 +1,99 @@
+// Bulle de l'application Android (android/) : la même reconnaissance que l'écran Live, mais l'image de l'écran et le cadre
+// viennent de l'application. Elle ouvre cette page dans une petite fenêtre par-dessus Whatnot. Hors de l'application, la page ne
+// reçoit rien.
+// Échanges, par un port que l'application n'envoie qu'à ce site :
+//   → { t: 'frame', margin, width }   ← { t: 'frame', jpeg } (base64 ; null : rien à analyser, cadre en cours de réglage…)
+//   → { t: 'open', id }               ouvre la fiche dans l'application
+import { acquireAnalyzer } from '../lib/analyzer.js';
+import { loadFingerprints } from '../lib/data.js';
+import { DATA_URL } from '../config.js';
+import { displayName, priceOf } from '../lib/model.js';
+import { formatEuro } from '../lib/format.js';
+import { cardImg, esc, loadMine, loadPrefs, savePrefs } from '../lib/ui.js';
+import { LIVE_PASSES, LIVE_GRID, LIVE_MARGIN, LIVE_WIDTH, SEEN_KEY, createLiveTracker, followLive, addSeen } from '../lib/live.js';
+
+const PAUSE_MS = 300; // entre deux passages : ménage la batterie
+const REPLY_MS = 5000; // sans réponse de l'application depuis ce temps, on redemande
+const READY_TITLE = 'carnet-bulle-prete'; // l'application attend ce titre pour envoyer le port
+
+let port = null;
+let answer = null; // attend la prochaine image
+let stop = () => {}; // arrête la bulle précédente : l'écran est redessiné quand la session change
+
+/** Le port de l'application, qui l'envoie une fois par page. */
+const connected = new Promise((resolve) => {
+  window.addEventListener('message', function onPort(event) {
+    if (event.data !== 'carnet' || !event.ports[0]) return;
+    window.removeEventListener('message', onPort);
+    [port] = event.ports;
+    port.onmessage = ({ data }) => {
+      const message = JSON.parse(data);
+      if (message.t === 'frame') { answer?.(message.jpeg); answer = null; }
+    };
+    resolve();
+  });
+});
+
+export async function render(root, { catalog, snapshot, store }) {
+  document.body.classList.add('in-bubble');
+  root.innerHTML = '<div class="bubble-card" id="card"><div class="txt" id="text">Chargement…</div></div>';
+  const box = root.querySelector('#card');
+  const say = (text) => { const el = root.querySelector('#text'); if (el) el.textContent = text; };
+  stop();
+  let alive = true;
+  stop = () => { alive = false; };
+  let shown = null; // carte affichée
+  window.addEventListener('hashchange', () => { stop(); document.body.classList.remove('in-bubble'); }, { once: true });
+
+  const mine = await loadMine(store);
+  function show({ id }) {
+    const card = catalog.byId.get(id);
+    if (!card) return;
+    if (id !== shown) console.info(`Bulle : ${card.s} ${card.n}, ${id}`); // lu par le test de l'application
+    shown = id;
+    const qty = mine?.owned.get(id) ?? 0;
+    const own = !mine ? '<span class="muted">Collection : connectez-vous dans l’application</span>'
+      : qty ? `<b class="up">Vous l’avez${qty > 1 ? ` ×${qty}` : ''}</b>` : '<b>Vous ne l’avez pas</b>';
+    box.innerHTML = `${cardImg(card, catalog.sets)}<div class="txt"><div><b>${esc(displayName(card))}</b></div>
+      <div class="muted">${esc(card.s)} ${esc(card.n)}</div><div class="live-price">${formatEuro(priceOf(snapshot.cards[id]))}</div><div>${own}</div></div>`;
+    const seen = addSeen(loadPrefs(SEEN_KEY, { ids: [] }).ids.map((x) => ({ id: x })), { id });
+    savePrefs(SEEN_KEY, { ids: seen.map((e) => e.id) }); // retrouvées dans l'écran Live de l'application
+  }
+  box.addEventListener('click', () => { if (shown) port?.postMessage(JSON.stringify({ t: 'open', id: shown })); });
+
+  let canvas = null;
+  /** La partie de l'écran à analyser, demandée à l'application. */
+  async function grab() {
+    const jpeg = await new Promise((resolve) => {
+      answer = resolve;
+      setTimeout(() => { if (answer === resolve) { answer = null; resolve(null); } }, REPLY_MS);
+      port.postMessage(JSON.stringify({ t: 'frame', margin: LIVE_MARGIN, width: LIVE_WIDTH }));
+    });
+    if (!jpeg) return null;
+    const bytes = Uint8Array.from(atob(jpeg), (c) => c.charCodeAt(0));
+    const image = await createImageBitmap(new Blob([bytes], { type: 'image/jpeg' }));
+    canvas ??= document.createElement('canvas');
+    canvas.width = image.width;
+    canvas.height = image.height;
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    ctx.drawImage(image, 0, 0);
+    image.close();
+    return { rgba: ctx.getImageData(0, 0, canvas.width, canvas.height).data, width: canvas.width, height: canvas.height };
+  }
+
+  async function start() {
+    const index = await loadFingerprints();
+    if (!index) throw new Error('empreintes indisponibles');
+    const analyzer = acquireAnalyzer(index, { deepBase: new URL(`${DATA_URL}/cardcorpus`, location.href).href });
+    say('Chargement de la reconnaissance…');
+    if (!await analyzer.whenDeep()) throw new Error('modèle indisponible');
+    await connected;
+    say('J’attends une carte dans le cadre…');
+    await followLive({
+      grab, tracker: createLiveTracker(), current: () => alive, onHit: show, pauseMs: PAUSE_MS,
+      look: (part, pass) => analyzer.live(part.rgba.slice(), part.width, part.height, LIVE_PASSES[pass], LIVE_GRID[pass]),
+    });
+  }
+  start().catch((err) => { console.warn('Bulle :', err); say(`Reconnaissance impossible : ${err.message}`); });
+  document.title = READY_TITLE;
+}
