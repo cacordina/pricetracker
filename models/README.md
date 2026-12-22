@@ -1,0 +1,1 @@
+`detector.onnx` : détecteur de cartes QuadDet de [CardCorpus](https://huggingface.co/cardcorpus/pokemon-card-scanner) (Apache 2.0, révision `93fc9c6a`), converti pour le navigateur par `scripts/export-detector.py` (poids inchangés). Publié avec le modèle du scanner par `scripts/assemble-site.mjs`.

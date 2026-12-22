@@ -1,132 +1,139 @@
-// Cartes montrées dans un live (Whatnot…) : l'écran partagé, ou une capture d'écran. La carte y est petite, tenue à la main,
-// abîmée par la compression : son contour n'est presque jamais trouvé, et chercher partout dans l'image donne de fausses
-// cartes. L'utilisateur pose donc un cadre là où le vendeur montre ses cartes ; le modèle de deep.js regarde plusieurs
-// découpages autour de ce cadre, qui doivent s'accorder. Fonctions pures, testées avec node --test ; mesure :
-// scripts/measure-live.mjs.
-import { CARD_RATIO, cropRGBA, tiltRGBA, scanHash, nearest } from './fingerprint.js';
+// Cartes montrées dans un live (Whatnot…) : l'écran partagé, ou une capture d'écran. La carte y est tenue à la main, de travers,
+// en partie cachée par les doigts ou l'interface, abîmée par la compression, et elle bouge. Le détecteur (detect.js) la trouve
+// par ses quatre coins ; redressée de plusieurs façons, elle est comparée au catalogue par l'empreinte, puis chaque carte
+// proche essaie de s'ajuster au mieux : la bonne « colle » nettement mieux que les autres. En cas de doute, le modèle de
+// deep.js donne un second avis. Mesure : scripts/measure-live.mjs.
+import { hamming, nearest, scanHash, RECORD, SCAN_BYTES } from './fingerprint.js';
+import { quadArea, quadVariants, uprightQuad, warpQuad } from './detect.js';
 
-/**
- * Découpages essayés : taille par rapport au cadre et inclinaison (degrés), en deux passages de quatre. Plutôt plus petits que
- * le cadre : le modèle reconnaît une carte dont il ne voit que 65 à 100 %, bien moins une carte entourée de décor, et un cadre
- * trop grand est l'erreur la plus fréquente.
- */
-export const LIVE_PASSES = [
-  [{ size: 0.6, tilt: 0 }, { size: 0.75, tilt: 5 }, { size: 0.9, tilt: -5 }, { size: 1.05, tilt: 0 }],
-  [{ size: 0.5, tilt: 5 }, { size: 0.7, tilt: -5 }, { size: 0.85, tilt: 0 }, { size: 0.95, tilt: 5 }],
-];
-/** Partie de l'image envoyée à l'analyse : le cadre, élargi d'autant (contient tous les découpages). */
-export const LIVE_MARGIN = 1.3;
-export const LIVE_WIDTH = 460; // largeur de cette partie, une fois réduite
+/** Grand côté de l'image donnée au détecteur, un passage sur deux : il voit mieux les grandes cartes à 640, les petites à 960. */
+export const LIVE_SIDES = [640, 960];
+export const LIVE_WIDTH = 1400; // grand côté de l'image envoyée à l'analyse
+const MIN_SIZE = 0.12; // une carte montrée occupe au moins cette part du petit côté de l'image
+const LOOK_AT = 2; // cartes examinées par image, les plus grandes d'abord
+const WARP_W = 96, WARP_H = 134; // carte redressée pour l'empreinte
 
-/**
- * Acceptation : la carte que le modèle met le plus souvent en tête doit aussi être désignée par l'empreinte, sur `prints`
- * découpages au moins, et par une part `share` de ceux du modèle. Deux avis indépendants : sans carte à l'écran, ils ne
- * tombent presque jamais sur la même. Mesure (100 cartes × 4 situations, une image sur deux avec une interface par-dessus,
- * 240 scènes sans carte) : 72 % reconnues sur une vidéo nette, 35 % sur une vidéo moyenne, aucune fausse sans carte ; le modèle
- * seul, réglé pour ne pas se tromper, en reconnaissait 34 % et 9 %.
- * LIVE_FAST : dès un seul passage (68 % et 28 %, aucune fausse sans carte).
- */
-export const LIVE_RULE = { share: 0.25, prints: 3 };
-export const LIVE_FAST = { share: 0.5, prints: 3 };
-
-/** Découpages d'un passage, en fractions de la partie envoyée (voir LIVE_MARGIN). */
-export const liveRects = (pass) => pass.map(({ size, tilt }) => {
-  const s = size / LIVE_MARGIN;
-  return { x: (1 - s) / 2, y: (1 - s) / 2, w: s, h: s, tilt };
-});
-
-/** Les découpages d'une image (la partie envoyée), prêts pour le modèle. */
-export function liveCards(rgba, width, height, pass) {
-  return liveRects(pass).map(({ tilt, ...rect }) => {
-    const c = cropRGBA(rgba, width, height, rect);
-    return tilt ? tiltRGBA(c.rgba, c.width, c.height, tilt) : c;
-  });
-}
-
-/**
- * Découpages pour l'empreinte, en deux passages comme LIVE_PASSES. L'empreinte ne reconnaît la carte que découpée à ses bords,
- * mais ne coûte qu'environ 1 ms : on en essaie beaucoup.
- */
-export const LIVE_GRID = [0, 1].map((pass) => {
-  const list = [];
-  let k = 0;
-  for (const size of [0.7, 0.8, 0.9, 1, 1.12, 1.25]) for (const tilt of [0, 4, -4]) for (const dx of [-0.06, 0, 0.06]) for (const dy of [-0.05, 0, 0.05]) if (k++ % 2 === pass) list.push({ size, tilt, dx, dy });
-  return list;
-});
-
-/** La carte la plus proche d'après l'empreinte, pour chaque découpage : [{ id, distance }]. */
-export function livePrints(index, rgba, width, height, grid) {
-  const tilted = new Map(); // l'image entière est inclinée une fois par angle
-  return grid.map(({ size, tilt, dx, dy }) => {
-    if (!tilted.has(tilt)) tilted.set(tilt, tilt ? tiltRGBA(rgba, width, height, tilt) : { rgba, width, height });
-    const img = tilted.get(tilt), s = size / LIVE_MARGIN;
-    const inside = (v) => Math.max(0, Math.min(1 - s, v));
-    const c = cropRGBA(img.rgba, img.width, img.height, { x: inside((1 - s) / 2 + dx), y: inside((1 - s) / 2 + dy), w: s, h: s });
-    const [first] = nearest(index, scanHash(c.rgba, c.width, c.height), { limit: 1 });
-    return { id: first.id, distance: first.distance };
-  });
-}
-
-/**
- * Cadre { x, y, w } (centre et largeur, en fractions de l'image) gardé dans une image width × height : { x, y, w, h } avec
- * h en fraction de la hauteur, aux proportions d'une carte.
- */
-export function fitFrame({ x, y, w }, width, height) {
-  const ratio = width / height / CARD_RATIO; // hauteur (fraction) d'un cadre de largeur 1
-  const fw = Math.min(Math.max(w, 0.06), 1, 1 / ratio);
-  const fh = fw * ratio;
-  const inside = (v, size) => Math.min(1 - size / 2, Math.max(size / 2, v));
-  return { x: inside(x, fw), y: inside(y, fh), w: fw, h: fh };
-}
-
-/**
- * Vote des découpages : `tops`, les cartes les plus proches de chacun ([{ id, sim }], la plus proche d'abord). La carte le plus
- * souvent en tête, avec la part des découpages qui l'ont parmi leurs trois premières (une réédition de la même illustration
- * peut passer devant). `prints` (facultatif) : ce
- * que l'empreinte met en tête sur sa grille (voir livePrints). Renvoie { id, others, share, sim, gap, prints } ou null, `prints` :
- * nombre de découpages où l'empreinte désigne la même carte.
- */
-export function vote(tops, prints = []) {
-  const firsts = new Map();
-  for (const top of tops) {
-    if (!top[0]) continue;
-    const f = firsts.get(top[0].id) ?? { count: 0, sim: 0, top };
-    f.count += 1;
-    f.sim += top[0].sim;
-    if (top[0].sim > f.top[0].sim) f.top = top;
-    firsts.set(top[0].id, f);
+const OFFSETS = new WeakMap();
+/** Position de l'empreinte de chaque carte dans l'index. */
+function offsets(index) {
+  let map = OFFSETS.get(index);
+  if (!map) {
+    const view = new DataView(index.buffer, index.byteOffset, index.byteLength);
+    map = new Map();
+    for (let o = 0; o + RECORD <= index.byteLength; o += RECORD) map.set(view.getUint32(o, true), o + 4);
+    OFFSETS.set(index, map);
   }
-  const [id, best] = [...firsts].sort((a, b) => b[1].count - a[1].count || b[1].sim - a[1].sim)[0] ?? [];
+  return map;
+}
+
+/**
+ * Carte trouvée (quatre coins, dans l'ordre) → les cartes du catalogue qui lui ressemblent, [{ id, distance }], la plus proche
+ * d'abord, et `quad`, les coins ajustés de la première. Environ 200 empreintes calculées.
+ */
+export function matchQuad(index, rgba, width, height, quad, { keep = 4 } = {}) {
+  const hash = (q) => { const c = warpQuad(rgba, width, height, q, WARP_W, WARP_H); return scanHash(c.rgba, c.width, c.height); };
+  const found = new Map();
+  for (const q of quadVariants(quad)) {
+    for (const { id, distance } of nearest(index, hash(q), { limit: 2 })) {
+      if (!(found.get(id)?.distance <= distance)) found.set(id, { id, distance, quad: q });
+    }
+  }
+  const at = offsets(index), size = Math.sqrt(quadArea(quad));
+  const fitted = [...found.values()].sort((a, b) => a.distance - b.distance).slice(0, keep).map((start) => {
+    let { distance, quad: q } = start;
+    // chaque coin est déplacé d'un pas, dans les deux sens, tant que la carte s'en rapproche
+    for (const step of [0.05, 0.025]) for (let k = 0; k < 4; k++) for (const axis of [0, 1]) for (const sign of [-1, 1]) {
+      const moved = q.map((p, i) => (i === k ? p.map((v, j) => (j === axis ? v + sign * step * size : v)) : p));
+      const d = hamming(hash(moved), index, at.get(start.id), SCAN_BYTES);
+      if (d < distance) { distance = d; q = moved; }
+    }
+    return { id: start.id, distance, quad: q };
+  }).sort((a, b) => a.distance - b.distance);
+  // une réédition presque identique peut n'être sortie dans aucune variante : on la cherche sur la carte ajustée
+  const best = fitted[0];
+  for (const { id, distance } of nearest(index, hash(best.quad), { limit: 5 })) if (!fitted.some((c) => c.id === id)) fitted.push({ id, distance });
+  return { quad: best.quad, cards: fitted.map(({ id, distance }) => ({ id, distance })).sort((a, b) => a.distance - b.distance) };
+}
+
+/** Distance sous laquelle une carte est sûre sans demander l'avis du modèle (voir LIVE_RULE). */
+const CLEAR = 60;
+
+/**
+ * Les cartes d'une image : [{ quad, cards: [{ id, distance }], deep: [{ id, sim }] }], les plus grandes d'abord. `deep` : second
+ * avis du modèle, vide quand l'empreinte suffit.
+ */
+export async function lookLive({ index, detector, deep = null }, rgba, width, height, side = LIVE_SIDES[0]) {
+  const min = MIN_SIZE * Math.min(width, height);
+  const quads = (await detector.find(rgba, width, height, { side }))
+    .map(({ quad }) => ({ quad: uprightQuad(quad), size: Math.sqrt(quadArea(quad)) }))
+    .filter((c) => c.size >= min).sort((a, b) => b.size - a.size)
+    // un même objet encadré deux fois : le premier suffit
+    .filter((c, i, all) => !all.slice(0, i).some((o) => Math.hypot(centre(o.quad)[0] - centre(c.quad)[0], centre(o.quad)[1] - centre(c.quad)[1]) < c.size / 3));
+  const out = [];
+  for (const { quad } of quads.slice(0, LOOK_AT)) {
+    const look = matchQuad(index, rgba, width, height, quad);
+    let second = [];
+    if (deep && look.cards[0].distance > CLEAR) {
+      const [vec] = await deep.embed([warpQuad(rgba, width, height, look.quad)]);
+      second = deep.index.nearest(vec, { limit: 5 });
+    }
+    out.push({ ...look, deep: second });
+  }
+  return out;
+}
+const centre = (quad) => [0, 1].map((k) => quad.reduce((t, p) => t + p[k], 0) / 4);
+
+/**
+ * Règle d'acceptation, sur l'empreinte ajustée. `gap` : écart avec la première carte d'un autre nom.
+ * - sure : une image suffit ; - likely : deux images qui se suivent ; - agree : le modèle met la même carte en tête.
+ */
+export const LIVE_RULE = { sure: { distance: 64, gap: 8 }, likely: { distance: 70, gap: 5 }, agree: { distance: 80, sim: 0.7 } };
+
+/**
+ * Ce que l'on conclut d'une carte regardée : { id, distance, others, level } ou null ; `level` 2 (sûre) ou 1 (à confirmer).
+ * `others` : cartes de même nom presque aussi proches (rééditions). `nameOf(id)` : nom de la carte.
+ */
+export function judge({ cards, deep = [] }, nameOf, rule = LIVE_RULE) {
+  const best = cards[0];
   if (!best) return null;
-  const agree = tops.filter((top) => top.slice(0, 3).some((r) => r.id === id)).length;
-  const others = best.top.slice(1).filter((r) => best.top[0].sim - r.sim < 0.05).map((r) => r.id);
+  const name = nameOf(best.id);
+  const rival = cards.find((c) => nameOf(c.id) !== name);
+  const gap = (rival?.distance ?? Infinity) - best.distance;
+  const others = cards.slice(1).filter((c) => nameOf(c.id) === name && c.distance - best.distance < 12).map((c) => c.id);
+  const out = { id: best.id, distance: best.distance, others };
+  if (best.distance <= rule.sure.distance && gap >= rule.sure.gap) return { ...out, level: 2 };
+  if (deep[0] && nameOf(deep[0].id) === name && deep[0].sim >= rule.agree.sim && best.distance <= rule.agree.distance) return { ...out, level: 2 };
+  if (best.distance <= rule.likely.distance && gap >= rule.likely.gap) return { ...out, level: 1 };
+  return null;
+}
+
+/**
+ * Suivi d'un live, image après image : une carte est annoncée dès qu'elle est sûre, ou probable deux fois de suite. Elle ne
+ * l'est plus tant qu'elle reste à l'écran, sauf si une réédition du même nom se révèle plus proche.
+ */
+export function createLiveTracker(nameOf, rule = LIVE_RULE) {
+  let maybe = null; // nom de la carte probable de l'image précédente
+  let reported = null; // { id, name, distance }
   return {
-    id, prints: prints.filter((p) => p.id === id || others.includes(p.id)).length, share: agree / tops.length, sim: best.top[0].sim, gap: best.top[0].sim - best.top[best.top.length - 1].sim,
-    others,
+    push(looks) {
+      const seen = looks.map((look) => judge(look, nameOf, rule)).filter(Boolean);
+      const hit = seen.find((s) => s.level === 2) ?? seen.find((s) => nameOf(s.id) === maybe);
+      maybe = seen[0] ? nameOf(seen[0].id) : null;
+      if (!hit) return null;
+      const name = nameOf(hit.id);
+      if (reported?.name === name && (hit.id === reported.id || hit.distance >= reported.distance - 2)) return null;
+      reported = { id: hit.id, name, distance: hit.distance };
+      return hit;
+    },
+    reset() { maybe = null; reported = null; },
   };
 }
 
-export const acceptVote = (v, { share, prints } = LIVE_RULE) => !!v && v.share >= share && v.prints >= prints;
-
-/**
- * Suivi d'un live, passage après passage : une carte est annoncée dès un passage net, sinon quand les deux derniers réunis la
- * reconnaissent. Une carte annoncée ne l'est plus tant qu'elle reste à l'écran ; elle peut le redevenir après une autre.
- */
-export function createLiveTracker() {
-  let previous = null;
-  let reported = null;
-  return {
-    push({ tops, prints }) {
-      const fast = vote(tops, prints);
-      const both = previous && vote([...previous.tops, ...tops], [...previous.prints, ...prints]);
-      previous = { tops, prints };
-      const v = acceptVote(fast, LIVE_FAST) ? fast : acceptVote(both) ? both : null;
-      if (!v || v.id === reported || v.others.includes(reported)) return null;
-      reported = v.id;
-      return v;
-    },
-    reset() { previous = null; reported = null; },
-  };
+/** Zone regardée { x, y, w, h }, en fractions de l'image, gardée dans l'image et pas trop petite. */
+export function fitZone({ x, y, w, h }) {
+  const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+  const width = clamp(w, 0.1, 1), height = clamp(h, 0.1, 1);
+  return { x: clamp(x, 0, 1 - width), y: clamp(y, 0, 1 - height), w: width, h: height };
 }
 
 /** Image réduite à quelques cases (moyennes des trois couleurs), pour savoir si elle a changé. */
@@ -145,8 +152,8 @@ export function sketch(rgba, width, height, cols = 16, rows = 22) {
 export const sameImage = (a, b) => a.reduce((t, v, i) => t + Math.abs(v - b[i]), 0) / a.length < 2;
 
 /**
- * Suit un live jusqu'à ce que `current()` soit faux : `grab()` donne la partie à analyser ({ rgba, width, height }, ou null
- * s'il n'y en a pas pour l'instant), `look(part, pass)` l'analyse ({ tops, prints }), `onHit` reçoit chaque carte reconnue. Une
+ * Suit un live jusqu'à ce que `current()` soit faux : `grab()` donne l'image à analyser ({ rgba, width, height }, ou null
+ * s'il n'y en a pas pour l'instant), `look(part, side)` l'analyse (voir lookLive), `onHit` reçoit chaque carte reconnue. Une
  * image déjà vue par tous les passages n'est pas réanalysée.
  */
 export async function followLive({ grab, look, tracker, current, onHit, pauseMs = 150 }) {
@@ -159,18 +166,21 @@ export async function followLive({ grab, look, tracker, current, onHit, pauseMs 
     if (part) {
       const small = sketch(part.rgba, part.width, part.height);
       same = last && sameImage(last, small) ? same + 1 : 0;
-      if (same < LIVE_PASSES.length) {
+      if (same < LIVE_SIDES.length) {
         last = small;
-        const result = await look(part, pass);
+        const looks = await look(part, LIVE_SIDES[pass]);
         if (!current()) return;
-        pass = (pass + 1) % LIVE_PASSES.length;
-        const hit = tracker.push(result);
+        pass = (pass + 1) % LIVE_SIDES.length;
+        const hit = tracker.push(looks);
         if (hit) onHit(hit);
       }
     }
     await new Promise((resolve) => setTimeout(resolve, pauseMs));
   }
 }
+
+/** Nom d'une carte, sans ses attaques : le même pour toutes ses rééditions. */
+export const nameOfCard = (catalog) => (id) => (catalog.byId.get(id)?.en ?? String(id)).replace(/ \[.*/, '');
 
 export const SEEN_KEY = 'carnet:live'; // cartes vues, gardées sur l'appareil
 /** Cartes vues pendant le live, la dernière en tête, sans doublon ; `limit` au plus. */

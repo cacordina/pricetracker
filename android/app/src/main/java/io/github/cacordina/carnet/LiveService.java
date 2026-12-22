@@ -14,6 +14,7 @@ import android.content.res.Configuration;
 import android.graphics.Color;
 import android.graphics.PixelFormat;
 import android.graphics.Rect;
+import android.graphics.RectF;
 import android.graphics.drawable.GradientDrawable;
 import android.hardware.display.DisplayManager;
 import android.media.projection.MediaProjection;
@@ -32,8 +33,6 @@ import android.webkit.WebChromeClient;
 import android.webkit.WebMessage;
 import android.webkit.WebMessagePort;
 import android.webkit.WebView;
-import android.widget.Button;
-import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
@@ -41,8 +40,8 @@ import org.json.JSONException;
 import org.json.JSONObject;
 
 /**
- * La bulle : lit l'écran tant qu'elle est ouverte et en donne la partie du cadre à la page #/bulle du site, qui reconnaît la
- * carte et l'affiche. L'application ne touche jamais à Whatnot et n'envoie l'image nulle part.
+ * La bulle : lit l'écran tant qu'elle est ouverte et la donne à la page #/bulle du site, qui y trouve la carte montrée
+ * et l'affiche. L'application ne touche jamais à Whatnot et n'envoie l'image nulle part.
  */
 public class LiveService extends Service {
     static final String EXTRA_RESULT = "result";
@@ -60,11 +59,8 @@ public class LiveService extends Service {
     private WindowManager windows;
     private Context context;
     private SharedPreferences prefs;
-    private final Frame frame = new Frame();
-    private volatile boolean adjusting;
     private WindowManager.LayoutParams bubbleParams;
     private View bubble;
-    private View adjuster;
     private WebView web;
     private WebMessagePort port;
 
@@ -85,9 +81,6 @@ public class LiveService extends Service {
         context = createDisplayContext(display).createWindowContext(WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY, null);
         windows = context.getSystemService(WindowManager.class);
         prefs = getSharedPreferences("bulle", MODE_PRIVATE);
-        frame.x = prefs.getFloat("x", frame.x);
-        frame.y = prefs.getFloat("y", frame.y);
-        frame.w = prefs.getFloat("w", frame.w);
 
         thread = new HandlerThread("capture");
         thread.start();
@@ -102,7 +95,6 @@ public class LiveService extends Service {
         capture.post(() -> screen = new Screen(projection, size.width(), size.height(), dpi, capture));
 
         showBubble();
-        if (!prefs.contains("w")) adjust(); // premier usage : le cadre d'abord
         return START_NOT_STICKY;
     }
 
@@ -147,7 +139,6 @@ public class LiveService extends Service {
         TextView handle = tool("⠿", null);
         handle.setOnTouchListener(new Drag());
         tools.addView(handle, new LinearLayout.LayoutParams(dp(40), 0, 1));
-        tools.addView(tool("⛶", view -> adjust(), R.string.adjust), new LinearLayout.LayoutParams(dp(40), 0, 1));
         tools.addView(tool("✕", view -> stopSelf(), R.string.close), new LinearLayout.LayoutParams(dp(40), 0, 1));
         row.addView(tools, new LinearLayout.LayoutParams(dp(40), LinearLayout.LayoutParams.MATCH_PARENT));
 
@@ -159,7 +150,7 @@ public class LiveService extends Service {
         });
         row.addView(web, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1));
 
-        bubbleParams = overlay(dp(280), dp(116), 0);
+        bubbleParams = overlay(dp(290), dp(124), 0);
         bubbleParams.x = prefs.getInt("bx", dp(8));
         bubbleParams.y = prefs.getInt("by", dp(56));
         bubble = row;
@@ -208,45 +199,6 @@ public class LiveService extends Service {
         }
     }
 
-    // ---------- Cadre ----------
-
-    private void adjust() {
-        if (adjuster != null) return;
-        adjusting = true;
-        FrameLayout layer = new FrameLayout(context);
-        layer.addView(new FrameView(context, frame));
-        LinearLayout panel = new LinearLayout(context);
-        panel.setOrientation(LinearLayout.VERTICAL);
-        panel.setPadding(dp(16), dp(10), dp(16), dp(10));
-        panel.setBackgroundColor(0xE60F1226);
-        TextView help = new TextView(context);
-        help.setText(R.string.frame_help);
-        help.setTextColor(Color.WHITE);
-        panel.addView(help);
-        Button done = new Button(context);
-        done.setText(R.string.done);
-        done.setOnClickListener(view -> closeAdjuster());
-        panel.addView(done);
-        FrameLayout.LayoutParams bottom = new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM);
-        bottom.bottomMargin = dp(48);
-        layer.addView(panel, bottom);
-        // Exactement tout l'écran, barres et encoche comprises : mêmes coordonnées que l'image lue.
-        WindowManager.LayoutParams p = overlay(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT,
-                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS);
-        p.setFitInsetsTypes(0);
-        p.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS;
-        adjuster = layer;
-        windows.addView(adjuster, p);
-    }
-
-    private void closeAdjuster() {
-        if (adjuster == null) return;
-        windows.removeView(adjuster);
-        adjuster = null;
-        prefs.edit().putFloat("x", frame.x).putFloat("y", frame.y).putFloat("w", frame.w).apply();
-        main.postDelayed(() -> adjusting = adjuster != null, 500); // le temps que l'écran lu ne montre plus le cadre
-    }
-
     // ---------- Échanges avec la page ----------
 
     /** La page est prête : un port, envoyé à ce site seulement. */
@@ -263,16 +215,24 @@ public class LiveService extends Service {
         web.postWebMessage(new WebMessage("carnet", new WebMessagePort[] {ports[1]}), Uri.parse(Site.ORIGIN));
     }
 
+    /** Place de la bulle, en fractions de l'écran. */
+    private RectF bubbleArea() {
+        Rect size = windows.getMaximumWindowMetrics().getBounds();
+        int[] at = new int[2];
+        bubble.getLocationOnScreen(at);
+        return new RectF(at[0] / (float) size.width(), at[1] / (float) size.height(),
+                (at[0] + bubble.getWidth()) / (float) size.width(), (at[1] + bubble.getHeight()) / (float) size.height());
+    }
+
     private void receive(WebMessagePort from, JSONObject message) throws JSONException {
         if ("open".equals(message.getString("t"))) {
             startActivity(new Intent(this, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK).putExtra(MainActivity.EXTRA_CARD, message.getLong("id")));
             return;
         }
         if (!"frame".equals(message.getString("t"))) return;
-        float margin = (float) Math.max(1, Math.min(2, message.getDouble("margin")));
-        int width = Math.max(64, Math.min(1024, message.getInt("width")));
+        RectF hide = bubbleArea();
         capture.post(() -> {
-            String jpeg = adjusting || screen == null ? null : screen.crop(frame, margin, width);
+            String jpeg = screen == null ? null : screen.jpeg(hide);
             main.post(() -> {
                 if (from != port) return; // page rechargée ou bulle fermée entre-temps
                 try {
@@ -293,7 +253,6 @@ public class LiveService extends Service {
     @Override
     public void onDestroy() {
         running = false;
-        if (adjuster != null) windows.removeView(adjuster);
         if (bubble != null) windows.removeView(bubble);
         if (port != null) port.close();
         port = null;

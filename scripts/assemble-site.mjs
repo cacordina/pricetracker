@@ -61,6 +61,8 @@ export async function assembleSite(dataDir, outDir) {
   // Second recours du scanner (site/lib/deep.js) : modèle de reconnaissance et vecteurs du catalogue, avec leurs licences.
   if (await exists(join(dataDir, 'cardcorpus', 'spec.json'))) {
     await cp(join(dataDir, 'cardcorpus'), join(outDir, 'data', 'cardcorpus'), { recursive: true });
+    // détecteur de cartes du live : dans le dépôt (il ne dépend pas du catalogue), publié à côté du modèle
+    await cp(fileURLToPath(new URL('../models/detector.onnx', import.meta.url)), join(outDir, 'data', 'cardcorpus', 'detector.onnx'));
     await stampModel(join(outDir, 'data', 'cardcorpus'));
   }
   return buildSw(outDir);

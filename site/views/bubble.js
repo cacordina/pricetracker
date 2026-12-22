@@ -1,8 +1,8 @@
-// Bulle de l'application Android (android/) : la même reconnaissance que l'écran Live, mais l'image de l'écran et le cadre
-// viennent de l'application. Elle ouvre cette page dans une petite fenêtre par-dessus Whatnot. Hors de l'application, la page ne
+// Bulle de l'application Android (android/) : la même reconnaissance que l'écran Live, mais l'image de l'écran vient
+// de l’application. Elle ouvre cette page dans une petite fenêtre par-dessus Whatnot. Hors de l'application, la page ne
 // reçoit rien.
 // Échanges, par un port que l'application n'envoie qu'à ce site :
-//   → { t: 'frame', margin, width }   ← { t: 'frame', jpeg } (base64 ; null : rien à analyser, cadre en cours de réglage…)
+//   → { t: 'frame' }   ← { t: 'frame', jpeg } (base64 ; null : rien à analyser pour l'instant)
 //   → { t: 'open', id }               ouvre la fiche dans l'application
 import { acquireAnalyzer } from '../lib/analyzer.js';
 import { loadFingerprints } from '../lib/data.js';
@@ -10,7 +10,7 @@ import { DATA_URL } from '../config.js';
 import { displayName, priceOf } from '../lib/model.js';
 import { formatEuro } from '../lib/format.js';
 import { cardImg, esc, loadMine, loadPrefs, savePrefs } from '../lib/ui.js';
-import { LIVE_PASSES, LIVE_GRID, LIVE_MARGIN, LIVE_WIDTH, SEEN_KEY, createLiveTracker, followLive, addSeen } from '../lib/live.js';
+import { SEEN_KEY, nameOfCard, createLiveTracker, followLive, addSeen } from '../lib/live.js';
 
 const PAUSE_MS = 300; // entre deux passages : ménage la batterie
 const REPLY_MS = 5000; // sans réponse de l'application depuis ce temps, on redemande
@@ -46,28 +46,30 @@ export async function render(root, { catalog, snapshot, store }) {
   window.addEventListener('hashchange', () => { stop(); document.body.classList.remove('in-bubble'); }, { once: true });
 
   const mine = await loadMine(store);
-  function show({ id }) {
+  function show({ id, others }) {
     const card = catalog.byId.get(id);
     if (!card) return;
     if (id !== shown) console.info(`Bulle : ${card.s} ${card.n}, ${id}`); // lu par le test de l'application
     shown = id;
+    const twin = catalog.byId.get(others[0]); // même illustration, autre édition : le prix peut être très différent
     const qty = mine?.owned.get(id) ?? 0;
     const own = !mine ? '<span class="muted">Non connecté</span>'
       : qty ? `<b class="up">Vous l’avez${qty > 1 ? ` ×${qty}` : ''}</b>` : '<b>Vous ne l’avez pas</b>';
     box.innerHTML = `${cardImg(card, catalog.sets)}<div class="txt"><div><b>${esc(displayName(card))}</b></div>
-      <div class="muted">${esc(card.s)} ${esc(card.n)}</div><div class="live-price">${formatEuro(priceOf(snapshot.cards[id]))}</div><div>${own}</div></div>`;
+      <div class="muted">${esc(card.s)} ${esc(card.n)}</div><div class="live-price">${formatEuro(priceOf(snapshot.cards[id]))}</div><div>${own}</div>
+      ${twin ? `<div class="muted">ou ${esc(twin.s)} ${esc(twin.n)} : ${formatEuro(priceOf(snapshot.cards[twin.id]))}</div>` : ''}</div>`;
     const seen = addSeen(loadPrefs(SEEN_KEY, { ids: [] }).ids.map((x) => ({ id: x })), { id });
     savePrefs(SEEN_KEY, { ids: seen.map((e) => e.id) }); // retrouvées dans l'écran Live de l'application
   }
   box.addEventListener('click', () => { if (shown) port?.postMessage(JSON.stringify({ t: 'open', id: shown })); });
 
   let canvas = null;
-  /** La partie de l'écran à analyser, demandée à l'application. */
+  /** L'écran à analyser, demandé à l'application. */
   async function grab() {
     const jpeg = await new Promise((resolve) => {
       answer = resolve;
       setTimeout(() => { if (answer === resolve) { answer = null; resolve(null); } }, REPLY_MS);
-      port.postMessage(JSON.stringify({ t: 'frame', margin: LIVE_MARGIN, width: LIVE_WIDTH }));
+      port.postMessage(JSON.stringify({ t: 'frame' }));
     });
     if (!jpeg) return null;
     const bytes = Uint8Array.from(atob(jpeg), (c) => c.charCodeAt(0));
@@ -88,10 +90,10 @@ export async function render(root, { catalog, snapshot, store }) {
     say('Chargement de la reconnaissance…');
     if (!await analyzer.whenDeep()) throw new Error('modèle indisponible');
     await connected;
-    say('J’attends une carte dans le cadre…');
+    say('J’attends une carte…');
     await followLive({
-      grab, tracker: createLiveTracker(), current: () => alive, onHit: show, pauseMs: PAUSE_MS,
-      look: (part, pass) => analyzer.live(part.rgba.slice(), part.width, part.height, LIVE_PASSES[pass], LIVE_GRID[pass]),
+      grab, tracker: createLiveTracker(nameOfCard(catalog)), current: () => alive, onHit: show, pauseMs: PAUSE_MS,
+      look: (part, side) => analyzer.live(part.rgba.slice(), part.width, part.height, side),
     });
   }
   start().catch((err) => { console.warn('Bulle :', err); say(`Reconnaissance impossible : ${err.message}`); });

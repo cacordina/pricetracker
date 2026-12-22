@@ -79,17 +79,16 @@ try {
   adb('install', '-r', apk);
   sh(`appops set ${PKG} SYSTEM_ALERT_WINDOW allow`);
   sh(`pm grant ${PKG} android.permission.POST_NOTIFICATIONS`);
-  const [W, H] = sh('wm size').match(/(\d+)x(\d+)/).slice(1).map(Number);
+  const [, H] = sh('wm size').match(/(\d+)x(\d+)/).slice(1).map(Number);
   const dp = Number(sh('wm density').match(/(\d+)\s*$/)[1]) / 160;
 
   step = 'ouverture';
   sh(`am start -n ${PKG}/.MainActivity`);
-  const page = await until('la page du site', () => nodes().find((n) => n.cls === 'android.webkit.WebView' && n.box[3] - n.box[1] > H / 2), 90000);
-  // Cadre posé sur la carte, bulle en bas de l'écran : ce que l'utilisateur aurait réglé.
-  const frame = { x: 0.5, y: (page.box[1] + (CARD_WIDTH * W * 88) / 63 / 2) / H, w: CARD_WIDTH };
+  await until('la page du site', () => nodes().find((n) => n.cls === 'android.webkit.WebView' && n.box[3] - n.box[1] > H / 2), 90000);
+  // bulle en bas de l'écran, pour ne pas couvrir la carte
   const bubble = { x: Math.round(10 * dp), y: Math.round(H - 220 * dp) };
   sh(`am force-stop ${PKG}`);
-  const prefs = `<?xml version='1.0' encoding='utf-8' standalone='yes' ?><map>${Object.entries(frame).map(([k, v]) => `<float name="${k}" value="${v}" />`).join('')}<int name="bx" value="${bubble.x}" /><int name="by" value="${bubble.y}" /></map>`;
+  const prefs = `<?xml version='1.0' encoding='utf-8' standalone='yes' ?><map><int name="bx" value="${bubble.x}" /><int name="by" value="${bubble.y}" /></map>`;
   execFileSync('adb', ['shell', `run-as ${PKG} sh -c 'mkdir -p shared_prefs && cat > shared_prefs/bulle.xml'`], { input: prefs });
 
   step = 'lancement de la bulle';
@@ -118,31 +117,17 @@ try {
 
   await answerAnr();
 
-  step = 'réglage du cadre';
-  tap(bubble.x + 20 * dp, bubbleTop + 58 * dp);
-  await sleep(2000);
-  await shot('3-cadre');
-  await answerAnr();
-  sh(`input swipe ${W / 2} ${Math.round(frame.y * H)} ${W / 2} ${Math.round(frame.y * H + 0.1 * H)} 600`);
-  await sleep(1000);
-  await shot('4-cadre-glisse');
-  tapNode(await until('« Terminé »', () => nodes().find((n) => /^terminé$/i.test(n.text)), 30000).catch(() => ({ box: [W / 2, H - 80 * dp, W / 2, H - 80 * dp] })));
-  await sleep(1500);
-  const moved = Number(sh(`run-as ${PKG} cat shared_prefs/bulle.xml`).match(/name="y" value="([\d.]+)"/)?.[1]);
-  if (!(moved > frame.y + 0.05)) throw new Error(`cadre non déplacé : ${frame.y} puis ${moved}`);
-  console.log('ok   cadre déplacé au doigt et gardé');
-
   step = 'rotation';
   sh('settings put system accelerometer_rotation 0; settings put system user_rotation 1');
   await sleep(4000);
-  await shot('5-paysage');
+  await shot('3-paysage');
   if (!running()) throw new Error('la bulle ne survit pas à la rotation');
   sh('settings put system user_rotation 0');
   await sleep(4000);
   console.log('ok   rotation');
 
   step = 'fermeture';
-  tap(bubble.x + 20 * dp, bubbleTop + 97 * dp);
+  tap(bubble.x + 20 * dp, bubbleTop + 93 * dp);
   await until('la fin du service', () => !running(), 15000);
   console.log('ok   bulle fermée par ✕');
 

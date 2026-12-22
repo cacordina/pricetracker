@@ -16,9 +16,9 @@ import android.util.Base64;
 
 import java.io.ByteArrayOutputStream;
 
-/** L'écran, réduit, gardé en mémoire : seule la dernière image existe, et seule la partie du cadre en sort. Sur un seul fil. */
+/** L'écran, réduit, gardé en mémoire : seule la dernière image existe. Sur un seul fil. */
 final class Screen {
-    private static final int SHORT_SIDE = 720; // le cadre est analysé sur 460 px de large
+    private static final int SHORT_SIDE = 720;
 
     private final Handler handler;
     private final int dpi;
@@ -65,21 +65,18 @@ final class Screen {
         }
     }
 
-    /** Le cadre élargi de `margin`, sur `width` pixels de large, en JPEG base64 ; noir hors de l'écran. null : pas encore d'image. */
-    String crop(Frame frame, float margin, int width) {
+    /** L'écran en JPEG base64, la bulle (`hide`, en fractions de l'écran) masquée : elle montre elle-même une carte. null : pas encore d'image. */
+    String jpeg(RectF hide) {
         if (latest == null) return null;
-        RectF r = frame.rect(reader.getWidth(), reader.getHeight());
-        r.inset(-r.width() * (margin - 1) / 2, -r.height() * (margin - 1) / 2);
-        float k = width / r.width();
-        Bitmap out = Bitmap.createBitmap(width, Math.round(r.height() * k), Bitmap.Config.ARGB_8888);
+        int w = reader.getWidth(), h = reader.getHeight();
+        Bitmap out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
         Canvas canvas = new Canvas(out);
-        canvas.drawColor(Color.BLACK);
-        canvas.scale(k, k);
-        canvas.translate(-r.left, -r.top);
-        canvas.clipRect(0, 0, reader.getWidth(), reader.getHeight());
-        canvas.drawBitmap(latest, 0, 0, new Paint(Paint.FILTER_BITMAP_FLAG));
+        canvas.drawBitmap(latest, 0, 0, null);
+        Paint grey = new Paint();
+        grey.setColor(Color.GRAY);
+        canvas.drawRect(hide.left * w, hide.top * h, hide.right * w, hide.bottom * h, grey);
         ByteArrayOutputStream bytes = new ByteArrayOutputStream();
-        out.compress(Bitmap.CompressFormat.JPEG, 92, bytes);
+        out.compress(Bitmap.CompressFormat.JPEG, 90, bytes);
         out.recycle();
         return Base64.encodeToString(bytes.toByteArray(), Base64.NO_WRAP);
     }

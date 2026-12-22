@@ -11,9 +11,6 @@
     <string name="open_whatnot">Bulle lancée : ouvrez votre live Whatnot.</string>
     <string name="channel">Bulle active</string>
     <string name="reading">Lit l’écran pour reconnaître les cartes. Rien n’est envoyé.</string>
-    <string name="frame_help">Glissez le cadre sur la carte montrée, bord à bord. Le coin doré règle la taille.</string>
-    <string name="done">Terminé</string>
-    <string name="adjust">Régler le cadre</string>
     <string name="close">Fermer la bulle</string>
     <color name="icon_background">#0F1226</color>
     <style name="Theme.Carnet" parent="android:Theme.DeviceDefault.NoActionBar" />

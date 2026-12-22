@@ -79,7 +79,7 @@ public class MainActivity extends Activity {
             return;
         }
         MediaProjectionManager manager = getSystemService(MediaProjectionManager.class);
-        // Tout l'écran, et non une seule application : le cadre est posé en coordonnées de l'écran.
+        // Tout l'écran d'office, sans avoir à choisir une application.
         startActivityForResult(Build.VERSION.SDK_INT >= 34
                 ? manager.createScreenCaptureIntent(MediaProjectionConfig.createConfigForDefaultDisplay())
                 : manager.createScreenCaptureIntent(), CAPTURE);

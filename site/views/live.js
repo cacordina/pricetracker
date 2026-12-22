@@ -3,23 +3,22 @@
 // capture d'écran. Rien n'est envoyé : l'analyse se fait sur l'appareil. Voir lib/live.js.
 import { acquireAnalyzer, releaseAnalyzer } from '../lib/analyzer.js';
 import { loadFingerprints } from '../lib/data.js';
-import { CARD_RATIO } from '../lib/fingerprint.js';
 import { DATA_URL } from '../config.js';
 import { displayName, priceOf } from '../lib/model.js';
 import { formatEuro } from '../lib/format.js';
 import { cardImg, cardRow, esc, loadMine, loadPrefs, savePrefs, mineTags, rarityTag } from '../lib/ui.js';
-import { LIVE_PASSES, LIVE_GRID, LIVE_MARGIN, LIVE_WIDTH, fitFrame, createLiveTracker, SEEN_KEY, addSeen, followLive } from '../lib/live.js';
+import { LIVE_SIDES, LIVE_WIDTH, fitZone, createLiveTracker, nameOfCard, SEEN_KEY, addSeen, followLive } from '../lib/live.js';
 
 const canShare = () => !!navigator.mediaDevices?.getDisplayMedia;
 
 export async function render(root, { catalog, snapshot, store }) {
-  const prefs = loadPrefs('live', { frame: null });
+  const prefs = loadPrefs('live', { zone: null });
   root.innerHTML = `
     <h1>Live</h1>
     <div class="live-now" id="now" aria-live="polite"></div>
     <div class="live-stage" id="stage" hidden>
       <video id="video" playsinline muted></video><canvas id="still" hidden></canvas>
-      <div class="live-guide" id="guide"><span class="live-grip" id="grip"></span></div>
+      <div class="live-guide" id="guide"><span class="live-grip start" data-grip="start"></span><span class="live-grip end" data-grip="end"></span></div>
     </div>
     <p class="muted" id="status" style="text-align:center"></p>
     ${canShare() ? '<button type="button" class="btn" id="share">Partager l’écran</button>' : ''}
@@ -30,20 +29,20 @@ export async function render(root, { catalog, snapshot, store }) {
   const [now, stage, video, still, guide, status, shareBtn] = ['now', 'stage', 'video', 'still', 'guide', 'status', 'share'].map($);
 
   const mine = await loadMine(store);
-  const tracker = createLiveTracker();
+  const tracker = createLiveTracker(nameOfCard(catalog));
   let seen = loadPrefs(SEEN_KEY, { ids: [] }).ids.filter((id) => catalog.byId.has(id)).map((id) => ({ id }));
-  let frame = prefs.frame; // centre et largeur, en fractions de l'image
+  let zone = prefs.zone; // partie de l'image où chercher, en fractions de l'image
   let source = null; // video ou still
   let stream = null;
   let analyzer = null;
   let alive = true;
-  let run = 0; // augmente à chaque changement (cadre, image, partage) : un résultat d'avant est ignoré
+  let run = 0; // augmente à chaque changement (zone, image, partage) : un résultat d'avant est ignoré
 
   const size = () => ({ w: source.videoWidth || source.width, h: source.videoHeight || source.height });
   const say = (text) => { status.textContent = text; };
   const IDLE = canShare()
-    ? 'Ouvrez le live à côté du site, partagez l’écran, puis posez le cadre sur l’endroit où le vendeur montre ses cartes.'
-    : 'Ce navigateur ne permet pas de partager l’écran : faites une capture du live, choisissez-la ici, puis touchez la carte.';
+    ? 'Ouvrez le live à côté du site, partagez l’écran, puis posez le cadre sur la vidéo du live. La carte y est trouvée toute seule.'
+    : 'Ce navigateur ne permet pas de partager l’écran : faites une capture du live, puis choisissez-la ici.';
   say(IDLE);
 
   const row = (id) => cardRow(catalog.byId.get(id), catalog.sets, { trend: priceOf(snapshot.cards[id]), change: null, mine });
@@ -62,7 +61,7 @@ export async function render(root, { catalog, snapshot, store }) {
     now.innerHTML = `<a class="live-card" href="#/carte/${id}" target="_blank" rel="noopener">${cardImg(card, catalog.sets)}
       <div><b>${esc(displayName(card))}</b><div class="muted">${esc(card.s)} ${esc(card.n)}${rarityTag(card)} ${mineTags(id, mine)}</div>
       <div class="live-price">${formatEuro(priceOf(snapshot.cards[id]))}</div><div>${own}</div></div></a>
-      ${alike.length ? `<details><summary class="muted">Illustration presque identique : ${alike.length} autre${alike.length > 1 ? 's' : ''}</summary>${alike.map(row).join('')}</details>` : ''}`;
+      ${alike.length ? `<details open><summary class="muted">Même illustration, autre édition : ${alike.length} autre${alike.length > 1 ? 's' : ''}</summary>${alike.map(row).join('')}</details>` : ''}`;
     seen = addSeen(seen, { id });
     savePrefs(SEEN_KEY, { ids: seen.map((e) => e.id) });
     drawSeen();
@@ -70,71 +69,63 @@ export async function render(root, { catalog, snapshot, store }) {
   }
   drawSeen();
 
-  // ---------- Cadre ----------
+  // ---------- Zone ----------
   function placeGuide() {
     if (!source) return;
     const { w, h } = size();
     if (!w) return;
     stage.style.setProperty('--ratio', w / h);
-    // premier usage : presque toute la largeur d'un téléphone (live en plein écran), sinon un tiers de la hauteur
-    frame ??= w / h < 0.7 ? { x: 0.55, y: 0.48, w: 0.8 } : { x: 0.5, y: 0.45, w: (0.35 * h * CARD_RATIO) / w };
-    const f = fitFrame(frame, w, h);
-    Object.assign(guide.style, { left: `${(f.x - f.w / 2) * 100}%`, top: `${(f.y - f.h / 2) * 100}%`, width: `${f.w * 100}%`, height: `${f.h * 100}%` });
+    // premier usage : tout l'écran d'un téléphone ; sinon la moitié gauche, le site étant ouvert à côté du live
+    zone ??= w > h && source === video ? { x: 0, y: 0, w: 0.5, h: 1 } : { x: 0, y: 0, w: 1, h: 1 };
+    zone = fitZone(zone);
+    Object.assign(guide.style, { left: `${zone.x * 100}%`, top: `${zone.y * 100}%`, width: `${zone.w * 100}%`, height: `${zone.h * 100}%` });
   }
   const at = (event) => {
     const r = stage.getBoundingClientRect();
     return { x: (event.clientX - r.left) / r.width, y: (event.clientY - r.top) / r.height };
   };
-  let drag = null; // { resize, dx, dy }
+  let drag = null; // { from, zone, grip }
   stage.addEventListener('pointerdown', (event) => {
     if (!source) return;
     event.preventDefault();
-    const p = at(event);
-    const { w, h } = size();
-    const f = fitFrame(frame, w, h);
-    const onGuide = event.target.closest('.live-guide');
-    // hors du cadre : il vient se centrer sous le doigt
-    drag = { resize: !!event.target.closest('.live-grip'), dx: onGuide ? f.x - p.x : 0, dy: onGuide ? f.y - p.y : 0, left: f.x - f.w / 2, top: f.y - f.h / 2 };
+    drag = { from: at(event), zone, grip: event.target.closest('.live-grip')?.dataset.grip ?? null };
     stage.setPointerCapture(event.pointerId);
-    move(event);
   });
-  function move(event) {
+  stage.addEventListener('pointermove', (event) => {
     if (!drag) return;
-    const p = at(event);
-    const { w, h } = size();
-    if (drag.resize) {
-      const f = fitFrame({ x: 0.5, y: 0.5, w: p.x - drag.left }, w, h); // le coin haut-gauche reste en place
-      frame = { x: drag.left + f.w / 2, y: drag.top + f.h / 2, w: f.w };
-    } else {
-      const f = fitFrame({ x: p.x + drag.dx, y: p.y + drag.dy, w: frame.w }, w, h);
-      frame = { x: f.x, y: f.y, w: f.w };
-    }
+    const p = at(event), dx = p.x - drag.from.x, dy = p.y - drag.from.y, z = drag.zone;
+    if (drag.grip === 'end') zone = fitZone({ ...z, w: Math.min(z.w + dx, 1 - z.x), h: Math.min(z.h + dy, 1 - z.y) });
+    else if (drag.grip === 'start') {
+      // le coin opposé reste en place
+      const x = Math.max(0, Math.min(z.x + z.w - 0.1, z.x + dx)), y = Math.max(0, Math.min(z.y + z.h - 0.1, z.y + dy));
+      zone = fitZone({ x, y, w: z.x + z.w - x, h: z.y + z.h - y });
+    } else zone = fitZone({ ...z, x: z.x + dx, y: z.y + dy });
     placeGuide();
-  }
-  stage.addEventListener('pointermove', move);
+  });
   for (const type of ['pointerup', 'pointercancel']) stage.addEventListener(type, () => {
     if (!drag) return;
+    const moved = zone !== drag.zone;
     drag = null;
-    savePrefs('live', { frame });
+    if (!moved) return;
+    savePrefs('live', { zone });
     changed();
   });
 
   // ---------- Analyse ----------
   let canvas = null;
-  /** Le cadre et ses alentours, réduits (RGBA) ; ce qui dépasse de l'image reste noir. */
+  /** La zone choisie, réduite (RGBA). */
   function grab() {
     const { w, h } = size();
-    const f = fitFrame(frame, w, h);
-    const sw = f.w * w * LIVE_MARGIN, sh = f.h * h * LIVE_MARGIN;
+    const z = fitZone(zone), sw = z.w * w, sh = z.h * h, k = Math.min(1, LIVE_WIDTH / Math.max(sw, sh));
     canvas ??= document.createElement('canvas');
-    canvas.width = LIVE_WIDTH;
-    canvas.height = Math.round((LIVE_WIDTH * sh) / sw);
+    canvas.width = Math.round(sw * k);
+    canvas.height = Math.round(sh * k);
     const ctx = canvas.getContext('2d', { willReadFrequently: true });
     ctx.imageSmoothingQuality = 'high';
-    ctx.drawImage(source, f.x * w - sw / 2, f.y * h - sh / 2, sw, sh, 0, 0, canvas.width, canvas.height);
+    ctx.drawImage(source, z.x * w, z.y * h, sw, sh, 0, 0, canvas.width, canvas.height);
     return { rgba: ctx.getImageData(0, 0, canvas.width, canvas.height).data, width: canvas.width, height: canvas.height };
   }
-  const look = (part, pass) => analyzer.live(part.rgba.slice(), part.width, part.height, LIVE_PASSES[pass], LIVE_GRID[pass]);
+  const look = (part, side) => analyzer.live(part.rgba.slice(), part.width, part.height, side);
 
   async function ready() {
     if (!analyzer) {
@@ -151,22 +142,23 @@ export async function render(root, { catalog, snapshot, store }) {
     tracker.reset();
     const current = () => alive && mineRun === run && source;
     try {
-      if (!analyzer?.deepReady) say('Chargement de la reconnaissance (25 Mo la première fois)…');
+      if (!analyzer?.deepReady) say('Chargement de la reconnaissance (30 Mo la première fois)…');
       if (!await ready()) { if (current()) say('Reconnaissance indisponible sur cet appareil.'); return; }
       if (!current()) return;
       if (source === still) {
         say('Analyse…');
         const part = grab();
         let hit = null;
-        for (let pass = 0; pass < LIVE_PASSES.length && !hit; pass++) {
-          const result = await look(part, pass);
+        for (const side of LIVE_SIDES) {
+          if (hit) break;
+          const looks = await look(part, side);
           if (!current()) return;
-          hit = tracker.push(result);
+          hit = tracker.push(looks);
         }
-        if (hit) { show(hit); say('Touchez une autre carte, ou ajustez le cadre.'); } else say('Carte non reconnue : ajustez le cadre à ses bords, ou prenez une capture plus nette.');
+        if (hit) { show(hit); say('Carte reconnue.'); } else say('Carte non reconnue : entourez-la avec le cadre, ou prenez une capture plus nette.');
         return;
       }
-      say('Le live est suivi : le cadre doit entourer les cartes montrées.');
+      say('Le live est suivi : le cadre doit entourer la vidéo, sans ce site.');
       await followLive({ grab: () => (video.readyState >= 2 && !drag && !document.hidden ? grab() : null), look, tracker, current, onHit: show });
     } catch (err) {
       console.warn('Live :', err);

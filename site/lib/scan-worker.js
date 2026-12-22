@@ -4,7 +4,7 @@
 import { createPoseSearch, acceptMatch, lookRect, GUIDE, POSES } from './scan.js';
 import { nearest, cropRGBA, glareShare, rotateQuarter, CARD_RATIO, SCAN_RULE } from './fingerprint.js';
 import { loadOpenCV, lookAny, lookPhoto, warpCard } from './contour.js';
-import { liveCards, livePrints } from './live.js';
+import { lookLive } from './live.js';
 import { loadDeep, agreeing, acceptDeep, photoWindows, windowsAround, bestWindow, DEEP_MARGINS } from './deep.js';
 
 const RULE = SCAN_RULE;
@@ -86,12 +86,11 @@ self.onmessage = ({ data }) => {
     return;
   }
   if (data.type === 'live') {
-    // Live (voir live.js) : les découpages d'un passage, comparés au catalogue par le modèle et par l'empreinte.
+    // Live (voir live.js) : les cartes de l'image, trouvées par le détecteur et comparées au catalogue.
     const run = async () => {
       if (!deep) throw new Error('modèle pas encore chargé');
-      const rgba = new Uint8ClampedArray(data.buffer), { width, height, pass, grid } = data;
-      const vecs = await deep.embed(liveCards(rgba, width, height, pass));
-      return { tops: vecs.map((v) => deep.index.nearest(v, { limit: 5 })), prints: livePrints(index, rgba, width, height, grid) };
+      const { width, height, side } = data;
+      return { looks: await lookLive({ index, detector: await deep.detector(), deep }, new Uint8ClampedArray(data.buffer), width, height, side) };
     };
     run().then((look) => self.postMessage({ id: data.id, ...look }), (err) => self.postMessage({ id: data.id, error: String(err?.message ?? err) }));
     return;
