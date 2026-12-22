@@ -7,13 +7,14 @@
 // En rafale : chaque carte reconnue s'empile sous la caméra, qui repart aussitôt ; on ajoute toute la pile d'un coup
 // (ou l'on s'en sert pour estimer un lot sans rien ajouter).
 import {
-  parseScan, mergeScans, pushToPile, pileTotal, createTracker, createEvidence, createImageTracker, preferRead, acceptMatch, checkWithNumber, lookRect, sideways, poseName, GUIDE, POSES, UPRIGHT,
+  parseScan, mergeScans, pushToPile, pileTotal, createTracker, createEvidence, createImageTracker, preferRead, acceptMatch, checkWithNumber, sideways, poseName, GUIDE, UPRIGHT,
 } from '../lib/scan.js';
 import { prepare, readCardPasses, PASSES } from '../lib/ocr.js';
 import { nearest, SCAN_MAX_DISTANCE, SCAN_MIN_GAP, SCAN_MAX_DISTANCE_WITH_NUMBER, SCAN_FAST, SCAN_RULE } from '../lib/fingerprint.js';
 import { loadFingerprints } from '../lib/data.js';
 import { acquireAnalyzer, releaseAnalyzer } from '../lib/analyzer.js';
 import { acceptDeep } from '../lib/deep.js';
+import { cardCorners } from '../lib/contour.js';
 import { DATA_URL } from '../config.js';
 import { displayName, priceOf } from '../lib/model.js';
 import { formatEuro } from '../lib/format.js';
@@ -25,6 +26,10 @@ const UNCLEAR_MS = 1500; // carte vue sans être reconnue depuis ce temps : cons
 const DEEP_EVERY_MS = 2500; // second recours (modèle de reconnaissance) au plus une fois par tant de temps
 const GLARE_HINT = 0.04; // part du cadre en reflet au-delà de laquelle on conseille d'incliner la carte
 const FRAME_WIDTH = 375; // largeur de l'aperçu analysé : la carte y fait environ 300 px (le catalogue : images de 200 à 250 px)
+const PHOTO_SIDE = 800; // plus grand côté d'une photo choisie, pour l'analyse
+const IDLE_AFTER_MS = 3000; // rien qui ressemble à une carte depuis ce temps : cadence réduite (batterie, chaleur)
+const IDLE_WAIT_MS = 200; // … entre deux images
+const IDLE_READ_MS = 2000; // … entre deux lectures du numéro
 const ALTERNATIVES = 2; // autres possibilités affichées sous la carte reconnue
 const BURST_PAUSE_MS = 400; // rafale : image figée un instant après chaque carte, le temps de voir qu'elle est prise
 const PILE_KEY = 'carnet:scanpile'; // pile de la rafale, gardée sur l'appareil (aller voir une fiche, app fermée par le téléphone…)
@@ -106,19 +111,34 @@ function grabFrame(source) {
   return { rgba: data, width: grabCanvas.width, height: grabCanvas.height };
 }
 
+/** Photo choisie, entière, réduite à PHOTO_SIDE au plus (RGBA) : la carte y est cherchée par le worker. */
+function photoFrame(image) {
+  const scale = Math.min(1, PHOTO_SIDE / Math.max(image.naturalWidth, image.naturalHeight));
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
+  canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
+  return { rgba: ctx.getImageData(0, 0, canvas.width, canvas.height).data, width: canvas.width, height: canvas.height };
+}
+
 /**
- * Photo choisie : la carte peut y être dans n'importe quel sens, et une carte couchée remplit une photo en paysage.
- * Tous les sens sont essayés sur la photo entière : { hash, top, pose }.
+ * La carte seule, redressée, pour lire son numéro : `corners` (coins de la carte dans son sens, en fractions de `box`, partie
+ * de la source en pixels). Transformation affine calée sur le bord gauche et le bas de la carte, là où est le numéro.
  */
-function lookPhoto(index, image) {
-  let best = null;
-  for (const pose of POSES) {
-    const canvas = frameCanvas(image, FRAME_WIDTH * (pose.turn % 2 ? 1 / CARD_RATIO : 1), null, pose.turn % 2 ? 1 / CARD_RATIO : CARD_RATIO);
-    const { data } = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height);
-    const look = { ...lookRect(index, data, canvas.width, canvas.height, { x: 0, y: 0, w: 1, h: 1 }, pose), pose };
-    if (look.top[0] && (!best || look.top[0].distance < best.top[0].distance)) best = look;
-  }
-  return best ?? { hash: null, top: [], pose: UPRIGHT };
+function cardCanvas(source, box, corners) {
+  const [tl, , br, bl] = corners.map((p) => ({ x: box.x + p.x * box.w, y: box.y + p.y * box.h }));
+  const out = document.createElement('canvas');
+  out.width = Math.max(1, Math.round(Math.hypot(br.x - bl.x, br.y - bl.y)));
+  out.height = Math.max(1, Math.round(Math.hypot(tl.x - bl.x, tl.y - bl.y)));
+  // axes de la carte dans la source ; la matrice inverse amène la carte sur le canvas
+  const m = new DOMMatrix([(br.x - bl.x) / out.width, (br.y - bl.y) / out.width, (bl.x - tl.x) / out.height, (bl.y - tl.y) / out.height, tl.x, tl.y]).inverse();
+  const ctx = out.getContext('2d', { willReadFrequently: true });
+  ctx.imageSmoothingQuality = 'high';
+  ctx.setTransform(m);
+  ctx.drawImage(source, 0, 0);
+  return out;
 }
 
 /** Les cartes `cards` (qui portent le numéro lu) classées par ressemblance avec l'empreinte : [{ id, distance }]. */
@@ -178,6 +198,11 @@ export async function render(root, { catalog, snapshot, store, param }) {
   }
   let useBitmaps = typeof createImageBitmap === 'function'; // capture par ImageBitmap (repli sur un canvas si elle échoue)
   let analyzer = null; // reconnaissance par l'image, dans un worker si possible (voir analyzer.js)
+  let corners = null; // coins de la carte sur la dernière image (dans son sens, en fractions de l'aperçu), si le contour l'a trouvée
+  let maybe = null; // carte vue par le contour mais non retenue : { corners, pose }, lue une fois sur deux
+  let readMaybe = false;
+  let lastSeen = performance.now(); // dernière image où quelque chose ressemblait à une carte
+  const idle = () => performance.now() - lastSeen > IDLE_AFTER_MS;
   let pose = UPRIGHT; // sens de la carte dans le cadre trouvé par l'image (droite, à l'envers, de côté, de travers)
   let index = null; // empreintes du catalogue
   let lastRead = []; // dernières cartes trouvées par le texte lu (OCR)
@@ -270,12 +295,18 @@ export async function render(root, { catalog, snapshot, store, param }) {
 
   // ---------- Lecture en continu ----------
   // `rect` : la carte dans l'image (le cadre de visée pour la caméra) ; `quick` : une seule passe de lecture ;
-  // `pose` : sens de la carte (le numéro est lu sur la carte redressée).
-  async function read(source, { rect = null, quick = false, pose = UPRIGHT } = {}) {
+  // `pose` : sens de la carte (le numéro est lu sur la carte redressée) ; `corners` : ses coins, en fractions de l'aperçu
+  // (ou de la photo entière, `whole`) : le numéro est alors lu là où il est vraiment, même si la carte est petite ou décalée.
+  async function read(source, { rect = null, quick = false, pose = UPRIGHT, corners = null, whole = false } = {}) {
     const side = pose.turn % 2;
-    const canvas = frameCanvas(source, null, rect && side ? sideways(rect) : rect, side && !rect ? 1 / CARD_RATIO : CARD_RATIO);
-    const texts = await readCardPasses(orient(canvas, pose), { cardTop: 0, passes: quick ? PASSES.slice(0, 1) : PASSES });
-    return mergeScans(texts.map((text) => parseScan(text, catalog)));
+    const passes = quick ? PASSES.slice(0, 1) : PASSES;
+    const parse = async (canvas, list) => mergeScans((await readCardPasses(canvas, { cardTop: 0, passes: list })).map((text) => parseScan(text, catalog)));
+    const byFrame = () => orient(frameCanvas(source, null, rect && side ? sideways(rect) : rect, side && !rect ? 1 / CARD_RATIO : CARD_RATIO), pose);
+    if (!corners) return parse(byFrame(), passes);
+    const box = whole ? { x: 0, y: 0, w: source.naturalWidth, h: source.naturalHeight } : cropBox(source);
+    const fallback = quick ? null : byFrame(); // découpé maintenant : la caméra peut repartir pendant la lecture
+    const result = await parse(cardCanvas(source, box, corners), passes);
+    return result.candidates.length || !fallback ? result : parse(fallback, passes.slice(0, 1));
   }
 
   // Texte (OCR) : lent, en continu tant que la caméra cherche.
@@ -284,7 +315,8 @@ export async function render(root, { catalog, snapshot, store, param }) {
     const wait = (ms) => { timer = setTimeout(loop, ms); };
     if (paused || document.hidden || !stream || video.readyState < 2) return wait(400);
     try {
-      const result = evidence.add(await read(video, { rect: GUIDE, quick: true, pose }));
+      readMaybe = !readMaybe && !!maybe;
+      const result = evidence.add(await read(video, { rect: GUIDE, quick: true, pose, corners, ...(readMaybe ? maybe : {}) }));
       if (!alive || paused) return wait(400);
       lastRead = result.candidates;
       if (result.number) lastNumber = { number: result.number, official: result.official };
@@ -297,7 +329,7 @@ export async function render(root, { catalog, snapshot, store, param }) {
       if (!index) pill.textContent = `Lecture impossible : ${err.message}`;
       return wait(5000);
     }
-    wait(700); // la lecture du texte laisse la main à la reconnaissance par l'image, plus rapide
+    wait(idle() ? IDLE_READ_MS : 700); // la lecture du texte laisse la main à la reconnaissance par l'image, plus rapide
   }
 
   // Image : rapide, plusieurs fois par seconde.
@@ -325,12 +357,16 @@ export async function render(root, { catalog, snapshot, store, param }) {
       const { hash, top, glare } = look;
       lastHash = hash;
       pose = look.pose;
+      const fractions = (points, turned) => cardCorners(points, turned).map((p) => ({ x: p.x / look.width, y: p.y / look.height }));
+      corners = look.contour ? fractions(look.contour, pose) : null;
+      maybe = !look.contour && look.seen && look.seenPose ? { corners: fractions(look.seen, look.seenPose), pose: look.seenPose } : null;
       // Carte trouvée (contour) mais pas reconnue depuis un moment : le plus souvent une image floue, téléphone trop près.
       if ((look.seen ?? look.contour) && !acceptMatch(top, RULE)) cardSeenSince ??= performance.now(); else cardSeenSince = null;
       // Contour montré seulement s'il désigne une carte qui se détache (reconnue, ou nettement plus proche que les
       // autres) : un rectangle quelconque trouvé dans l'image n'est pas dessiné.
       const accepted = acceptMatch(top, RULE);
       const standsOut = top.length > 4 && top[4].distance - top[0].distance >= SCAN_MIN_GAP;
+      if (look.seen || accepted || standsOut) lastSeen = performance.now();
       drawOutline(accepted || standsOut ? look : { ...look, contour: null }, accepted);
       if (diag) showDiag(top, look, grabMs, performance.now() - t0);
       // Grand reflet sur la carte : en l'inclinant un peu, le reflet se déplace et l'image suivante passe.
@@ -355,7 +391,7 @@ export async function render(root, { catalog, snapshot, store, param }) {
     }
     // Dans un worker, l'analyse ne bloque pas l'écran : image suivante presque aussitôt. Sinon, une pause pour l'aperçu
     // et la lecture du numéro.
-    wait(analyzer.threaded ? 30 : 150);
+    wait(idle() ? IDLE_WAIT_MS : analyzer.threaded ? 30 : 150);
   }
 
   // Mode diagnostic : distance de la carte la plus proche, écart avec la 5e, durée d'analyse et cadence.
@@ -413,7 +449,7 @@ export async function render(root, { catalog, snapshot, store, param }) {
     const shown = current;
     shown.check = 'checking';
     drawResult();
-    const result = await read(source, source === video ? { rect: GUIDE, pose } : {}).catch(() => null);
+    const result = await read(source, source === video ? { rect: GUIDE, pose, corners } : {}).catch(() => null);
     if (current !== shown || shown.picked) return; // autre carte entre-temps, ou choix fait à la main
     const ids = [shown.card, ...shown.others].map((c) => c.id);
     const readCards = result?.candidates ?? [];
@@ -456,6 +492,9 @@ export async function render(root, { catalog, snapshot, store, param }) {
     resetReading();
     frame.classList.remove('hit');
     paused = false;
+    lastSeen = performance.now();
+    corners = null;
+    maybe = null;
     if (stream) video.play().catch(() => {});
     pill.textContent = stream ? 'Recherche d’une carte…' : pill.textContent;
     if (prefs.mode === 'burst') drawPile();
@@ -483,7 +522,7 @@ export async function render(root, { catalog, snapshot, store, param }) {
     savePile(pile);
     drawPile();
     // Numéro lu sur une copie de l'image, en arrière-plan : la caméra repart sans attendre la lecture (1 à 2 s).
-    if (!check && !fromPhoto && stream) burstCheck(entry, frameCanvas(video), lastHash, pose);
+    if (!check && !fromPhoto && stream) burstCheck(entry, frameCanvas(video), lastHash, pose, corners);
     await new Promise((resolve) => setTimeout(resolve, BURST_PAUSE_MS));
     if (!alive || prefs.mode !== 'burst') return;
     resetReading();
@@ -496,8 +535,8 @@ export async function render(root, { catalog, snapshot, store, param }) {
   }
 
   /** Lecture du numéro sur `snapshot` (l'image de la carte prise) : corrige une réédition prise pour une autre. */
-  async function burstCheck(entry, snapshot, hash, cardPose) {
-    const result = await read(snapshot, { rect: GUIDE, pose: cardPose }).catch(() => null);
+  async function burstCheck(entry, snapshot, hash, cardPose, cardAt) {
+    const result = await read(snapshot, { rect: GUIDE, pose: cardPose, corners: cardAt }).catch(() => null);
     if (!alive || !pile.includes(entry) || entry.picked) return; // écran quitté, carte retirée ou choisie à la main
     const readCards = result?.candidates ?? [];
     const ranked = index && hash && readCards.length ? rankByImage(index, hash, readCards) : [];
@@ -707,10 +746,19 @@ export async function render(root, { catalog, snapshot, store, param }) {
     try {
       await image.decode();
       await indexReady;
-      const look = index ? lookPhoto(index, image) : { hash: null, top: [], pose: UPRIGHT };
+      let look = { hash: null, top: [], pose: UPRIGHT };
+      let deepTop = []; // second recours, si l'empreinte ne reconnaît rien
+      if (analyzer) {
+        const photo = photoFrame(image);
+        look = await analyzer.photo(photo.rgba, photo.width, photo.height);
+        if (acceptDeep(look.deepTop ?? [])) deepTop = look.deepTop;
+      }
       lastHash = look.hash;
+      // Numéro lu sur la carte trouvée par le contour, même quand son empreinte n'a pas été retenue.
+      const shape = look.contour ?? look.seen, turned = look.contour ? look.pose : look.seenPose ?? look.pose;
+      const at = shape ? cardCorners(shape, turned).map((p) => ({ x: p.x / look.width, y: p.y / look.height })) : null;
       // Image et numéro lus ensemble : le numéro confirme ou corrige ce que l'image propose (lu sur la carte redressée).
-      const result = await read(image, { pose: look.pose }).catch(() => ({ number: null, candidates: [] }));
+      const result = await read(image, { pose: turned, corners: at, whole: true }).catch(() => ({ number: null, candidates: [] }));
       if (result.number) lastNumber = { number: result.number, official: result.official };
       if (acceptMatch(look.top, RULE)) {
         const ranked = look.hash && result.candidates.length ? rankByImage(index, look.hash, result.candidates) : [];
@@ -718,6 +766,7 @@ export async function render(root, { catalog, snapshot, store, param }) {
         return detected(cardsOf(out.ids), ALTERNATIVES, out.status === 'unread' ? null : out.status);
       }
       if (result.candidates.length) return detected(byImage(result.candidates), 5, 'confirmed');
+      if (deepTop.length) return detected(cardsOf(deepTop.map((r) => r.id)));
       pill.textContent = before;
       resultBox.innerHTML = `<div class="banner">Photo non reconnue${result.number ? ` (lu ${esc(result.number)}${result.official ? `/${esc(result.official)}` : ''})` : ''}. Cadrez la carte entière, à plat et sans reflet.</div>`;
     } catch {

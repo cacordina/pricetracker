@@ -184,18 +184,48 @@ export function poseFromCorners(corners, upsideDown) {
 }
 
 /**
+ * Coins de la carte dans son propre sens (haut-gauche, haut-droit, bas-droit, bas-gauche de la carte), à partir des coins
+ * dans l'image et des quarts de tour de `pose` (voir poseFromCorners).
+ */
+export const cardCorners = (corners, { turn = 0 } = {}) => corners.map((_, i) => corners[(i - turn + 4) % 4]);
+
+/** Partie centrale d'une image aux proportions `ratio`, en fractions. */
+function centered(width, height, ratio) {
+  const w = Math.min(1, (height * ratio) / width), h = Math.min(1, width / ratio / height);
+  return { x: (1 - w) / 2, y: (1 - h) / 2, w, h };
+}
+
+/**
+ * Photo choisie (RGBA, entière) : la carte cherchée par son contour, où qu'elle soit, sinon la photo supposée cadrée sur
+ * la carte, dans tous les sens. Même forme de résultat que lookAny ; `rect` : partie de la photo analysée sans contour.
+ */
+export function lookPhoto(cv, index, rgba, width, height, { rule, accept, poses, lookRect }) {
+  const card = cv ? lookCard(cv, index, rgba, width, height, { zone: null }) : null;
+  const byContour = card && { hash: card.hash, top: card.top, pose: poseFromCorners(card.corners, card.upsideDown), contour: card.corners, seen: card.corners };
+  if (byContour && accept(card.top, rule)) return byContour;
+  let best = byContour;
+  for (const pose of poses) {
+    const rect = centered(width, height, pose.turn % 2 ? 1 / CARD_RATIO : CARD_RATIO);
+    const look = lookRect(index, rgba, width, height, rect, pose);
+    if (look.top[0] && (!best?.top[0] || look.top[0].distance < best.top[0].distance)) best = { ...look, pose, rect, contour: null, seen: byContour?.seen ?? null, seenPose: byContour?.pose ?? null };
+  }
+  return best ?? { hash: null, top: [], pose: poses[0], contour: null, seen: null };
+}
+
+/**
  * Une image de l'aperçu : contour d'abord (si OpenCV est prêt), et s'il donne une carte acceptée par `rule`, rien d'autre.
  * Sinon les découpages du cadre dans les différents sens (`search`, voir createPoseSearch), et le meilleur des deux.
  * Renvoie { hash, top, pose, contour, seen } (`contour` : coins de la carte retenue, ou null ; `seen` : coins de la carte
- * trouvée par le contour, retenue ou non).
+ * trouvée par le contour, retenue ou non ; `seenPose` : son sens).
  */
 export function lookAny(cv, index, search, rgba, width, height, { rule, accept, contour = {}, full = null }) {
   const card = cv ? lookCard(cv, index, rgba, width, height, contour, full) : null;
   const seen = card?.corners ?? null; // carte trouvée par le contour, même si le cadre donne une meilleure empreinte
   if (card && accept(card.top, rule)) return { hash: card.hash, top: card.top, pose: poseFromCorners(card.corners, card.upsideDown), contour: card.corners, seen };
+  const seenPose = card && poseFromCorners(card.corners, card.upsideDown);
   const look = search.look(index, rgba, width, height);
   if (card && card.top[0] && (!look.top[0] || card.top[0].distance < look.top[0].distance)) {
     return { hash: card.hash, top: card.top, pose: poseFromCorners(card.corners, card.upsideDown), contour: card.corners, seen };
   }
-  return { ...look, contour: null, seen };
+  return { ...look, contour: null, seen, seenPose };
 }

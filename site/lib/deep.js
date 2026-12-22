@@ -12,8 +12,13 @@ export const ORT_VERSION = '1.31.1';
 export const ORT_BASE = `https://cdn.jsdelivr.net/npm/onnxruntime-web@${ORT_VERSION}/dist/`;
 export const IN_W = 224, IN_H = 313; // carte redressée vue par le modèle ; il n'en garde que le carré central
 export const DEEP_W = IN_W, DEEP_H = IN_H;
-/** Acceptation d'un résultat du modèle : similarité de la meilleure carte, et écart avec la deuxième. */
-export const DEEP_RULE = { minSim: 0.8, minGap: 0.06 }; // mesure : 0,4 % de fausses reconnaissances sur 239 images sans carte
+/**
+ * Acceptation d'un résultat du modèle : similarité de la meilleure carte, et écart avec la 5e (gapRank 4), comme pour
+ * l'empreinte : les rééditions d'une même illustration, presque à égalité, ne bloquent pas ; le numéro lu les départage.
+ * Mesure (400 cartes × 7 situations, 239 images sans carte) : 92,0 % reconnues et aucune fausse reconnaissance, contre
+ * 90,7 % et 1,3 % avec la règle précédente (0,8, et 0,06 d'écart avec la 2e).
+ */
+export const DEEP_RULE = { minSim: 0.75, minGap: 0.2, gapRank: 4 };
 
 /** Image RGBA réduite (ou agrandie) en bilinéaire à w × h. */
 export function resizeRGBA(rgba, width, height, w, h) {
@@ -90,8 +95,8 @@ export function createDeepIndex({ ids, mean, pca, scale, rows }) {
 }
 
 /** Le modèle donne-t-il une carte sûre ? */
-export const acceptDeep = (top, { minSim, minGap } = DEEP_RULE) =>
-  !!top[0] && top[0].sim >= minSim && (!top[1] || top[0].sim - top[1].sim >= minGap);
+export const acceptDeep = (top, { minSim, minGap, gapRank = 1 } = DEEP_RULE) =>
+  !!top[0] && top[0].sim >= minSim && (!top[1] || top[0].sim - top[Math.min(gapRank, top.length - 1)].sim >= minGap);
 
 const openCache = async () => (typeof caches !== 'undefined' ? caches.open('scanner-models').catch(() => null) : null);
 

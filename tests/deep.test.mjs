@@ -39,11 +39,13 @@ test('createDeepIndex : la carte la plus proche en tête, similarité cosinus', 
   assert.ok(top[0].sim > 0.99 && top[0].sim <= 1.001);
 });
 
-test('acceptDeep : similarité et écart avec la deuxième', () => {
+test('acceptDeep : similarité, et écart avec la dernière candidate comparée', () => {
   assert.equal(acceptDeep([{ sim: 0.9 }, { sim: 0.6 }]), true);
   assert.equal(acceptDeep([{ sim: 0.9 }, { sim: 0.89 }]), false);
   assert.equal(acceptDeep([{ sim: 0.5 }]), false);
   assert.equal(acceptDeep([]), false);
+  // écart mesuré avec une candidate plus lointaine : les rééditions de la même illustration ne bloquent plus
+  assert.equal(acceptDeep([{ sim: 0.9 }, { sim: 0.89 }, { sim: 0.6 }], { minSim: 0.8, minGap: 0.06, gapRank: 2 }), true);
 });
 
 test('loadDeep : modèle non publié, erreur claire', async () => {
