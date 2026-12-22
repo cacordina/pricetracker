@@ -84,3 +84,27 @@ export function createAnalyzer(index, { deepBase = null } = {}) {
     close() { worker.terminate(); fallback?.close(); },
   };
 }
+
+// Analyseur gardé d'une ouverture du scanner à l'autre : OpenCV et le modèle ne sont pas relancés à chaque fois. Libéré
+// (avec sa mémoire) après IDLE_MS sans scanner.
+const IDLE_MS = 3 * 60 * 1000;
+let kept = null; // { analyzer, index, timer }
+
+/** L'analyseur gardé s'il convient encore, sinon un nouveau. À rendre avec releaseAnalyzer. */
+export function acquireAnalyzer(index, options, { create = createAnalyzer } = {}) {
+  if (kept) {
+    clearTimeout(kept.timer);
+    if (kept.index === index && kept.analyzer.threaded) { kept.analyzer.reset(); return kept.analyzer; }
+    kept.analyzer.close();
+  }
+  kept = { analyzer: create(index, options), index, timer: null };
+  return kept.analyzer;
+}
+
+/** Scanner quitté : l'analyseur reste prêt quelque temps, puis est fermé. */
+export function releaseAnalyzer(analyzer, { idleMs = IDLE_MS } = {}) {
+  if (kept?.analyzer !== analyzer) { analyzer.close(); return; }
+  clearTimeout(kept.timer);
+  kept.timer = setTimeout(() => { analyzer.close(); if (kept?.analyzer === analyzer) kept = null; }, idleMs);
+  kept.timer.unref?.(); // sous Node (tests), ne retient pas le processus
+}

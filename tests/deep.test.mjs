@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { resizeRGBA, modelInput, createDeepIndex, acceptDeep, loadDeep, IN_W, IN_H } from '../site/lib/deep.js';
+import { resizeRGBA, modelInput, createDeepIndex, acceptDeep, loadDeep, dropStale, modelUrl, IN_W, IN_H } from '../site/lib/deep.js';
 
 const solid = (w, h, [r, g, b]) => {
   const px = new Uint8ClampedArray(w * h * 4);
@@ -49,4 +49,17 @@ test('acceptDeep : similarité et écart avec la deuxième', () => {
 test('loadDeep : modèle non publié, erreur claire', async () => {
   const fetchImpl = async () => ({ ok: false, status: 404 });
   await assert.rejects(loadDeep('https://exemple.test/data/cardcorpus', { fetchImpl, ortImpl: {} }), /non publié/);
+});
+
+test('modelUrl : change avec le contenu du fichier, pas avec le reste du modèle', () => {
+  const spec = { version: 'v2', files: { 'matcher-int8.onnx': 'aaa' } };
+  assert.equal(modelUrl('d', 'matcher-int8.onnx', spec), 'd/matcher-int8.onnx?v=aaa');
+  assert.equal(modelUrl('d', 'ids.u32', { version: 'v2' }), 'd/ids.u32?v=v2'); // ancien spec.json
+});
+
+test('dropStale : efface les anciennes versions, garde les fichiers utilisés', async () => {
+  let urls = ['https://x.test/m?v=1', 'https://x.test/m?v=2', 'https://x.test/ids?v=1'];
+  const cache = { keys: async () => urls.map((url) => ({ url })), delete: async ({ url }) => { urls = urls.filter((u) => u !== url); } };
+  await dropStale(cache, ['https://x.test/m?v=2', 'https://x.test/ids?v=1']);
+  assert.deepEqual(urls, ['https://x.test/m?v=2', 'https://x.test/ids?v=1']);
 });

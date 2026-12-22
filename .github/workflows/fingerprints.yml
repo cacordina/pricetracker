@@ -117,6 +117,13 @@ jobs:
           python scripts/experiment-cardcorpus.py --cache .images --out out --previous data/cardcorpus ${{ inputs.cardcorpus && '--degraded out/degraded' || '' }}
           if [ -f out/cardcorpus.md ]; then cat out/cardcorpus.md >> "$GITHUB_STEP_SUMMARY"; fi
           rm -rf out/degraded
+      # Le modèle doit se charger avec la version d'ONNX Runtime Web du site (site/lib/deep.js) ; sinon l'ancien reste en ligne.
+      - name: Vérifier que le site sait lire le modèle
+        run: |
+          [ -f out/cardcorpus/spec.json ] || exit 0
+          mkdir -p .ort && npm install --prefix .ort --no-save "onnxruntime-web@$(node scripts/check-model.mjs --version)"
+          node scripts/check-model.mjs out/cardcorpus .ort/node_modules/onnxruntime-web \
+            || { echo "::error::Le modèle ne se charge pas dans le site : il n'est pas publié."; rm -rf out/cardcorpus; }
       - name: Ménage des cartes abîmées
         if: always()
         run: rm -rf out/degraded

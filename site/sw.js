@@ -3,6 +3,7 @@
 //   remplace VERSION et PRECACHE ; une nouvelle version s'installe d'un bloc et le site se recharge au
 //   changement d'écran suivant (app.js), pour ne jamais mélanger deux versions.
 // - Données (prix, catalogue, historiques) : réseau d'abord, dernière copie reçue si le réseau manque.
+// - Modèle du scanner (data/cardcorpus/…?v=…, 25 Mo) : laissé au scanner, qui garde sa propre copie (lib/deep.js).
 // - Tout le reste (Supabase, images des cartes, polices, Tesseract) passe sans être touché.
 // - Notifications : alertes de prix cible envoyées par la tâche quotidienne (scripts/notify.mjs).
 const VERSION = 'dev';
@@ -11,6 +12,8 @@ const PRECACHE = [];
 const SHELL = `shell-${VERSION}`;
 const DATA = 'data';
 const DATA_TIMEOUT_MS = 6000;
+
+const isModelFile = (url) => url.pathname.includes('/data/cardcorpus/') && url.searchParams.has('v');
 
 self.addEventListener('install', (event) => {
   event.waitUntil((async () => {
@@ -33,6 +36,9 @@ self.addEventListener('install', (event) => {
 self.addEventListener('activate', (event) => {
   event.waitUntil((async () => {
     for (const key of await caches.keys()) if (key.startsWith('shell-') && key !== SHELL) await caches.delete(key);
+    // Copies du modèle du scanner gardées ici par les versions précédentes, en double de celles du scanner.
+    const data = await caches.open(DATA);
+    for (const request of await data.keys()) if (isModelFile(new URL(request.url))) await data.delete(request);
     await self.clients.claim();
   })());
 });
@@ -41,7 +47,7 @@ self.addEventListener('fetch', (event) => {
   const { request } = event;
   if (request.method !== 'GET') return;
   const url = new URL(request.url);
-  if (url.origin !== location.origin) return;
+  if (url.origin !== location.origin || isModelFile(url)) return;
   const path = url.pathname.slice(new URL(self.registration.scope).pathname.length);
   if (path.startsWith('data/')) event.respondWith(networkFirst(request, DATA, DATA_TIMEOUT_MS));
   else if (request.mode === 'navigate') event.respondWith(shell(new Request('index.html'), request));

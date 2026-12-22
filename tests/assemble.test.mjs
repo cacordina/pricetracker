@@ -31,3 +31,21 @@ test('assemblage : historiques de l’ancien format publiés par année', async 
   assert.equal((await read('catalog.json')).cards[0].t, undefined);
   await assert.rejects(stat(join(out, 'data', 'history', 'SV8a.json')));
 });
+
+test('assemblage : empreinte de chaque fichier du modèle du scanner, inchangée quand le fichier ne change pas', async () => {
+  const data = await mkdtemp(join(tmpdir(), 'data-'));
+  const out = join(await mkdtemp(join(tmpdir(), 'out-')), '_site');
+  await mkdir(join(data, 'cardcorpus'));
+  await writeFile(join(data, 'catalog.json'), JSON.stringify({ sets: {}, cards: [] }));
+  await writeFile(join(data, 'snapshot.json'), JSON.stringify({ date: '2027-01-01', cards: {} }));
+  const files = async (version, rows) => {
+    await writeFile(join(data, 'cardcorpus', 'spec.json'), JSON.stringify({ version }));
+    await writeFile(join(data, 'cardcorpus', 'matcher-int8.onnx'), 'modèle');
+    await writeFile(join(data, 'cardcorpus', 'catalog-pca128.i8'), rows);
+    await assembleSite(data, out);
+    return JSON.parse(await readFile(join(out, 'data', 'cardcorpus', 'spec.json'), 'utf8')).files;
+  };
+  const a = await files('v1', 'un'), b = await files('v2', 'deux');
+  assert.equal(a['matcher-int8.onnx'], b['matcher-int8.onnx']);
+  assert.notEqual(a['catalog-pca128.i8'], b['catalog-pca128.i8']);
+});
