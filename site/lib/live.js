@@ -3,7 +3,7 @@
 // cartes. L'utilisateur pose donc un cadre là où le vendeur montre ses cartes ; le modèle de deep.js regarde plusieurs
 // découpages autour de ce cadre, qui doivent s'accorder. Fonctions pures, testées avec node --test ; mesure :
 // scripts/measure-live.mjs.
-import { CARD_RATIO, cropRGBA, tiltRGBA } from './fingerprint.js';
+import { CARD_RATIO, cropRGBA, tiltRGBA, scanHash, nearest } from './fingerprint.js';
 
 /**
  * Découpages essayés : taille par rapport au cadre et inclinaison (degrés), en deux passages de quatre. Plutôt plus petits que
@@ -15,8 +15,8 @@ export const LIVE_PASSES = [
   [{ size: 0.5, tilt: 5 }, { size: 0.7, tilt: -5 }, { size: 0.85, tilt: 0 }, { size: 0.95, tilt: 5 }],
 ];
 /** Partie de l'image envoyée à l'analyse : le cadre, élargi d'autant (contient tous les découpages). */
-export const LIVE_MARGIN = 1.15;
-export const LIVE_WIDTH = 420; // largeur de cette partie, une fois réduite
+export const LIVE_MARGIN = 1.3;
+export const LIVE_WIDTH = 460; // largeur de cette partie, une fois réduite
 
 /**
  * Règles d'acceptation, l'une ou l'autre : part des découpages d'accord, similarité et écart avec la 5e du meilleur d'entre
@@ -37,6 +37,30 @@ export function liveCards(rgba, width, height, pass) {
   return liveRects(pass).map(({ tilt, ...rect }) => {
     const c = cropRGBA(rgba, width, height, rect);
     return tilt ? tiltRGBA(c.rgba, c.width, c.height, tilt) : c;
+  });
+}
+
+/**
+ * Découpages pour l'empreinte, en deux passages comme LIVE_PASSES. L'empreinte ne reconnaît la carte que découpée à ses bords,
+ * mais ne coûte qu'environ 1 ms : on en essaie beaucoup.
+ */
+export const LIVE_GRID = [0, 1].map((pass) => {
+  const list = [];
+  let k = 0;
+  for (const size of [0.7, 0.8, 0.9, 1, 1.12, 1.25]) for (const tilt of [0, 4, -4]) for (const dx of [-0.06, 0, 0.06]) for (const dy of [-0.05, 0, 0.05]) if (k++ % 2 === pass) list.push({ size, tilt, dx, dy });
+  return list;
+});
+
+/** La carte la plus proche d'après l'empreinte, pour chaque découpage : [{ id, distance }]. */
+export function livePrints(index, rgba, width, height, grid) {
+  const tilted = new Map(); // l'image entière est inclinée une fois par angle
+  return grid.map(({ size, tilt, dx, dy }) => {
+    if (!tilted.has(tilt)) tilted.set(tilt, tilt ? tiltRGBA(rgba, width, height, tilt) : { rgba, width, height });
+    const img = tilted.get(tilt), s = size / LIVE_MARGIN;
+    const inside = (v) => Math.max(0, Math.min(1 - s, v));
+    const c = cropRGBA(img.rgba, img.width, img.height, { x: inside((1 - s) / 2 + dx), y: inside((1 - s) / 2 + dy), w: s, h: s });
+    const [first] = nearest(index, scanHash(c.rgba, c.width, c.height), { limit: 1 });
+    return { id: first.id, distance: first.distance };
   });
 }
 

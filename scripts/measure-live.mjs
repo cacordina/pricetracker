@@ -10,7 +10,7 @@ import { join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { CARD_RATIO } from '../site/lib/fingerprint.js';
-import { LIVE_PASSES, LIVE_MARGIN, LIVE_WIDTH, LIVE_RULES, liveCards, vote, acceptVote } from '../site/lib/live.js';
+import { LIVE_PASSES, LIVE_MARGIN, LIVE_WIDTH, LIVE_RULES, LIVE_GRID, liveCards, livePrints, vote, acceptVote } from '../site/lib/live.js';
 import { samplePool } from './lib/degrade-card.mjs';
 
 const { values } = parseArgs({ options: {
@@ -31,7 +31,7 @@ const jobs = [
   ...picks.map((id) => ({ level: 'moyenne', id, file: fileOf.get(id), loose: 1.7 })),
   // sans carte : fond seul, ou un produit scellé à la place de la carte
   ...Array.from({ length: 240 }, (_, k) => ({ level: Object.keys(LEVELS)[k % 3], id: null, file: k % 2 ? boxes[k % boxes.length] : null })),
-].map((job, i) => ({ ...job, seed: 1000 + i * 7919 }));
+].map((job, i) => ({ ...job, seed: 1000 + i * 7919, overlay: i % 2 === 1 }));
 
 if (values.shard === undefined) await main(); else await work();
 
@@ -59,6 +59,7 @@ async function main() {
     `| **règles du site** | | | ${cells(LIVE_RULES)} |`,
     ...[0.375, 0.5, 0.625, 0.75].flatMap((share) => [0.75, 0.8, 0.85].flatMap((minSim) => [0.08, 0.1, 0.12, 0.14, 0.17].map((minGap) => `| ${share} | ${minSim} | ${minGap} | ${cells([{ share, minSim, minGap }])} |`)))];
   await mkdir(values.out, { recursive: true });
+  await writeFile(join(values.out, 'live-rows.json'), JSON.stringify(rows)); // résultats bruts, pour essayer d'autres règles sans tout refaire
   await writeFile(join(values.out, 'live.md'), lines.join('\n'));
   console.log(lines.join('\n'));
 }
@@ -72,9 +73,10 @@ async function work() {
   ort.env.wasm.numThreads = 1; // comme sur le site (page non isolée)
   const deep = await loadDeep('modele', { ortImpl: ort, fetchImpl: async (url) => new Response(await readFile(join(values.data, 'cardcorpus', url.split('/').at(-1).split('?')[0]))) });
   const image = (f) => readFile(join(values.cache, f));
+  const index = new Uint8Array(await readFile(join(values.data, 'fingerprints.bin')));
   const W = LIVE_WIDTH, H = Math.round(LIVE_WIDTH / CARD_RATIO);
 
-  async function scene({ file, level, seed, loose = 1 }) {
+  async function scene({ file, level, seed, loose = 1, overlay = false }) {
     let s = seed % 2147483647;
     const rnd = () => { s = (s * 16807) % 2147483647; return s / 2147483647; };
     for (let i = 0; i < 5; i++) rnd();
@@ -97,11 +99,15 @@ async function work() {
       const at = (size, len) => Math.max(0, Math.min(size - len, Math.round((size - len) / 2 + (rnd() - 0.5) * 0.2 * len))); // décalé de 10 % au plus
       layers.push({ input, left: at(W, w), top: at(H, h) });
     }
+    // interface de l'application par-dessus (messages en bas à gauche, boutons à droite), nette, posée après la compression
+    const say = (i) => `<circle cx="${W * 0.06}" cy="${H * (0.56 + i * 0.09)}" r="${W * 0.04}" fill="hsl(${rnd() * 360} 60% 50%)"/><rect x="${W * 0.13}" y="${H * (0.535 + i * 0.09)}" width="${W * (0.15 + rnd() * 0.15)}" height="${H * 0.015}" fill="#ccc"/><rect x="${W * 0.13}" y="${H * (0.56 + i * 0.09)}" width="${W * (0.25 + rnd() * 0.35)}" height="${H * 0.02}" fill="#fff"/>`;
+    const button = (i) => `<rect x="${W * 0.88}" y="${H * (0.42 + i * 0.1)}" width="${W * 0.06}" height="${W * 0.06}" rx="6" fill="none" stroke="#fff" stroke-width="4"/>`;
+    const chat = Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}">${overlay ? [0, 1, 2, 3, 4].map((i) => say(i) + button(i)).join('') : ''}</svg>`);
     const [px, quality] = LEVELS[level];
     const k = Math.min(1, px / ch);
     const full = await sharp(back).composite(layers).png().toBuffer();
     const small = await sharp(full).resize(Math.round(W * k), Math.round(H * k)).modulate({ brightness: 0.8 + rnd() * 0.35 }).blur(0.4 + rnd() * 0.4).jpeg({ quality }).toBuffer();
-    return decode(sharp, await sharp(small).resize(W, H, { fit: 'fill' }).png().toBuffer());
+    return decode(sharp, await sharp(small).resize(W, H, { fit: 'fill' }).composite([{ input: chat }]).png().toBuffer());
   }
 
   const rows = [];
@@ -110,7 +116,9 @@ async function work() {
     const { rgba, width, height } = await scene(job);
     const t0 = performance.now(), tops = [];
     for (const pass of LIVE_PASSES) tops.push(...(await deep.embed(liveCards(rgba, width, height, pass))).map((v) => deep.index.nearest(v, { limit: 5 })));
-    rows.push({ level: job.level, loose: !!job.loose, id: job.id, vote: vote(tops), ms: (performance.now() - t0) / tops.length });
+    const ms = (performance.now() - t0) / tops.length;
+    const t1 = performance.now(), prints = LIVE_GRID.flatMap((grid) => livePrints(index, rgba, width, height, grid));
+    rows.push({ level: job.level, loose: !!job.loose, overlay: job.overlay, id: job.id, kind: job.file ? 'objet' : 'fond', tops, prints, printMs: performance.now() - t1, vote: vote(tops), ms });
   }
   process.send(rows, () => process.exit(0));
 }
