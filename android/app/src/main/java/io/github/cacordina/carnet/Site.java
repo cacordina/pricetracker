@@ -28,7 +28,7 @@ final class Site {
         settings.setJavaScriptEnabled(true);
         settings.setDomStorageEnabled(true); // session et cadre du site
         settings.setAllowFileAccess(false);
-        settings.setAllowContentAccess(false);
+        settings.setAllowContentAccess(true); // photo choisie pour le scanner (adresse content://)
         web.setWebViewClient(new WebViewClient() {
             @Override
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {

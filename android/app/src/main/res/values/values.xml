@@ -11,6 +11,12 @@
     <string name="open_whatnot">Bulle lancée : ouvrez votre live Whatnot.</string>
     <string name="channel">Bulle active</string>
     <string name="reading">Lit l’écran pour reconnaître les cartes. Rien n’est envoyé.</string>
+    <string name="update_title">Nouvelle version</string>
+    <string name="update_help">Une nouvelle version de Carnet Live est prête. Elle s’installe par-dessus celle-ci : vous restez connecté.</string>
+    <string name="update_install">Installer</string>
+    <string name="update_later">Plus tard</string>
+    <string name="update_loading">Téléchargement de la mise à jour…</string>
+    <string name="update_failed">La mise à jour n’a pas pu s’installer.</string>
     <string name="close">Fermer la bulle</string>
     <color name="icon_background">#0F1226</color>
     <style name="Theme.Carnet" parent="android:Theme.DeviceDefault.NoActionBar" />

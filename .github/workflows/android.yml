@@ -19,6 +19,8 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
+    outputs:
+      key: ${{ steps.key.outputs.kind }}
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
@@ -37,19 +39,59 @@ jobs:
         with:
           gradle-version: 9.9.4
 
-      # Clé de signature créée à chaque construction : installer une nouvelle version demande de retirer l'ancienne.
+      # Android n'installe une nouvelle version par-dessus l'ancienne que si elle est signée par la même clé. La clé est créée une
+      # fois, sur main, chiffrée par le secret ANDROID_KEY_PASSWORD, et gardée dans la Release « android-signature ». Sans le
+      # secret, ou ailleurs que sur main avant sa création : clé d'un jour, il faut alors retirer l'ancienne version.
+      - name: Préparer la clé de signature
+        id: key
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          key="$RUNNER_TEMP/carnet.jks"
+          create() { KEY_PASSWORD="$1" keytool -genkeypair -keystore "$key" -storetype PKCS12 -storepass:env KEY_PASSWORD -alias carnet -keyalg RSA -keysize 3072 -validity 10000 -dname 'CN=Carnet Live'; }
+          kind=jour
+          if [ -z "$PASSWORD" ]; then
+            echo "Pas de secret ANDROID_KEY_PASSWORD."
+          elif [ "${#PASSWORD}" -lt 24 ]; then
+            echo "::error::Le secret ANDROID_KEY_PASSWORD doit faire au moins 24 caractères."
+            [ "$GITHUB_REF" != refs/heads/main ] || exit 1
+          elif answer="$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/android-signature" 2>&1)"; then
+            gh release download android-signature --repo "$GITHUB_REPOSITORY" --pattern carnet.jks --output "$key"
+            kind=fixe
+          elif ! grep -q 'HTTP 404' <<< "$answer"; then
+            echo "$answer"; exit 1 # panne : surtout ne pas créer une autre clé
+          elif [ "$GITHUB_REF" = refs/heads/main ]; then
+            create "$PASSWORD"
+            kind=nouvelle
+          else
+            echo "Secret présent : la clé fixe sera créée sur main."
+          fi
+          if [ "$kind" = jour ]; then
+            PASSWORD="$(openssl rand -hex 24)"; echo "::add-mask::$PASSWORD"
+            create "$PASSWORD"
+          fi
+          echo "Clé : $kind"
+          echo "kind=$kind" >> "$GITHUB_OUTPUT"
+          (umask 077; printf %s "$PASSWORD" > "$RUNNER_TEMP/password") # lu puis effacé à l'étape suivante, seule à en avoir besoin
       - name: Construire l'application
         run: |
-          export KEYSTORE="$RUNNER_TEMP/carnet.jks" KEYSTORE_PASSWORD="$(openssl rand -hex 24)"
-          keytool -genkeypair -keystore "$KEYSTORE" -storepass "$KEYSTORE_PASSWORD" -alias carnet -keyalg RSA -keysize 3072 -validity 10000 -dname 'CN=Carnet Live'
+          export KEYSTORE="$RUNNER_TEMP/carnet.jks" KEYSTORE_PASSWORD="$(cat "$RUNNER_TEMP/password")"
+          rm "$RUNNER_TEMP/password"
           gradle -p android --no-daemon assembleRelease
           cp android/app/build/outputs/apk/release/app-release.apk "$RUNNER_TEMP/carnet-live.apk"
-          "$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)/apksigner" verify --verbose "$RUNNER_TEMP/carnet-live.apk"
+          "$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)/apksigner" verify --verbose --print-certs "$RUNNER_TEMP/carnet-live.apk"
           ls -l "$RUNNER_TEMP/carnet-live.apk"
       - uses: actions/upload-artifact@v7
         with:
           name: carnet-live
           path: ${{ runner.temp }}/carnet-live.apk
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v7
+        if: steps.key.outputs.kind == 'nouvelle'
+        with:
+          name: carnet-signature
+          path: ${{ runner.temp }}/carnet.jks # chiffrée
           if-no-files-found: error
 
       - name: Construire la version de test et le site
@@ -72,7 +114,7 @@ jobs:
           export ANDROID_AVD_HOME="$RUNNER_TEMP/avd" && mkdir -p "$ANDROID_AVD_HOME" # même dossier pour les deux outils
           echo no | "$tools/avdmanager" create avd -n test -k "$image" -d pixel_6
           echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
-          nohup "$ANDROID_HOME/emulator/emulator" -avd test -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 4096 > "$RUNNER_TEMP/emulator.log" 2>&1 &
+          nohup "$ANDROID_HOME/emulator/emulator" -avd test -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -camera-back emulated -camera-front emulated -memory 4096 > "$RUNNER_TEMP/emulator.log" 2>&1 &
           sleep 5; kill -0 $! || { cat "$RUNNER_TEMP/emulator.log"; exit 1; }
           timeout 240 "$ANDROID_HOME/platform-tools/adb" wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 2; done' || { tail -40 "$RUNNER_TEMP/emulator.log"; exit 1; }
       - name: Essayer l'application
@@ -101,8 +143,18 @@ jobs:
       - uses: actions/download-artifact@v8
         with:
           name: carnet-live
+      - uses: actions/download-artifact@v8
+        if: needs.build.outputs.key == 'nouvelle'
+        with:
+          name: carnet-signature
+      - name: Garder la clé de signature
+        if: github.ref == 'refs/heads/main' && needs.build.outputs.key == 'nouvelle'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create android-signature carnet.jks --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --latest=false --title "Clé de signature (chiffrée)" --notes "Ne pas supprimer - sert à signer les versions de Carnet Live pour qu'elles s'installent par-dessus la précédente."
       - name: Publier
         if: github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "android-${{ github.run_number }}" carnet-live.apk --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Carnet Live 1.${{ github.run_number }}" --notes "Application Android - ouvrir carnet-live.apk sur le téléphone. Retirer d'abord la version précédente, s'il y en a une."
+          NOTES: ${{ needs.build.outputs.key == 'fixe' && 'Elle remplace la version précédente.' || 'Retirer d’abord la version précédente, s’il y en a une.' }}
+        run: gh release create "android-${{ github.run_number }}" carnet-live.apk --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Carnet Live 1.${{ github.run_number }}" --notes "Application Android - ouvrir carnet-live.apk sur le téléphone. $NOTES"

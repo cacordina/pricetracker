@@ -5,7 +5,7 @@
 // L'APK est construite avec -Psite=http://localhost:8080 ; l'émulateur est déjà démarré.
 import { execFileSync } from 'node:child_process';
 import { createServer } from 'node:http';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { extname, join, normalize } from 'node:path';
 import { imageUrls } from '../../site/lib/links.js';
 
@@ -59,13 +59,19 @@ for (const url of imageUrls(card, catalog.sets, 'high')) {
 if (!picture) throw new Error('image de la carte introuvable');
 const CARD_WIDTH = 0.6; // largeur de la carte, en part de l'écran ; en haut de la page
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png' };
+let release = false; // une nouvelle version est annoncée
 const server = createServer(async (req, res) => {
   const path = normalize(decodeURIComponent(new URL(req.url, 'http://x').pathname)).replace(/^\/pricetracker\//, '');
   if (path === 'carte-de-test') { res.writeHead(200, { 'content-type': 'image/webp' }).end(picture); return; }
+  if (path === '/release.json' && release) {
+    res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ tag_name: 'android-999999', assets: [{ browser_download_url: 'http://localhost:8080/nouvelle.apk' }] }));
+    return;
+  }
+  if (path === '/nouvelle.apk') { res.writeHead(200, { 'content-type': 'application/vnd.android.package-archive' }).end(await readFile(apk)); return; }
   try {
     let body = await readFile(join(siteDir, path || 'index.html'));
     if (!path) {
-      body = body.toString().replace('<body>', `<body><script>if (location.hash !== '#/bulle') document.write('<img src="carte-de-test" style="position:fixed;z-index:99;top:0;left:${50 - CARD_WIDTH * 50}vw;width:${CARD_WIDTH * 100}vw">')</script>`);
+      body = body.toString().replace('<body>', `<body><script>if (location.hash !== '#/bulle') document.write('<img id="test" src="carte-de-test" style="position:fixed;z-index:99;top:0;left:${50 - CARD_WIDTH * 50}vw;width:${CARD_WIDTH * 100}vw">'); addEventListener('hashchange', () => document.getElementById('test')?.remove())</script>`);
     }
     res.writeHead(200, { 'content-type': TYPES[extname(path || 'index.html')] ?? 'application/octet-stream' }).end(body);
   } catch { res.writeHead(404).end(); }
@@ -131,6 +137,49 @@ try {
   tap(bubble.x + 20 * dp, bubbleTop + 93 * dp);
   await until('la fin du service', () => !running(), 15000);
   console.log('ok   bulle fermée par ✕');
+
+  step = 'caméra du scanner';
+  sh(`am start -n ${PKG}/.MainActivity`);
+  const [, , right, bottom] = (await until('la page', () => nodes().find((n) => n.cls === 'android.webkit.WebView'), 20000)).box;
+  tap(right / 2, bottom - 40 * dp); // onglet Scanner
+  tapNode(await until('la demande d’accès à la caméra', () => nodes().find((n) => /^while using the app$/i.test(n.text)), 30000));
+  await until('l’image de la caméra', () => nodes().some((n) => /Recherche d’une carte/.test(n.text)), 60000);
+  await shot('4-camera');
+  console.log('ok   caméra du scanner');
+
+  step = 'choix d’une photo';
+  const file = join(shots, 'carte.webp');
+  await writeFile(file, picture);
+  adb('push', file, '/sdcard/Pictures/carte.webp');
+  await rm(file);
+  sh('content call --uri content://media --method scan_volume --arg external_primary');
+  sh(`input swipe ${right / 2} ${bottom * 0.7} ${right / 2} ${bottom * 0.2} 300`);
+  await sleep(1500);
+  tapNode(await until('« Choisir une photo »', () => nodes().find((n) => /^choisir une photo$/i.test(n.text)), 20000));
+  await sleep(4000);
+  await shot('5-choix');
+  tapNode(await until('la photo dans la liste', () => nodes().find((n) => /^photo taken|^carte\.webp/i.test(n.text)), 40000));
+  await until('la carte de la photo', () => {
+    const texts = nodes().map((n) => n.text);
+    if (texts.some((t) => /pas pu être lue|Photo non reconnue/.test(t))) throw new Error('photo refusée : ' + texts.join(' | '));
+    return texts.some((t) => /Pondralugon|SV7 ?113/.test(t));
+  }, 90000);
+  await shot('6-photo');
+  console.log('ok   photo choisie et reconnue');
+
+  step = 'mise à jour';
+  const updated = () => sh(`dumpsys package ${PKG}`).match(/lastUpdateTime=(.*)/)[1];
+  const before = updated();
+  release = true;
+  sh(`appops set ${PKG} REQUEST_INSTALL_PACKAGES allow`);
+  sh(`am force-stop ${PKG}`);
+  sh(`am start -n ${PKG}/.MainActivity`);
+  await until('la nouvelle version proposée', () => nodes().some((n) => n.text === 'Nouvelle version'), 30000);
+  await shot('7-mise-a-jour');
+  tapNode(nodes().find((n) => /^installer$/i.test(n.text)));
+  tapNode(await until('la confirmation d’Android', () => nodes().find((n) => /^(update|install)$/i.test(n.text)), 60000));
+  await until('la nouvelle version installée', () => updated() !== before, 60000);
+  console.log('ok   mise à jour depuis l’application');
 
   const crash = adb('logcat', '-d').match(/FATAL EXCEPTION[\s\S]{0,1500}/)?.[0];
   if (crash) throw new Error(crash);
