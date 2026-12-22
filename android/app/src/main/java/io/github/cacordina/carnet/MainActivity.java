@@ -15,6 +15,7 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.provider.Settings;
+import android.util.Log;
 import android.view.Gravity;
 import android.view.WindowInsets;
 import android.webkit.PermissionRequest;
@@ -25,6 +26,7 @@ import android.widget.FrameLayout;
 import android.widget.ImageButton;
 import android.widget.Toast;
 
+import java.io.IOException;
 import java.util.Arrays;
 
 /** Le site, avec un bouton rond, au-dessus de son menu, qui lance la bulle : autorisation d'affichage par-dessus, puis lecture de l'écran. */
@@ -160,8 +162,20 @@ public class MainActivity extends Activity {
     protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
         if (request == PHOTO) {
-            if (photoAsked != null) photoAsked.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(result, data));
+            Uri[] chosen = WebChromeClient.FileChooserParams.parseResult(result, data);
+            ValueCallback<Uri[]> asked = photoAsked;
             photoAsked = null;
+            if (asked == null) return;
+            if (chosen == null || chosen.length == 0) { asked.onReceiveValue(null); return; }
+            new Thread(() -> {
+                Uri copy = null;
+                try { copy = Photo.copy(this, chosen[0]); } catch (IOException | SecurityException e) { Log.w("carnet", "Photo illisible", e); }
+                Uri[] answer = copy == null ? null : new Uri[] {copy};
+                runOnUiThread(() -> {
+                    asked.onReceiveValue(answer);
+                    if (answer == null) Toast.makeText(this, R.string.photo_failed, Toast.LENGTH_LONG).show();
+                });
+            }).start();
             return;
         }
         if (request != CAPTURE) return;

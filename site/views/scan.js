@@ -794,7 +794,7 @@ export async function render(root, { catalog, snapshot, store, param }) {
       pill.textContent = before;
       resultBox.innerHTML = `<div class="banner">Photo non reconnue${result.number ? ` (lu ${esc(result.number)}${result.official ? `/${esc(result.official)}` : ''})` : ''}. Cadrez la carte entière, à plat et sans reflet.</div>`;
     } catch (err) {
-      console.warn('Photo illisible :', err);
+      console.warn(`Photo illisible (${file.type}, ${file.size} octets) : ${err?.name} ${err?.message}`);
       pill.textContent = before;
       resultBox.innerHTML = '<div class="banner">Cette photo n’a pas pu être lue.</div>';
     } finally {

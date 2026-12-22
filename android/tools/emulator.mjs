@@ -127,7 +127,7 @@ try {
   adb('logcat', '-c');
   sh(`am start -n ${PKG}/.MainActivity`);
   const button = await until('le bouton « Lancer la bulle »', () => nodes().find((n) => /^lancer la bulle$/i.test(n.text)), 60000);
-  const page = nodes().find((n) => n.cls === 'android.webkit.WebView');
+  const page = await until('la page', () => nodes().find((n) => n.cls === 'android.webkit.WebView'), 20000); // un relevé de l'écran échoue parfois
   const bubbleTop = bubble.y + page.box[1]; // la bulle se place sous la barre d'état, comme la page
   tapNode(button);
   await consent(/entire screen/i, '1-accord');
@@ -196,21 +196,30 @@ try {
   step = 'choix d’une photo';
   const file = join(shots, 'carte.webp');
   await writeFile(file, picture);
-  adb('push', file, '/sdcard/Pictures/carte.webp');
+  // Plusieurs fois, la photo réécrite à chaque fois : la lecture directe dans la galerie échouait de temps en temps.
+  for (let turn = 1; turn <= 4; turn++) {
+    sh(`am force-stop ${PKG}`);
+    adb('push', file, '/sdcard/Pictures/carte.webp');
+    sh('content call --uri content://media --method scan_volume --arg external_primary');
+    sh(`am start -n ${PKG}/.MainActivity`);
+    await until('la page', () => nodes().some((n) => /^scanner$/i.test(n.text)), 60000);
+    tap(right / 2, bottom - 40 * dp);
+    await until('l’image de la caméra', () => nodes().some((n) => /Recherche d’une carte|Reflet sur la carte/.test(n.text)), 60000);
+    sh(`input swipe ${right / 2} ${bottom * 0.7} ${right / 2} ${bottom * 0.2} 300`);
+    await sleep(1500);
+    tapNode(await until('« Choisir une photo »', () => nodes().find((n) => /^choisir une photo$/i.test(n.text)), 20000));
+    await sleep(4000);
+    await shot('5-choix');
+    tapNode(await until('la photo dans la liste', () => nodes().find((n) => /^photo taken|^carte\.webp/i.test(n.text)), 40000));
+    await until('la carte de la photo', () => {
+      const texts = nodes().map((n) => n.text);
+      if (texts.some((t) => /pas pu être lue|Photo non reconnue/.test(t))) throw new Error('photo refusée : ' + texts.join(' | '));
+      return texts.some((t) => /Pondralugon|SV7 ?113/.test(t));
+    }, 90000);
+    await shot('6-photo');
+    console.log(`     photo ${turn} reconnue`);
+  }
   await rm(file);
-  sh('content call --uri content://media --method scan_volume --arg external_primary');
-  sh(`input swipe ${right / 2} ${bottom * 0.7} ${right / 2} ${bottom * 0.2} 300`);
-  await sleep(1500);
-  tapNode(await until('« Choisir une photo »', () => nodes().find((n) => /^choisir une photo$/i.test(n.text)), 20000));
-  await sleep(4000);
-  await shot('5-choix');
-  tapNode(await until('la photo dans la liste', () => nodes().find((n) => /^photo taken|^carte\.webp/i.test(n.text)), 40000));
-  await until('la carte de la photo', () => {
-    const texts = nodes().map((n) => n.text);
-    if (texts.some((t) => /pas pu être lue|Photo non reconnue/.test(t))) throw new Error('photo refusée : ' + texts.join(' | '));
-    return texts.some((t) => /Pondralugon|SV7 ?113/.test(t));
-  }, 90000);
-  await shot('6-photo');
   console.log('ok   photo choisie et reconnue');
 
   step = 'mise à jour';
@@ -227,7 +236,8 @@ try {
   await until('la nouvelle version installée', () => updated() !== before, 60000);
   console.log('ok   mise à jour depuis l’application');
 
-  const crash = adb('logcat', '-d').match(/FATAL EXCEPTION[\s\S]{0,1500}/)?.[0];
+  // Plantage de l'application ; uiautomator, l'outil qui lit l'écran, plante parfois tout seul.
+  const crash = [...adb('logcat', '-d').matchAll(/FATAL EXCEPTION(?:(?!FATAL EXCEPTION)[\s\S]){0,1500}/g)].map(([text]) => text).find((text) => text.split('\n', 3).join('\n').includes(`Process: ${PKG}`));
   if (crash) throw new Error(crash);
 } catch (err) {
   console.log(`ÉCHEC (${step}) : ${err.message}`);

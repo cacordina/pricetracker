@@ -11,6 +11,7 @@
     <string name="open_whatnot">Bulle lancée : ouvrez votre live Whatnot.</string>
     <string name="channel">Bulle active</string>
     <string name="reading">Lit l’écran pour reconnaître les cartes. Rien n’est envoyé.</string>
+    <string name="photo_failed">Cette photo n’a pas pu être lue.</string>
     <string name="update_title">Nouvelle version</string>
     <string name="update_help">Une nouvelle version de Carnet Live est prête. Elle s’installe par-dessus celle-ci : vous restez connecté.</string>
     <string name="update_install">Installer</string>
