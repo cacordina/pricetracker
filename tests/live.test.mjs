@@ -130,6 +130,21 @@ test('suivre un live : le modèle n’arrête pas les passages, et ne regarde qu
   assert.equal(asked.length, 2);
   assert.ok(asked[1] > 3 && fast > 10, `${asked} ${fast}`);
 });
+test('suivre un live : le temps est compté depuis que la carte est là, pas depuis la dernière image', async () => {
+  const at = (x) => [[x, 0], [x + 50, 0], [x + 50, 70], [x, 70]], hits = [];
+  await followLive({
+    ...video(14), pauseMs: 0, tracker: createLiveTracker(nameOf), onHit: (h) => hits.push(h),
+    look: async (part, side) => {
+      await wait(10);
+      if (side !== LIVE_SIDES[0] || part.n < 3) return [];
+      // un autre objet d'abord, puis la carte, reconnue à sa quatrième image
+      return [{ ...(part.n < 8 ? look([3, 90]) : look([1, 55], [2, 75])), quad: at(part.n < 5 ? 500 : part.n) }];
+    },
+  });
+  assert.equal(hits.length, 1);
+  assert.equal(hits[0].tries, 4);
+  assert.ok(hits[0].ms >= 38 && hits[0].ms < 200, String(hits[0].ms));
+});
 test('suivre un live : une panne de l’analyse est signalée', async () => {
   await assert.rejects(followLive({
     ...video(50), pauseMs: 0, tracker: createLiveTracker(nameOf), onHit: () => {}, look: async (_, side) => { if (side === LIVE_SIDES[1]) throw new Error('moteur'); await wait(1); return []; },

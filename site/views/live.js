@@ -52,7 +52,7 @@ export async function render(root, { catalog, snapshot, store }) {
     const clear = $('clear');
     if (clear) clear.onclick = () => { seen = []; savePrefs(SEEN_KEY, { ids: [] }); drawSeen(); };
   }
-  function show({ id, others, ms }) {
+  function show({ id, others, ms, tries }) {
     const card = catalog.byId.get(id);
     if (!card) return;
     const qty = mine?.owned.get(id) ?? 0;
@@ -60,7 +60,7 @@ export async function render(root, { catalog, snapshot, store }) {
       : qty ? `<b class="up">Vous l’avez${qty > 1 ? ` ×${qty}` : ''}</b>` : '<b>Vous ne l’avez pas</b>';
     const alike = others.filter((o) => catalog.byId.has(o));
     now.innerHTML = `<a class="live-card" href="#/carte/${id}" target="_blank" rel="noopener">${cardImg(card, catalog.sets)}
-      <div><b>${esc(displayName(card))}</b><div class="muted">${esc(card.s)} ${esc(card.n)}${rarityTag(card)} ${mineTags(id, mine)}${ms ? ` · ${delay(ms)}` : ''}</div>
+      <div><b>${esc(displayName(card))}</b><div class="muted">${esc(card.s)} ${esc(card.n)}${rarityTag(card)} ${mineTags(id, mine)}${ms ? ` · ${delay(ms, tries)}` : ''}</div>
       <div class="live-price">${formatEuro(priceOf(snapshot.cards[id]))}</div><div>${own}</div></div></a>
       ${alike.length ? `<details open><summary class="muted">Même illustration, autre édition : ${alike.length} autre${alike.length > 1 ? 's' : ''}</summary>${alike.map(row).join('')}</details>` : ''}`;
     now.classList.remove('old');

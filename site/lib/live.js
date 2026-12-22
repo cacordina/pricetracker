@@ -97,6 +97,11 @@ export async function lookLive({ index, detector }, rgba, width, height, side = 
   if (out.length) out[0].crop = warpQuad(rgba, width, height, quads[0].quad);
   return out;
 }
+/** Deux images de suite montrent-elles la même carte ? Elle bouge, mais ne change ni de place ni de taille d'un coup. */
+export function samePlace(a, b) {
+  const [p, q] = [a, b].map(centre), [m, n] = [a, b].map((quad) => Math.sqrt(quadArea(quad)));
+  return Math.hypot(p[0] - q[0], p[1] - q[1]) < Math.max(m, n) / 2 && Math.max(m, n) < 1.6 * Math.min(m, n);
+}
 /** Réponse du modèle ([{ id, sim }]) pour une carte, à conclure comme une carte regardée (voir judge). */
 export const modelLook = (deep) => ({ cards: [], deep });
 const centre = (quad) => [0, 1].map((k) => quad.reduce((t, p) => t + p[k], 0) / 4);
@@ -191,7 +196,8 @@ export const sameImage = (a, b) => a.reduce((t, v, i) => t + Math.abs(v - b[i]),
  * Le passage rapide regarde les images l'une après l'autre. Tant qu'il ne reconnaît rien, le passage fin et le modèle travaillent
  * en même temps que lui, chacun sur la dernière image quand il est libre ; sans carte en vue, le passage fin se repose `idleMs`.
  * Une image déjà vue n'est pas réanalysée.
- * `onHit` reçoit chaque carte reconnue, avec `ms`, le temps passé depuis la prise de l'image. `onFresh(false)` : la carte annoncée
+ * `onHit` reçoit chaque carte reconnue, avec `ms`, le temps passé depuis qu'une carte est à cette place à l'écran, et `tries`, le
+ * nombre d'images regardées pour la reconnaître. `onFresh(false)` : la carte annoncée
  * n'est plus reconnue à l'écran depuis `lostMs` ; `onFresh(true)` : elle l'est de nouveau, ou une autre l'a remplacée.
  */
 export async function followLive({ grab, look, recognise = async () => [], tracker, current, onHit, onFresh = () => {}, pauseMs = 150, lostMs = 2500, idleMs = 400 }) {
@@ -201,12 +207,14 @@ export async function followLive({ grab, look, recognise = async () => [], track
   let fineBusy = false, fineEnd = -Infinity, cardInView = false;
   let modelBusy = false, waiting = null; // carte la plus récente à montrer au modèle
   let failed = null;
+  let appeared = null; // carte en vue, pas encore reconnue : { at, frame } de sa première image, { quad, last } de la dernière
   let fresh = true, seenAt = performance.now();
   const push = (looks, image, model = false) => {
     if (!current()) return;
     const hit = tracker.push(looks, { frame: image.frame, model });
     if (tracker.found) seenAt = performance.now();
-    if (hit) onHit({ ...hit, ms: performance.now() - image.at });
+    if (hit) onHit({ ...hit, ms: performance.now() - Math.min(image.at, appeared?.at ?? Infinity), tries: image.frame - Math.min(image.frame, appeared?.frame ?? Infinity) + 1 });
+    if (tracker.found) appeared = null;
   };
   const askModel = async () => {
     if (modelBusy) return;
@@ -221,7 +229,10 @@ export async function followLive({ grab, look, recognise = async () => [], track
   };
   const pass = async (image, side) => {
     const looks = await look(image.part, side);
+    const quad = looks[0]?.quad;
+    if (appeared && quad && (!samePlace(appeared.quad, quad) || image.at - appeared.last > 1000)) appeared = null; // une autre carte
     push(looks, image);
+    if (quad && !tracker.found) appeared = { at: image.at, frame: image.frame, ...appeared, quad, last: image.at };
     if (looks[0]?.crop && !tracker.found) {
       waiting = { crop: looks[0].crop, image };
       askModel().catch((err) => { failed = err; });

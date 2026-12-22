@@ -18,5 +18,5 @@ export function formatPct(value) {
   return `${sign}${Math.abs(value).toFixed(1).replace('.', ',')}${NBSP}%`;
 }
 
-/** Durée d'une reconnaissance, en secondes : « 0,6 s ». */
-export const delay = (ms) => `${(ms / 1000).toLocaleString('fr-FR', { minimumFractionDigits: 1, maximumFractionDigits: 1 })} s`;
+/** Temps mis pour reconnaître une carte, et images qu'il a fallu regarder : « 0,6 s », « 2,4 s (5 images) ». */
+export const delay = (ms, tries = 1) => `${(ms / 1000).toLocaleString('fr-FR', { minimumFractionDigits: 1, maximumFractionDigits: 1 })} s${tries > 1 ? ` (${tries} images)` : ''}`;
