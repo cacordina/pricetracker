@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { judge, modelLook, createLiveTracker, matchQuad, lookLive, fitZone, nameOfCard, addSeen, sketch, sameImage, followLive, videoPart, createTimes, readTimes, LIVE_SIDES } from '../site/lib/live.js';
+import { judge, modelLook, createLiveTracker, matchQuad, lookLive, fitZone, nameOfCard, addSeen, sketch, sameImage, followLive, videoPart, createTimes, readTimes, addDelay, delayLines, LIVE_SIDES } from '../site/lib/live.js';
 import { createLiveAnalyzer, gpuWanted, wantGpu } from '../site/lib/live-analyzer.js';
 import { encodeIndex, scanHash } from '../site/lib/fingerprint.js';
 
@@ -157,6 +157,17 @@ test('diagnostic : médiane par étape, gardée sur l’appareil', () => {
   assert.equal(readTimes(store), null);
   createTimes('bulle', store).add('rapide', 120.4);
   assert.deepEqual(readTimes(store).steps, { rapide: 120 });
+});
+test('diagnostic : temps des cartes vues en live, par réglage, 200 au plus', () => {
+  const kept = {}, store = { setItem: (k, v) => { kept[k] = v; }, getItem: (k) => kept[k] ?? null };
+  assert.deepEqual(delayLines(store), []);
+  for (let k = 0; k < 210; k++) addDelay(9000, false, store);
+  for (let k = 1; k <= 200; k++) addDelay(k * 10, false, store);
+  addDelay(500, true, store);
+  assert.deepEqual(delayLines(store), [
+    '200 cartes vues en live (processeur principal) : 1,0 s en général, 9 sur 10 en 1,8 s au plus',
+    '1 carte vue en live (processeur graphique) : 0,5 s en général, 9 sur 10 en 0,5 s au plus',
+  ]);
 });
 test('processeur graphique : seulement si on l’a demandé dans le diagnostic', () => {
   const kept = {}, store = { setItem: (k, v) => { kept[k] = v; }, getItem: (k) => kept[k] ?? null, removeItem: (k) => { delete kept[k]; } };

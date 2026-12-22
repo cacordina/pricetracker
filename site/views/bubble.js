@@ -4,13 +4,13 @@
 // Échanges, par un port que l'application n'envoie qu'à ce site :
 //   → { t: 'frame' }   ← { t: 'frame', jpeg } (base64 ; null : rien à analyser pour l'instant)
 //   → { t: 'open', id }               ouvre la fiche dans l'application
-import { acquireLiveAnalyzer } from '../lib/live-analyzer.js';
+import { acquireLiveAnalyzer, gpuWanted } from '../lib/live-analyzer.js';
 import { loadFingerprints } from '../lib/data.js';
 import { DATA_URL } from '../config.js';
 import { displayName, priceOf } from '../lib/model.js';
 import { formatEuro, delay } from '../lib/format.js';
 import { cardImg, esc, loadMine, loadPrefs, savePrefs } from '../lib/ui.js';
-import { SEEN_KEY, nameOfCard, createLiveTracker, followLive, addSeen, createTimes } from '../lib/live.js';
+import { SEEN_KEY, nameOfCard, createLiveTracker, followLive, addSeen, createTimes, addDelay } from '../lib/live.js';
 
 const PAUSE_MS = 150; // entre deux passages : ménage la batterie
 const REPLY_MS = 5000; // sans réponse de l'application depuis ce temps, on redemande
@@ -50,6 +50,7 @@ export async function render(root, { catalog, snapshot, store }) {
     const card = catalog.byId.get(id);
     if (!card) return;
     if (id !== shown) console.info(`Bulle : ${card.s} ${card.n}, ${id}`); // lu par le test de l'application
+    addDelay(ms, gpuWanted());
     shown = id;
     box.classList.remove('old');
     const twin = catalog.byId.get(others[0]); // même illustration, autre édition : le prix peut être très différent
