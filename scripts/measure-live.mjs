@@ -11,7 +11,7 @@ import { gzipSync } from 'node:zlib';
 import { parseArgs } from 'node:util';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { CARD_RATIO } from '../site/lib/fingerprint.js';
-import { LIVE_PASSES, LIVE_MARGIN, LIVE_WIDTH, LIVE_RULES, LIVE_GRID, liveCards, livePrints, vote, acceptVote } from '../site/lib/live.js';
+import { LIVE_PASSES, LIVE_MARGIN, LIVE_WIDTH, LIVE_RULE, LIVE_FAST, LIVE_GRID, liveCards, livePrints, vote, acceptVote } from '../site/lib/live.js';
 import { samplePool } from './lib/degrade-card.mjs';
 
 const { values } = parseArgs({ options: {
@@ -47,24 +47,27 @@ async function main() {
   const rows = all.flat();
   const pct = (list, test) => `${((100 * list.filter(test).length) / (list.length || 1)).toFixed(1)} %`;
   const pos = rows.filter((r) => r.id !== null), neg = rows.filter((r) => r.id === null);
-  const right = (r) => r.vote && (r.vote.id === r.id || r.vote.others.includes(r.id));
-  const cells = (rules) => [
-    ...Object.keys(LEVELS).map((level) => pct(pos.filter((r) => r.level === level && !r.loose), (r) => right(r) && acceptVote(r.vote, rules))),
-    pct(pos.filter((r) => r.loose), (r) => right(r) && acceptVote(r.vote, rules)),
-    pct(pos, (r) => !right(r) && acceptVote(r.vote, rules)), pct(neg, (r) => acceptVote(r.vote, rules)),
-  ].join(' | ');
+  const cells = (rule, key = 'vote') => {
+    const right = (r) => r[key] && (r[key].id === r.id || r[key].others.includes(r.id));
+    return [
+      ...Object.keys(LEVELS).map((level) => pct(pos.filter((r) => r.level === level && !r.loose), (r) => right(r) && acceptVote(r[key], rule))),
+      pct(pos.filter((r) => r.loose), (r) => right(r) && acceptVote(r[key], rule)),
+      pct(pos, (r) => !right(r) && acceptVote(r[key], rule)), pct(neg, (r) => acceptVote(r[key], rule)),
+    ].join(' | ');
+  };
   const ms = rows.map((r) => r.ms).sort((a, b) => a - b)[rows.length >> 1];
   const lines = ['# Live : carte dans le cadre posé par l’utilisateur', '',
     `${picks.length} cartes × 3 qualités de vidéo et un cadre 1,7 fois trop grand, ${neg.length} scènes sans carte. ${Math.round(ms)} ms par découpage (${shards} processus à la fois).`, '',
-    '| accord ≥ | similarité ≥ | écart ≥ | bonne | moyenne | mauvaise | cadre trop grand | mauvaise carte | fausses (sans carte) |', '|---:|---:|---:|---:|---:|---:|---:|---:|---:|',
-    `| **règles du site** | | | ${cells(LIVE_RULES)} |`,
-    ...[0.375, 0.5, 0.625, 0.75].flatMap((share) => [0.75, 0.8, 0.85].flatMap((minSim) => [0.08, 0.1, 0.12, 0.14, 0.17].map((minGap) => `| ${share} | ${minSim} | ${minGap} | ${cells([{ share, minSim, minGap }])} |`)))];
+    '| passages | accord ≥ | empreintes ≥ | bonne | moyenne | mauvaise | cadre trop grand | mauvaise carte | fausses (sans carte) |', '|---:|---:|---:|---:|---:|---:|---:|---:|---:|',
+    `| **1 (site)** | ${LIVE_FAST.share} | ${LIVE_FAST.prints} | ${cells(LIVE_FAST, 'fast')} |`,
+    `| **2 (site)** | ${LIVE_RULE.share} | ${LIVE_RULE.prints} | ${cells(LIVE_RULE)} |`,
+    ...[0.25, 0.5, 0.75].flatMap((share) => [0, 1, 2, 3, 5].map((prints) => `| 2 | ${share} | ${prints} | ${cells({ share, prints })} |`))];
   await mkdir(values.out, { recursive: true });
   await writeFile(join(values.out, 'live-rows.json'), JSON.stringify(rows)); // résultats bruts, pour essayer d'autres règles sans tout refaire
   await writeFile(join(values.out, 'live.md'), lines.join('\n'));
   console.log(lines.join('\n'));
   // Les mêmes résultats bruts dans le journal (gzip, base64), lisibles sans télécharger l'artefact.
-  const brief = rows.map(({ vote: _, tops, ...r }) => ({ ...r, tops: tops.map((t) => t.map(({ id, sim }) => [id, Math.round(sim * 1000)])), prints: r.prints.map((p) => [p.id, p.distance]) }));
+  const brief = rows.map(({ vote: _, fast: __, tops, ...r }) => ({ ...r, tops: tops.map((t) => t.map(({ id, sim }) => [id, Math.round(sim * 1000)])), prints: r.prints.map((p) => [p.id, p.distance]) }));
   for (const [i, part] of gzipSync(JSON.stringify(brief)).toString('base64').match(/.{1,4000}/g).entries()) console.log(`BRUT ${i} ${part}`);
 }
 
@@ -122,7 +125,7 @@ async function work() {
     for (const pass of LIVE_PASSES) tops.push(...(await deep.embed(liveCards(rgba, width, height, pass))).map((v) => deep.index.nearest(v, { limit: 5 })));
     const ms = (performance.now() - t0) / tops.length;
     const t1 = performance.now(), prints = LIVE_GRID.flatMap((grid) => livePrints(index, rgba, width, height, grid));
-    rows.push({ level: job.level, loose: !!job.loose, overlay: job.overlay, id: job.id, kind: job.file ? 'objet' : 'fond', tops, prints, printMs: performance.now() - t1, vote: vote(tops), ms });
+    rows.push({ level: job.level, loose: !!job.loose, overlay: job.overlay, id: job.id, kind: job.file ? 'objet' : 'fond', tops, prints, printMs: performance.now() - t1, vote: vote(tops, prints), fast: vote(tops.slice(0, LIVE_PASSES[0].length), prints.slice(0, LIVE_GRID[0].length)), ms });
   }
   process.send(rows, () => process.exit(0));
 }

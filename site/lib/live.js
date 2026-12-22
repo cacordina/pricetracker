@@ -19,12 +19,15 @@ export const LIVE_MARGIN = 1.3;
 export const LIVE_WIDTH = 460; // largeur de cette partie, une fois réduite
 
 /**
- * Règles d'acceptation, l'une ou l'autre : part des découpages d'accord, similarité et écart avec la 5e du meilleur d'entre
- * eux. Mesure (100 cartes × 4 situations, 240 scènes sans carte) : aucune fausse carte avec chacune. Un live fait des
- * centaines d'essais à l'heure : mieux vaut une carte manquée, reprise à l'essai suivant, qu'un prix faux. Par essai,
- * 44 % des cartes sont reconnues sur une vidéo nette, 11 % sur une vidéo moyenne, presque aucune sur une mauvaise.
+ * Acceptation : la carte que le modèle met le plus souvent en tête doit aussi être désignée par l'empreinte, sur `prints`
+ * découpages au moins, et par une part `share` de ceux du modèle. Deux avis indépendants : sans carte à l'écran, ils ne
+ * tombent presque jamais sur la même. Mesure (100 cartes × 4 situations, une image sur deux avec une interface par-dessus,
+ * 240 scènes sans carte) : 72 % reconnues sur une vidéo nette, 35 % sur une vidéo moyenne, aucune fausse sans carte ; le modèle
+ * seul, réglé pour ne pas se tromper, en reconnaissait 34 % et 9 %.
+ * LIVE_FAST : dès un seul passage (68 % et 28 %, aucune fausse sans carte).
  */
-export const LIVE_RULES = [{ share: 0.5, minSim: 0.75, minGap: 0.17 }, { share: 0.5, minSim: 0.85, minGap: 0.12 }];
+export const LIVE_RULE = { share: 0.25, prints: 3 };
+export const LIVE_FAST = { share: 0.5, prints: 3 };
 
 /** Découpages d'un passage, en fractions de la partie envoyée (voir LIVE_MARGIN). */
 export const liveRects = (pass) => pass.map(({ size, tilt }) => {
@@ -103,22 +106,22 @@ export function vote(tops, prints = []) {
   };
 }
 
-export const acceptVote = (v, rules = LIVE_RULES) => !!v && rules.some((r) => v.share >= r.share && v.sim >= r.minSim && v.gap >= r.minGap);
+export const acceptVote = (v, { share, prints } = LIVE_RULE) => !!v && v.share >= share && v.prints >= prints;
 
 /**
- * Suivi d'un live, passage après passage : une carte est annoncée quand les deux derniers passages réunis la reconnaissent. Une
- * carte annoncée ne l'est plus tant qu'elle reste à l'écran ; elle peut le redevenir après une autre.
+ * Suivi d'un live, passage après passage : une carte est annoncée dès un passage net, sinon quand les deux derniers réunis la
+ * reconnaissent. Une carte annoncée ne l'est plus tant qu'elle reste à l'écran ; elle peut le redevenir après une autre.
  */
-export function createLiveTracker({ rules = LIVE_RULES } = {}) {
+export function createLiveTracker() {
   let previous = null;
   let reported = null;
   return {
-    push({ tops, prints = [] }) {
-      const both = previous && { tops: [...previous.tops, ...tops], prints: [...previous.prints, ...prints] };
+    push({ tops, prints }) {
+      const fast = vote(tops, prints);
+      const both = previous && vote([...previous.tops, ...tops], [...previous.prints, ...prints]);
       previous = { tops, prints };
-      if (!both) return null;
-      const v = vote(both.tops, both.prints);
-      if (!acceptVote(v, rules) || v.id === reported || v.others.includes(reported)) return null;
+      const v = acceptVote(fast, LIVE_FAST) ? fast : acceptVote(both) ? both : null;
+      if (!v || v.id === reported || v.others.includes(reported)) return null;
       reported = v.id;
       return v;
     },

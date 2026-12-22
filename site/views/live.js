@@ -8,7 +8,7 @@ import { DATA_URL } from '../config.js';
 import { displayName, priceOf } from '../lib/model.js';
 import { formatEuro } from '../lib/format.js';
 import { cardImg, cardRow, esc, loadMine, loadPrefs, savePrefs, mineTags, rarityTag } from '../lib/ui.js';
-import { LIVE_PASSES, LIVE_GRID, LIVE_MARGIN, LIVE_WIDTH, fitFrame, vote, acceptVote, createLiveTracker, addSeen, sketch, sameImage } from '../lib/live.js';
+import { LIVE_PASSES, LIVE_GRID, LIVE_MARGIN, LIVE_WIDTH, fitFrame, createLiveTracker, addSeen, sketch, sameImage } from '../lib/live.js';
 
 const PAUSE_MS = 150; // entre deux passages
 const SEEN_KEY = 'carnet:live'; // cartes vues, gardées sur l'appareil
@@ -78,7 +78,8 @@ export async function render(root, { catalog, snapshot, store }) {
     const { w, h } = size();
     if (!w) return;
     stage.style.setProperty('--ratio', w / h);
-    frame ??= { x: 0.5, y: 0.45, w: (0.35 * h * CARD_RATIO) / w }; // premier usage : un tiers de la hauteur
+    // premier usage : presque toute la largeur d'un téléphone (live en plein écran), sinon un tiers de la hauteur
+    frame ??= w / h < 0.7 ? { x: 0.55, y: 0.48, w: 0.8 } : { x: 0.5, y: 0.45, w: (0.35 * h * CARD_RATIO) / w };
     const f = fitFrame(frame, w, h);
     Object.assign(guide.style, { left: `${(f.x - f.w / 2) * 100}%`, top: `${(f.y - f.h / 2) * 100}%`, width: `${f.w * 100}%`, height: `${f.h * 100}%` });
   }
@@ -158,23 +159,26 @@ export async function render(root, { catalog, snapshot, store }) {
       if (source === still) {
         say('Analyse…');
         const part = grab();
-        const a = await look(part, 0), b = await look(part, 1);
-        if (!current()) return;
-        const v = vote([...a.tops, ...b.tops], [...a.prints, ...b.prints]);
-        if (acceptVote(v)) { show(v); say('Touchez une autre carte, ou ajustez le cadre.'); } else say('Carte non reconnue : ajustez le cadre à ses bords, ou prenez une capture plus nette.');
+        let hit = null;
+        for (let pass = 0; pass < LIVE_PASSES.length && !hit; pass++) {
+          const result = await look(part, pass);
+          if (!current()) return;
+          hit = tracker.push(result);
+        }
+        if (hit) { show(hit); say('Touchez une autre carte, ou ajustez le cadre.'); } else say('Carte non reconnue : ajustez le cadre à ses bords, ou prenez une capture plus nette.');
         return;
       }
       say('Le live est suivi : le cadre doit entourer les cartes montrées.');
       let pass = 0;
       let last = null; // image du dernier passage, réduite
-      let still = 0; // passages de suite sur une même image : après les deux moitiés, rien de neuf à en tirer
+      let same = 0; // passages de suite sur une même image : après les deux moitiés, rien de neuf à en tirer
       while (current()) {
         if (video.readyState >= 2 && !drag && !document.hidden) {
           const part = grab();
-          const now = sketch(part.rgba, part.width, part.height);
-          still = last && sameImage(last, now) ? still + 1 : 0;
-          if (still < LIVE_PASSES.length) {
-            last = now;
+          const seenNow = sketch(part.rgba, part.width, part.height);
+          same = last && sameImage(last, seenNow) ? same + 1 : 0;
+          if (same < LIVE_PASSES.length) {
+            last = seenNow;
             const result = await look(part, pass);
             if (!current()) return;
             pass = (pass + 1) % LIVE_PASSES.length;
