@@ -3,7 +3,10 @@ package io.github.cacordina.carnet;
 import android.Manifest;
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.content.ActivityNotFoundException;
 import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.graphics.Insets;
 import android.graphics.drawable.GradientDrawable;
@@ -15,18 +18,27 @@ import android.os.Bundle;
 import android.provider.Settings;
 import android.view.Gravity;
 import android.view.WindowInsets;
+import android.webkit.PermissionRequest;
+import android.webkit.ValueCallback;
+import android.webkit.WebChromeClient;
 import android.webkit.WebView;
 import android.widget.FrameLayout;
 import android.widget.ImageButton;
 import android.widget.Toast;
 
+import java.util.Arrays;
+
 /** Le site, avec un bouton rond, au-dessus de son menu, qui lance la bulle : autorisation d'affichage par-dessus, puis lecture de l'écran. */
 public class MainActivity extends Activity {
     static final String EXTRA_CARD = "card";
     private static final int CAPTURE = 1;
+    private static final int PHOTO = 2;
+    private static final int CAMERA = 3;
 
     private WebView web;
     private ImageButton button;
+    private PermissionRequest cameraAsked; // la page attend la réponse d'Android
+    private ValueCallback<Uri[]> photoAsked; // la page attend une photo
 
     @Override
     protected void onCreate(Bundle state) {
@@ -38,6 +50,7 @@ public class MainActivity extends Activity {
             return WindowInsets.CONSUMED;
         });
         web = Site.create(this);
+        web.setWebChromeClient(new Scanner());
         layout.addView(web, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
         button = new ImageButton(this);
         GradientDrawable round = new GradientDrawable();
@@ -62,6 +75,49 @@ public class MainActivity extends Activity {
     private void showState(boolean running) {
         button.setImageResource(running ? R.drawable.bubble_stop : R.drawable.bubble_start);
         button.setContentDescription(getString(running ? R.string.stop : R.string.start));
+    }
+
+    /** Ce que le scanner du site demande : la caméra, et le choix d'une photo. */
+    private final class Scanner extends WebChromeClient {
+        @Override
+        public void onPermissionRequest(PermissionRequest request) {
+            boolean camera = Arrays.asList(request.getResources()).contains(PermissionRequest.RESOURCE_VIDEO_CAPTURE);
+            if (!camera || !Site.ORIGIN.equals(request.getOrigin().toString().replaceAll("/$", ""))) { request.deny(); return; }
+            if (checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) { grantCamera(request); return; }
+            if (cameraAsked != null) cameraAsked.deny();
+            cameraAsked = request;
+            requestPermissions(new String[] {Manifest.permission.CAMERA}, CAMERA);
+        }
+
+        @Override
+        public void onPermissionRequestCanceled(PermissionRequest request) { if (request == cameraAsked) cameraAsked = null; }
+
+        @Override
+        public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> callback, FileChooserParams params) {
+            if (photoAsked != null) photoAsked.onReceiveValue(null);
+            photoAsked = callback;
+            try {
+                startActivityForResult(params.createIntent(), PHOTO);
+            } catch (ActivityNotFoundException e) {
+                photoAsked = null;
+                return false;
+            }
+            return true;
+        }
+
+        /** Avant la première image de la caméra : rien, au lieu de la grosse icône de lecture d'Android. */
+        @Override
+        public Bitmap getDefaultVideoPoster() { return Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888); }
+    }
+
+    private static void grantCamera(PermissionRequest request) { request.grant(new String[] {PermissionRequest.RESOURCE_VIDEO_CAPTURE}); }
+
+    @Override
+    public void onRequestPermissionsResult(int code, String[] permissions, int[] results) {
+        super.onRequestPermissionsResult(code, permissions, results);
+        if (code != CAMERA || cameraAsked == null) return;
+        if (results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED) grantCamera(cameraAsked); else cameraAsked.deny();
+        cameraAsked = null;
     }
 
     /** Fiche demandée depuis la bulle, sinon `fallback`. */
@@ -105,6 +161,11 @@ public class MainActivity extends Activity {
     @Override
     protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
+        if (request == PHOTO) {
+            if (photoAsked != null) photoAsked.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(result, data));
+            photoAsked = null;
+            return;
+        }
         if (request != CAPTURE) return;
         if (result != RESULT_OK || data == null) { Toast.makeText(this, R.string.refused, Toast.LENGTH_LONG).show(); return; }
         startForegroundService(new Intent(this, LiveService.class).putExtra(LiveService.EXTRA_RESULT, data));
