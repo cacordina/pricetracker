@@ -110,7 +110,7 @@ const video = (count) => {
 test('suivre un live : le passage rapide seul tant qu’il reconnaît la carte, le fin en renfort sinon', async () => {
   const sides = [];
   await followLive({
-    ...video(8), pauseMs: 0, tracker: createLiveTracker(nameOf), onHit: () => {},
+    ...video(8), pauseMs: 0, restMs: 0, tracker: createLiveTracker(nameOf), onHit: () => {},
     look: async (part, side) => { sides.push([part.n, side]); await wait(2); return part.n < 5 ? [look([1, 55], [2, 75])] : [look([3, 90])]; },
   });
   const [fast, fine] = LIVE_SIDES;
@@ -123,7 +123,7 @@ test('suivre un live : le modèle n’arrête pas les passages, et ne regarde qu
   const asked = [], hits = [];
   let fast = 0;
   await followLive({
-    ...video(30), pauseMs: 0, tracker: createLiveTracker(nameOf), onHit: (h) => hits.push([h.id, h.ms >= 20]),
+    ...video(30), pauseMs: 0, restMs: 0, tracker: createLiveTracker(nameOf), onHit: (h) => hits.push([h.id, h.ms >= 20]),
     look: async (part, side, onCrop) => { if (side === LIVE_SIDES[0]) { fast += 1; if (!hits.length) onCrop(part.n); } await wait(2); return []; },
     recognise: async (crop) => { asked.push(crop); await wait(20); return asked.length > 1 ? [{ id: 1, sim: 0.95 }] : []; },
   });
@@ -134,7 +134,7 @@ test('suivre un live : le modèle n’arrête pas les passages, et ne regarde qu
 test('suivre un live : le temps est compté depuis que la carte est là, pas depuis la dernière image', async () => {
   const at = (x) => [[x, 0], [x + 50, 0], [x + 50, 70], [x, 70]], hits = [];
   await followLive({
-    ...video(14), pauseMs: 0, tracker: createLiveTracker(nameOf), onHit: (h) => hits.push(h),
+    ...video(14), pauseMs: 0, restMs: 0, tracker: createLiveTracker(nameOf), onHit: (h) => hits.push(h),
     look: async (part, side) => {
       await wait(10);
       if (side !== LIVE_SIDES[0] || part.n < 3) return [];
@@ -221,4 +221,38 @@ test('suivre un live : la carte annoncée est signalée quand elle quitte l’é
     look: async () => (seen.shift() ? [look([1, 55], [2, 75])] : []),
   });
   assert.deepEqual(states, [false, true]);
+});
+/** Live factice : `scene(n)` donne la valeur de l'image n ; renvoie les images regardées par le passage rapide. */
+async function watched(count, scene, answer, options = {}) {
+  const fast = [];
+  let n = 0;
+  await followLive({
+    pauseMs: 0, restMs: 60, giveUpMs: 40, tracker: createLiveTracker(nameOf), current: () => n < count, onHit: () => {},
+    grab: async () => { await wait(5); n += 1; return { rgba: new Uint8ClampedArray(64 * 88 * 4).fill(scene(n)), width: 64, height: 88, n }; },
+    look: async (part, side) => { if (side === LIVE_SIDES[0]) fast.push(part.n); return answer(part.n); }, ...options,
+  });
+  return fast;
+}
+const FULL = [[0, 0], [64, 0], [64, 88], [0, 88]];
+test('suivre un live : une carte reconnue qui bouge peu est rarement regardée, une nouvelle l’est aussitôt', async () => {
+  const fast = await watched(40, (n) => (n < 30 ? 100 + 4 * (n % 2) : 200), (n) => [{ ...(n < 30 ? look([1, 55], [2, 75]) : look([2, 55], [3, 75])), quad: FULL }]);
+  assert.ok(fast.filter((n) => n < 30).length <= 5, String(fast));
+  assert.ok(fast.includes(30), String(fast));
+});
+test('suivre un live : écran sans carte au repos ; carte à reconnaître regardée sans relâche, puis moins si elle résiste', async () => {
+  assert.ok((await watched(40, (n) => 100 + 4 * (n % 2), () => [])).length <= 6);
+  const hard = () => [{ ...look([3, 90]), quad: FULL }];
+  assert.ok((await watched(40, (n) => 100 + 4 * (n % 2), hard, { giveUpMs: 9999 })).length >= 36);
+  assert.ok((await watched(40, (n) => 100 + 4 * (n % 2), hard)).length <= 20);
+});
+test('suivre un live : une carte reconnue par le modèle n’est pas redemandée tant qu’elle reste là', async () => {
+  let asked = 0, states = [];
+  const options = (extra) => ({ trustMs: 9999, lostMs: 30, onFresh: (f) => states.push(f), recognise: async () => { asked += 1; return [{ id: 1, sim: 0.95 }]; }, ...extra });
+  const run = (extra) => watched(40, (n) => 100 + 4 * (n % 2), null, options({ look: async (part, side, onCrop) => { onCrop(part.n); return [{ ...look([3, 90]), quad: FULL }]; }, ...extra }));
+  await run();
+  assert.ok(asked <= 2, String(asked));
+  assert.deepEqual(states, []); // toujours là : pas de « Carte précédente »
+  asked = 0;
+  await run({ trustMs: 20 });
+  assert.ok(asked >= 3, String(asked)); // vérifiée de temps en temps
 });
