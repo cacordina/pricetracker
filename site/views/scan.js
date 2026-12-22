@@ -12,7 +12,7 @@ import {
 import { prepare, readCardPasses, PASSES } from '../lib/ocr.js';
 import { nearest, SCAN_MAX_DISTANCE, SCAN_MIN_GAP, SCAN_MAX_DISTANCE_WITH_NUMBER, SCAN_FAST, SCAN_RULE } from '../lib/fingerprint.js';
 import { loadFingerprints } from '../lib/data.js';
-import { createAnalyzer } from '../lib/analyzer.js';
+import { acquireAnalyzer, releaseAnalyzer } from '../lib/analyzer.js';
 import { acceptDeep } from '../lib/deep.js';
 import { DATA_URL } from '../config.js';
 import { displayName, priceOf } from '../lib/model.js';
@@ -195,7 +195,7 @@ export async function render(root, { catalog, snapshot, store, param }) {
   let fromPhoto = false; // reconnaissance d'une photo choisie (et non de la caméra)
   let lastTaken = null; // rafale : ids de la dernière carte prise (et de ses rééditions), à ne pas reprendre aussitôt
   let openEntry = null; // rafale : entrée de la pile dont on affiche les autres possibilités
-  const indexReady = loadFingerprints().then((i) => { index = i; if (i && alive) analyzer = createAnalyzer(i, { deepBase: new URL(`${DATA_URL}/cardcorpus`, location.href).href }); }, () => {});
+  const indexReady = loadFingerprints().then((i) => { index = i; if (i && alive) analyzer = acquireAnalyzer(i, { deepBase: new URL(`${DATA_URL}/cardcorpus`, location.href).href }); }, () => {});
 
   store.listHoldings()
     .then((rows) => { owned = new Map(rows.map((r) => [r.id_product, r.qty])); connected = true; if (prefs.mode === 'burst') drawPile(); else if (current) drawResult(); })
@@ -208,7 +208,7 @@ export async function render(root, { catalog, snapshot, store, param }) {
     alive = false;
     clearTimeout(timer);
     clearTimeout(imageTimer);
-    analyzer?.close();
+    if (analyzer) releaseAnalyzer(analyzer);
     stream?.getTracks().forEach((t) => t.stop());
     stream = null;
   }

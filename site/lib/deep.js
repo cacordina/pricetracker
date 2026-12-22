@@ -6,7 +6,9 @@
 // (data/cardcorpus/), téléchargés à la première utilisation du scanner et gardés dans le cache du navigateur.
 // ONNX Runtime Web vient de jsDelivr, comme OpenCV.
 
-export const ORT_VERSION = '1.20.1';
+// 1.20.1 ne sait pas lire le modèle publié (« Could not find an implementation for ConvInteger ») : avant de changer de
+// version ou de compression, lancer scripts/check-model.mjs (fait aussi avant chaque publication du modèle).
+export const ORT_VERSION = '1.31.1';
 export const ORT_BASE = `https://cdn.jsdelivr.net/npm/onnxruntime-web@${ORT_VERSION}/dist/`;
 export const IN_W = 224, IN_H = 313; // carte redressée vue par le modèle ; il n'en garde que le carré central
 export const DEEP_W = IN_W, DEEP_H = IN_H;
@@ -91,17 +93,30 @@ export function createDeepIndex({ ids, mean, pca, scale, rows }) {
 export const acceptDeep = (top, { minSim, minGap } = DEEP_RULE) =>
   !!top[0] && top[0].sim >= minSim && (!top[1] || top[0].sim - top[1].sim >= minGap);
 
-/** Un fichier, depuis le cache du navigateur s'il y est déjà (clé : son adresse, qui porte la version). */
-async function cachedBytes(url, fetchImpl) {
-  const cache = typeof caches !== 'undefined' ? await caches.open('scanner-models').catch(() => null) : null;
+const openCache = async () => (typeof caches !== 'undefined' ? caches.open('scanner-models').catch(() => null) : null);
+
+/**
+ * Un fichier, depuis le cache du navigateur s'il y est déjà (clé : son adresse, qui porte l'empreinte du contenu).
+ * `no-store` : pas de seconde copie dans le cache HTTP (le service worker laisse aussi passer ces adresses, voir sw.js).
+ */
+async function cachedBytes(cache, url, fetchImpl) {
   let res = cache && await cache.match(url);
   if (!res) {
-    res = await fetchImpl(url);
+    res = await fetchImpl(url, { cache: 'no-store' });
     if (!res.ok) throw new Error(`${url} : HTTP ${res.status}`);
     if (cache) await cache.put(url, res.clone()).catch(() => {});
   }
   return res.arrayBuffer();
 }
+
+/** Efface les fichiers du modèle qui ne servent plus (versions précédentes). */
+export async function dropStale(cache, urls) {
+  const keep = new Set(urls.map((url) => new URL(url, globalThis.location?.href).href));
+  for (const request of await cache.keys()) if (!keep.has(request.url)) await cache.delete(request);
+}
+
+/** Adresse d'un fichier du modèle : elle ne change que si son contenu change (`files`, voir assemble-site.mjs). */
+export const modelUrl = (base, name, spec) => `${base}/${name}?v=${spec.files?.[name] ?? spec.version ?? ''}`;
 
 /**
  * Charge le modèle et le catalogue (dans le worker). `base` : dossier des fichiers (data/cardcorpus).
@@ -111,8 +126,13 @@ export async function loadDeep(base, { fetchImpl = fetch, ortImpl = null } = {})
   const specRes = await fetchImpl(`${base}/spec.json`, { cache: 'no-cache' });
   if (!specRes.ok) throw new Error(`modèle non publié (HTTP ${specRes.status})`);
   const spec = await specRes.json();
-  const v = `?v=${spec.version ?? ''}`;
-  const bytes = (name) => cachedBytes(`${base}/${name}${v}`, fetchImpl);
+  const cache = await openCache();
+  const urls = [];
+  const bytes = (name) => {
+    const url = modelUrl(base, name, spec);
+    urls.push(url);
+    return cachedBytes(cache, url, fetchImpl);
+  };
   const ort = ortImpl ?? await import(/* @vite-ignore */ `${ORT_BASE}ort.wasm.min.mjs`);
   if (!ortImpl) {
     ort.env.wasm.wasmPaths = ORT_BASE;
@@ -122,6 +142,7 @@ export async function loadDeep(base, { fetchImpl = fetch, ortImpl = null } = {})
   const [model, ids, mean, pca, scale, rows] = await Promise.all([
     bytes('matcher-int8.onnx'), bytes('ids.u32'), bytes('pca-mean.f32'), bytes('pca-128.f32'), bytes('pca-scale.f32'), bytes('catalog-pca128.i8'),
   ]);
+  if (cache) await dropStale(cache, urls).catch(() => {});
   const session = await ort.InferenceSession.create(new Uint8Array(model), { executionProviders: ['wasm'], graphOptimizationLevel: 'all' });
   const index = createDeepIndex({
     ids: new Uint32Array(ids), mean: new Float32Array(mean), pca: new Float32Array(pca), scale: new Float32Array(scale), rows: new Int8Array(rows),

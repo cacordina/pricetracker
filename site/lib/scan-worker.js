@@ -49,7 +49,7 @@ self.onmessage = ({ data }) => {
     self.postMessage({ type: 'ready', bitmaps: typeof OffscreenCanvas === 'function' });
     return;
   }
-  if (data.type === 'reset') { search.reset(); return; }
+  if (data.type === 'reset') { search.reset(); last = null; return; }
   if (data.type === 'deep') {
     deepLook().then((r) => self.postMessage({ id: data.id, ...r, deep: deepState }), (err) => self.postMessage({ id: data.id, error: String(err?.message ?? err) }));
     return;

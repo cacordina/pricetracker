@@ -2,7 +2,8 @@
 // Assemble le site publié : le code (site/), les données utiles au site (catalogue allégé, instantané, historiques
 // découpés par année, prix TCGplayer, empreintes et modèle du scanner) et le service worker prêt pour le hors connexion.
 // Usage : node scripts/assemble-site.mjs <dossier des données> <dossier de sortie>
-import { cp, mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { cp, mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildSw } from './build-sw.mjs';
@@ -18,6 +19,20 @@ export const slimCatalog = (catalog) => ({
   ...catalog,
   cards: catalog.cards.map((card) => Object.fromEntries(Object.entries(card).filter(([key]) => !BUILD_ONLY.includes(key)))),
 });
+
+/**
+ * Empreinte de chaque fichier du modèle du scanner, ajoutée à spec.json : le téléphone ne retélécharge que ce qui a
+ * changé (le plus souvent les vecteurs du catalogue, 2 Mo, et pas le modèle, 22 Mo).
+ */
+async function stampModel(dir) {
+  const spec = JSON.parse(await readFile(join(dir, 'spec.json'), 'utf8'));
+  spec.files = {};
+  for (const name of (await readdir(dir)).sort()) {
+    if (name === 'spec.json' || name.endsWith('.md')) continue;
+    spec.files[name] = createHash('sha256').update(await readFile(join(dir, name))).digest('hex').slice(0, 12);
+  }
+  await writeFile(join(dir, 'spec.json'), JSON.stringify(spec));
+}
 
 /** Recopie les historiques au format annuel, quel que soit le format de la source. */
 async function copyHistories(src, dst, setIds) {
@@ -44,7 +59,10 @@ export async function assembleSite(dataDir, outDir) {
   }
   if (await exists(join(dataDir, 'fingerprints.bin'))) await cp(join(dataDir, 'fingerprints.bin'), join(outDir, 'data', 'fingerprints.bin'));
   // Second recours du scanner (site/lib/deep.js) : modèle de reconnaissance et vecteurs du catalogue, avec leurs licences.
-  if (await exists(join(dataDir, 'cardcorpus', 'spec.json'))) await cp(join(dataDir, 'cardcorpus'), join(outDir, 'data', 'cardcorpus'), { recursive: true });
+  if (await exists(join(dataDir, 'cardcorpus', 'spec.json'))) {
+    await cp(join(dataDir, 'cardcorpus'), join(outDir, 'data', 'cardcorpus'), { recursive: true });
+    await stampModel(join(outDir, 'data', 'cardcorpus'));
+  }
   return buildSw(outDir);
 }
 
