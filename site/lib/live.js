@@ -13,6 +13,9 @@ const MIN_SIZE = 0.12; // une carte montrée occupe au moins cette part du petit
 const LOOK_AT = 2; // cartes examinées par image, les plus grandes d'abord
 const WARP_W = 96, WARP_H = 134; // carte redressée pour l'empreinte
 
+/** Distance sous laquelle une carte est sûre sans chercher plus loin. */
+const CLEAR = 60;
+
 const OFFSETS = new WeakMap();
 /** Position de l'empreinte de chaque carte dans l'index. */
 function offsets(index) {
@@ -30,16 +33,19 @@ function offsets(index) {
  * Carte trouvée (quatre coins, dans l'ordre) → les cartes du catalogue qui lui ressemblent, [{ id, distance }], la plus proche
  * d'abord, et `quad`, les coins ajustés de la première. Environ 200 empreintes calculées.
  */
-export function matchQuad(index, rgba, width, height, quad, { keep = 4 } = {}) {
+export function matchQuad(index, rgba, width, height, quad, { keep = 3 } = {}) {
   const hash = (q) => { const c = warpQuad(rgba, width, height, q, WARP_W, WARP_H); return scanHash(c.rgba, c.width, c.height); };
   const found = new Map();
-  for (const q of quadVariants(quad)) {
+  let closest = Infinity;
+  for (const [i, q] of quadVariants(quad).entries()) {
+    if (i % 9 === 0 && closest <= CLEAR) break; // déjà sans ambiguïté : inutile d'essayer les coins cachés
     for (const { id, distance } of nearest(index, hash(q), { limit: 2 })) {
+      closest = Math.min(closest, distance);
       if (!(found.get(id)?.distance <= distance)) found.set(id, { id, distance, quad: q });
     }
   }
   const at = offsets(index), size = Math.sqrt(quadArea(quad));
-  const fitted = [...found.values()].sort((a, b) => a.distance - b.distance).slice(0, keep).map((start) => {
+  const fitted = [...found.values()].sort((a, b) => a.distance - b.distance).slice(0, closest <= CLEAR ? 2 : keep).map((start) => {
     let { distance, quad: q } = start;
     // chaque coin est déplacé d'un pas, dans les deux sens, tant que la carte s'en rapproche
     for (const step of [0.05, 0.025]) for (let k = 0; k < 4; k++) for (const axis of [0, 1]) for (const sign of [-1, 1]) {
@@ -55,12 +61,9 @@ export function matchQuad(index, rgba, width, height, quad, { keep = 4 } = {}) {
   return { quad: best.quad, cards: fitted.map(({ id, distance }) => ({ id, distance })).sort((a, b) => a.distance - b.distance) };
 }
 
-/** Distance sous laquelle une carte est sûre sans demander l'avis du modèle (voir LIVE_RULE). */
-const CLEAR = 60;
-
 /**
  * Les cartes d'une image : [{ quad, cards: [{ id, distance }], deep: [{ id, sim }] }], les plus grandes d'abord. `deep` : second
- * avis du modèle, vide quand l'empreinte suffit.
+ * avis du modèle, vide quand l'empreinte suffit ou qu'aucune carte n'est assez proche.
  */
 export async function lookLive({ index, detector, deep = null }, rgba, width, height, side = LIVE_SIDES[0]) {
   const min = MIN_SIZE * Math.min(width, height);
@@ -73,11 +76,14 @@ export async function lookLive({ index, detector, deep = null }, rgba, width, he
   for (const { quad } of quads.slice(0, LOOK_AT)) {
     const look = matchQuad(index, rgba, width, height, quad);
     let second = [];
-    if (deep && look.cards[0].distance > CLEAR) {
+    const [best, , third] = look.cards; // la deuxième est souvent une réédition de la première
+    const clear = best.distance <= CLEAR || (best.distance <= LIVE_RULE.sure.distance && !(third?.distance < best.distance + LIVE_RULE.sure.gap));
+    if (deep && !clear && best.distance <= LIVE_RULE.agree.distance) {
       const [vec] = await deep.embed([warpQuad(rgba, width, height, look.quad)]);
       second = deep.index.nearest(vec, { limit: 5 });
     }
     out.push({ ...look, deep: second });
+    if (clear) break; // la carte montrée est trouvée
   }
   return out;
 }

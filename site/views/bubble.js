@@ -12,7 +12,7 @@ import { formatEuro } from '../lib/format.js';
 import { cardImg, esc, loadMine, loadPrefs, savePrefs } from '../lib/ui.js';
 import { SEEN_KEY, nameOfCard, createLiveTracker, followLive, addSeen } from '../lib/live.js';
 
-const PAUSE_MS = 300; // entre deux passages : ménage la batterie
+const PAUSE_MS = 150; // entre deux passages : ménage la batterie
 const REPLY_MS = 5000; // sans réponse de l'application depuis ce temps, on redemande
 const READY_TITLE = 'carnet-bulle-prete'; // l'application attend ce titre pour envoyer le port
 

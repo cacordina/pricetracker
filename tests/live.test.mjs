@@ -88,14 +88,16 @@ test('image : les plus grandes cartes d’abord, les petites et les doublons éc
   assert.deepEqual(looks[0].deep, []);
 });
 test('second avis du modèle : demandé seulement en cas de doute', async () => {
-  const plain = { rgba: new Uint8ClampedArray(300 * 400 * 4).fill(128), width: 300, height: 400 };
+  // une carte ressemblante : 72 bits d'écart avec celle de l'image
+  const close = Uint8Array.from(scanHash(cards[1].card.rgba, 126, 176), (v, i) => (i < 9 ? v ^ 255 : v));
+  const doubtful = encodeIndex([{ id: 2, hash: close }]);
   let asked = 0;
   const deep = { embed: async (list) => { asked += list.length; return list.map(() => 0); }, index: { nearest: () => [{ id: 3, sim: 0.9 }] } };
   const detector = { find: async () => [{ score: 0.9, quad: QUAD }] };
   const good = scene(QUAD);
   await lookLive({ index, detector, deep }, good.rgba, good.width, good.height);
   assert.equal(asked, 0);
-  const [odd] = await lookLive({ index, detector, deep }, plain.rgba, plain.width, plain.height);
+  const [odd] = await lookLive({ index: doubtful, detector, deep }, good.rgba, good.width, good.height);
   assert.equal(asked, 1);
   assert.equal(odd.deep[0].id, 3);
 });
