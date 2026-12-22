@@ -26,8 +26,12 @@ export const DEEP_RULES = [{ minSim: 0.75, minGap: 0.2, gapRank: 4 }, { minSim: 
  * l'aperçu), qui doivent désigner la même carte (voir agreeing). Une carte tenue à la main remplit rarement tout le cadre.
  */
 export const DEEP_MARGINS = [0.05, 0.12];
-/** Règle pour ces découpages : un peu moins stricte sur la similarité (du fond reste visible), l'accord des deux en plus. */
-export const DEEP_FRAME_RULES = [{ minSim: 0.82, minGap: 0.1, gapRank: 4 }];
+/**
+ * Règles pour ces découpages, en plus de leur accord. L'écart y
+ * compte plus que la similarité : aucune fausse reconnaissance sur 389 scènes sans carte (scripts/measure-deep.mjs), contre
+ * 1 % avec 0,82 et 0,1.
+ */
+export const DEEP_FRAME_RULES = [{ minSim: 0.75, minGap: 0.15, gapRank: 4 }, { minSim: 0.85, minGap: 0.12, gapRank: 4 }];
 /** Résultats de deux découpages : le meilleur s'ils désignent la même carte (à une réédition près), sinon rien. */
 export function agreeing(a, b) {
   const names = (top, id) => top.slice(0, 3).some((r) => r.id === id);
@@ -126,7 +130,10 @@ export function windowsAround(r) {
     return { x: inside(r.x + (r.w - w) / 2 + dx * r.w * 0.12, w), y: inside(r.y + (r.h - h) / 2 + dy * r.h * 0.12, h), w, h };
   });
 }
-/** Fenêtres d'une photo : le meilleur résultat sûr, si une autre fenêtre met aussi cette carte en tête ; sinon rien. */
+/**
+ * Fenêtres d'une photo : le meilleur résultat sûr, si une autre fenêtre met aussi cette carte en tête ; sinon rien. Règles moins
+ * strictes que pour la caméra (2 photos sans carte sur 80 reconnues à tort) : une photo est choisie parce qu'elle montre une carte.
+ */
 export function bestWindow(tops) {
   const sure = tops.filter((t) => acceptDeep(t)).sort((a, b) => b[0].sim - a[0].sim);
   return sure.find((t) => tops.some((o) => o !== t && o[0]?.id === t[0].id)) ?? [];
