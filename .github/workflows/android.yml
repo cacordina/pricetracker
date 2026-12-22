@@ -69,10 +69,12 @@ jobs:
               [ "$try" -lt 3 ] && sleep 5
             done
           done
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/avd" && mkdir -p "$ANDROID_AVD_HOME" # même dossier pour les deux outils
           echo no | "$tools/avdmanager" create avd -n test -k "$image" -d pixel_6
           echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
           nohup "$ANDROID_HOME/emulator/emulator" -avd test -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 4096 > "$RUNNER_TEMP/emulator.log" 2>&1 &
-          timeout 300 "$ANDROID_HOME/platform-tools/adb" wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 2; done'
+          sleep 5; kill -0 $! || { cat "$RUNNER_TEMP/emulator.log"; exit 1; }
+          timeout 240 "$ANDROID_HOME/platform-tools/adb" wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 2; done' || { tail -40 "$RUNNER_TEMP/emulator.log"; exit 1; }
       - name: Essayer l'application
         run: node android/tools/emulator.mjs android/app/build/outputs/apk/debug/app-debug.apk _site "$RUNNER_TEMP/captures"
       - name: Captures de l'essai
