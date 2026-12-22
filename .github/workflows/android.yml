@@ -72,9 +72,11 @@ jobs:
           fi
           echo "Clé : $kind"
           echo "kind=$kind" >> "$GITHUB_OUTPUT"
-          { echo "KEYSTORE=$key"; echo "KEYSTORE_PASSWORD=$PASSWORD"; } >> "$GITHUB_ENV"
+          (umask 077; printf %s "$PASSWORD" > "$RUNNER_TEMP/password") # lu puis effacé à l'étape suivante, seule à en avoir besoin
       - name: Construire l'application
         run: |
+          export KEYSTORE="$RUNNER_TEMP/carnet.jks" KEYSTORE_PASSWORD="$(cat "$RUNNER_TEMP/password")"
+          rm "$RUNNER_TEMP/password"
           gradle -p android --no-daemon assembleRelease
           cp android/app/build/outputs/apk/release/app-release.apk "$RUNNER_TEMP/carnet-live.apk"
           "$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)/apksigner" verify --verbose --print-certs "$RUNNER_TEMP/carnet-live.apk"
