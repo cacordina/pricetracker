@@ -6,7 +6,7 @@ import { lookPhoto } from './contour.js';
 
 /**
  * Adresse (absolue) du dossier des modèles, chargés en arrière-plan dans le worker : `deepBase` pour le scanner (second
- * recours, deep.js), `liveBase` pour un live (détecteur de cartes seul : ni OpenCV ni second recours). Rien sans.
+ * recours, deep.js), `liveBase` pour un live (détecteur de cartes, puis second recours ; pas OpenCV). Rien sans.
  */
 export function createAnalyzer(index, { deepBase = null, liveBase = null } = {}) {
   const inline = () => {

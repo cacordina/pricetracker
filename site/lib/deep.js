@@ -187,7 +187,7 @@ async function openModels(base, { fetchImpl = fetch, ortImpl = null } = {}) {
   return { ort, spec, bytes: (name) => cachedBytes(cache, modelUrl(base, name, spec), fetchImpl) };
 }
 
-/** Charge le détecteur de cartes (detect.js) : le live n'a besoin que de lui. */
+/** Charge le détecteur de cartes (detect.js) : le live commence avec lui seul. */
 export async function loadDetector(base, options) {
   const { ort, bytes } = await openModels(base, options);
   return createDetector(ort, await bytes(DETECTOR));
