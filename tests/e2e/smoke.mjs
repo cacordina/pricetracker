@@ -15,13 +15,15 @@ const fakeStore = fileURLToPath(new URL('./fake-store.js', import.meta.url));
 const require = createRequire(import.meta.url);
 const { chromium } = require('playwright');
 
-// Petit serveur de fichiers statiques.
+// Petit serveur de fichiers statiques. `release` : numéro ajouté à la version du service worker, pour simuler une publication.
+let release = '';
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.png': 'image/png', '.svg': 'image/svg+xml', '.webmanifest': 'application/manifest+json' };
 const server = createServer(async (req, res) => {
   const path = normalize(decodeURIComponent(new URL(req.url, 'http://x').pathname)).replace(/^(\.\.[/\\])+/, '');
   try {
     const file = path.endsWith('/') ? `${path}index.html` : path;
-    const body = await readFile(join(siteDir, file));
+    let body = await readFile(join(siteDir, file));
+    if (file.endsWith('sw.js')) body = body.toString().replace(/const VERSION = '(.*)'/, (_, v) => `const VERSION = '${v}${release}'`);
     res.writeHead(200, { 'content-type': TYPES[extname(file)] ?? 'application/octet-stream' }).end(body);
   } catch {
     res.writeHead(404).end();
@@ -299,6 +301,24 @@ await check('apparence : mode jour, gardé au rechargement, puis retour au régl
   await page.click('[data-theme-choice="auto"]'); await page.waitForTimeout(300);
   const device = await page.evaluate(() => (matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark'));
   expect(await theme() === device, 'le réglage « Auto » ne suit pas l’appareil');
+});
+
+await check('bulle : une nouvelle version du site la recharge toute seule', async () => {
+  const visitor = await browser.newContext(); // avec le service worker
+  await visitor.route(/^https?:\/\/(?!127\.0\.0\.1)/, (route) => route.abort());
+  const first = await visitor.newPage();
+  await first.goto(`${base}#/marche`);
+  await first.evaluate(() => navigator.serviceWorker.ready);
+  await first.close();
+  release = '-2';
+  const bubble = await visitor.newPage();
+  let loads = 0;
+  bubble.on('load', () => { loads += 1; });
+  await bubble.goto(`${base}#/bulle`);
+  for (let i = 0; i < 60 && loads < 2; i++) await bubble.waitForTimeout(250);
+  await bubble.waitForTimeout(1500);
+  expect(loads === 2, `${loads} chargement(s) au lieu de 2`);
+  await visitor.close();
 });
 
 await browser.close();
