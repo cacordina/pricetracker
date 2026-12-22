@@ -5,7 +5,7 @@ import { createPoseSearch, acceptMatch, lookRect, GUIDE, POSES } from './scan.js
 import { nearest, cropRGBA, glareShare, rotateQuarter, CARD_RATIO, SCAN_RULE } from './fingerprint.js';
 import { loadOpenCV, lookAny, lookPhoto, warpCard } from './contour.js';
 import { lookLive } from './live.js';
-import { loadDeep, loadDetector, loadGpuRunner, DETECTOR, MATCHER, agreeing, acceptDeep, photoWindows, windowsAround, bestWindow, DEEP_MARGINS } from './deep.js';
+import { loadDeep, loadDetector, loadGpuRunner, DETECTOR, agreeing, acceptDeep, photoWindows, windowsAround, bestWindow, DEEP_MARGINS } from './deep.js';
 
 const RULE = SCAN_RULE;
 let index = null;
@@ -63,8 +63,11 @@ async function deepWindows(rgba, width, height) {
   return bestWindow([tops[at], ...await run(windowsAround(list[at]))]);
 }
 
-/** Propose le processeur graphique à un réseau déjà prêt, en arrière-plan (voir engine.js). */
-const speedUp = ({ engine }, { gpu, live }, name) => gpu && loadGpuRunner(live, name).then((run) => (run ? engine.accelerate(run) : engine.refuse('indisponible')), engine.refuse);
+/**
+ * Propose le processeur graphique au détecteur, en arrière-plan (voir engine.js). Pas au modèle : sur le téléphone de Cac, il n'y
+ * répondait pas en 30 s et ralentissait le reste.
+ */
+const speedUp = ({ engine }, { gpu, live }) => gpu && loadGpuRunner(live, DETECTOR).then((run) => (run ? engine.accelerate(run) : engine.refuse('indisponible')), engine.refuse);
 
 self.onmessage = ({ data }) => {
   if (data.type === 'index') {
@@ -75,11 +78,11 @@ self.onmessage = ({ data }) => {
         await d.find(new Uint8ClampedArray(640 * 640 * 4), 640, 640); // la première analyse est deux fois plus lente : faite ici, à vide
         detector = d;
         self.postMessage({ type: 'live-ready' });
-        speedUp(d, data, DETECTOR);
+        speedUp(d, data);
       },
         (err) => { console.warn('Live :', err); self.postMessage({ type: 'live-failed' }); }) : Promise.resolve();
       // le modèle ensuite, sans faire attendre : il sert aux cartes que l'empreinte ne reconnaît pas
-      if (data.liveParts.includes('model')) find.then(() => loadDeep(data.live)).then((m) => { deep = m; self.postMessage({ type: 'deep-ready' }); speedUp(m, data, MATCHER); },
+      if (data.liveParts.includes('model')) find.then(() => loadDeep(data.live)).then((m) => { deep = m; self.postMessage({ type: 'deep-ready' }); },
         (err) => { console.warn('Live, modèle :', err); self.postMessage({ type: 'deep-failed' }); });
     } else if (data.opencv !== false) {
       const t0 = performance.now();
@@ -103,14 +106,17 @@ self.onmessage = ({ data }) => {
   if (data.type === 'live') {
     // Live (voir live.js) : les cartes de l'image, trouvées par le détecteur et comparées au catalogue.
     const { width, height, side } = data;
-    lookLive({ index, detector }, new Uint8ClampedArray(data.buffer), width, height, side, {
+    const t0 = performance.now();
+    let detectMs = 0;
+    const find = async (...args) => { const t = performance.now(), quads = await detector.find(...args); detectMs = performance.now() - t; return quads; };
+    lookLive({ index, detector: { find } }, new Uint8ClampedArray(data.buffer), width, height, side, {
       onCrop: (crop) => self.postMessage({ type: 'crop', id: data.id, crop }, [crop.rgba.buffer]),
-    }).then((looks) => self.postMessage({ id: data.id, looks, engine: detector.engine.state }), (err) => self.postMessage({ id: data.id, error: String(err?.message ?? err) }));
+    }).then((looks) => self.postMessage({ id: data.id, looks, engine: detector.engine.state, compareMs: performance.now() - t0 - detectMs }), (err) => self.postMessage({ id: data.id, error: String(err?.message ?? err) }));
     return;
   }
   if (data.type === 'recognise') {
     deep.embed([{ rgba: new Uint8ClampedArray(data.buffer), width: data.width, height: data.height }])
-      .then(([vec]) => self.postMessage({ id: data.id, top: deep.index.nearest(vec, { limit: 5 }), engine: deep.engine.state }), (err) => self.postMessage({ id: data.id, error: String(err?.message ?? err) }));
+      .then(([vec]) => self.postMessage({ id: data.id, top: deep.index.nearest(vec, { limit: 5 }) }), (err) => self.postMessage({ id: data.id, error: String(err?.message ?? err) }));
     return;
   }
   if (data.type === 'photo') {

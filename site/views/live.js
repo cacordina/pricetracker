@@ -84,7 +84,7 @@ export async function render(root, { catalog, snapshot, store }) {
     $('diag').querySelector('p').textContent = [
       ...delayLines(),
       seenTimes ? `${seenTimes.where}, ${new Date(seenTimes.at).toLocaleString('fr-FR')} : ${Object.entries(seenTimes.steps).map(([k, v]) => `${k} ${v} ms`).join(', ')}` : 'Pas encore de mesure : suivez un live, puis revenez ici.',
-      ...['rapide', 'fin', 'modèle'].filter((k) => seenTimes?.engines?.[k]).map((k) => `${k} : ${engineText(seenTimes.engines[k])}`),
+      ...['rapide', 'fin'].filter((k) => seenTimes?.engines?.[k]).map((k) => `${k} : ${engineText(seenTimes.engines[k])}`),
       `${navigator.hardwareConcurrency ?? '?'} cœurs`, `processeur graphique ${gpu ? 'utilisable' : 'non utilisable'}`].join(' · ');
     const button = $('gpu');
     const label = () => { button.textContent = gpuWanted() ? 'Ne plus utiliser le processeur graphique' : 'Essayer le processeur graphique (au prochain lancement)'; };
@@ -203,7 +203,7 @@ export async function render(root, { catalog, snapshot, store }) {
         return;
       }
       say('Le live est suivi : le cadre doit entourer la vidéo, sans ce site.');
-      await followLive({ grab: () => (video.readyState >= 2 && !drag && !document.hidden ? grab() : null), look, recognise, tracker, current, onHit: show, onGrab: (ms) => times.add('capture', ms), onFresh: (fresh) => now.classList.toggle('old', !fresh) });
+      await followLive({ grab: () => (video.readyState >= 2 && !drag && !document.hidden ? grab() : null), fineOnly: () => analyzer.fineOnly, look, recognise, tracker, current, onHit: show, onGrab: (ms) => times.add('capture', ms), onFresh: (fresh) => now.classList.toggle('old', !fresh) });
     } catch (err) {
       console.warn('Live :', err);
       if (current()) say(`Analyse impossible : ${err.message}`);

@@ -169,12 +169,23 @@ test('diagnostic : temps des cartes vues en live, par réglage, 200 au plus', ()
     '1 carte vue en live (processeur graphique) : 0,5 s en général, 9 sur 10 en 0,5 s au plus',
   ]);
 });
-test('processeur graphique : seulement si on l’a demandé dans le diagnostic', () => {
+test('suivre un live : le passage fin seul quand il est sur le processeur graphique', async () => {
+  const sides = [];
+  await followLive({
+    ...video(8), pauseMs: 0, restMs: 0, tracker: createLiveTracker(nameOf), onHit: () => {}, fineOnly: () => true,
+    look: async (part, side) => { sides.push([part.n, side]); await wait(2); return []; },
+  });
+  assert.deepEqual(sides, [1, 2, 3, 4, 5, 6, 7].map((n) => [n, LIVE_SIDES[1]]));
+});
+test('processeur graphique : seulement si on l’a demandé dans le diagnostic', async () => {
   const kept = {}, store = { setItem: (k, v) => { kept[k] = v; }, getItem: (k) => kept[k] ?? null, removeItem: (k) => { delete kept[k]; } };
-  const asked = [], create = (_, options) => { asked.push(options.gpu); return { whenLive: async () => false }; };
-  const open = () => createLiveAnalyzer(index, { liveBase: 'x' }, { create, gpu: gpuWanted(store) });
-  open(); wantGpu(true, store); open(); wantGpu(false, store); open();
-  assert.deepEqual(asked, [false, true, false]);
+  const asked = [], create = (_, options) => { asked.push(!!options.gpu); return { whenLive: async () => true }; };
+  const open = async () => { createLiveAnalyzer(index, { liveBase: 'x' }, { create, cores: 8, gpu: gpuWanted(store) }); await wait(1); return asked.splice(0); };
+  assert.deepEqual(await open(), [false, false, false]);
+  wantGpu(true, store);
+  assert.deepEqual(await open(), [false, true, false]); // le passage fin seulement
+  wantGpu(false, store);
+  assert.deepEqual(await open(), [false, false, false]);
 });
 test('suivre un live : une panne de l’analyse est signalée', async () => {
   await assert.rejects(followLive({

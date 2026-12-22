@@ -221,13 +221,13 @@ export function changedShare(a, b, { x0, y0, x1, y1 } = { x0: 0, y0: 0, x1: 1, y
  * pas pour l'instant) ; `look(part, side, onCrop)` y cherche les cartes (voir lookLive) ; `recognise(crop)` : réponse du modèle, [{ id, sim }].
  * Le passage rapide regarde les images l'une après l'autre. Tant qu'il ne reconnaît rien, le passage fin et le modèle travaillent
  * en même temps que lui, chacun sur la dernière image quand il est libre ; sans carte en vue, le passage fin se repose `idleMs`.
- * Une image déjà vue n'est pas réanalysée. Pour ménager l'appareil, une carte reconnue qui reste en place, un écran sans carte ou
+ * `fineOnly()` : le passage fin va assez vite pour remplacer le rapide. Une image déjà vue n'est pas réanalysée. Pour ménager l'appareil, une carte reconnue qui reste en place, un écran sans carte ou
  * une carte qui résiste depuis `giveUpMs` ne sont regardés qu'après un repos de `restMs` (la moitié sans carte), sauf si l'image change (voir changedShare).
  * `onHit` reçoit chaque carte reconnue, avec `ms`, le temps passé depuis qu'une carte est à cette place à l'écran, et `tries`, le
  * nombre d'images regardées pour la reconnaître. `onFresh(false)` : la carte annoncée
  * n'est plus reconnue à l'écran depuis `lostMs` ; `onFresh(true)` : elle l'est de nouveau, ou une autre l'a remplacée. `onGrab` reçoit le temps pris par chaque capture.
  */
-export async function followLive({ grab, look, recognise = async () => [], tracker, current, onHit, onFresh = () => {}, onGrab = () => {}, pauseMs = 150, lostMs = 2500, idleMs = 400, restMs = 1500, giveUpMs = 8000, trustMs = 6000 }) {
+export async function followLive({ grab, look, recognise = async () => [], tracker, current, onHit, onFresh = () => {}, onGrab = () => {}, pauseMs = 150, lostMs = 2500, idleMs = 400, restMs = 1500, giveUpMs = 8000, trustMs = 6000, fineOnly = () => false }) {
   const [fastSide, fineSide] = LIVE_SIDES;
   let frame = 0;
   let fastSaw = null, fineSaw = null; // dernière image de chaque passage, réduite
@@ -235,7 +235,7 @@ export async function followLive({ grab, look, recognise = async () => [], track
   let modelBusy = false, waiting = null; // carte la plus récente à montrer au modèle
   let failed = null;
   let appeared = null; // carte en vue, pas encore reconnue : { at, frame } de sa première image, { quad, last } de la dernière
-  let quadInView = null, lookedAt = -Infinity; // carte vue par le dernier passage rapide, et la fin de ce passage
+  let quadInView = null, lookedAt = -Infinity; // carte vue par le dernier passage principal, et la fin de ce passage
   let known = null; // dernière image où une carte a été reconnue : { small, quad, at }
   let fresh = true, seenAt = performance.now();
   const push = (looks, image, model = false) => {
@@ -259,7 +259,7 @@ export async function followLive({ grab, look, recognise = async () => [], track
     waiting = null;
     modelBusy = false;
   };
-  const pass = async (image, side) => {
+  const pass = async (image, side, main = false) => {
     const part = side === fastSide ? videoPart(image.part) : { ...image.part, top: 0 };
     const looks = await look(part, side, (crop) => {
       if (settled(image)) return;
@@ -268,14 +268,14 @@ export async function followLive({ grab, look, recognise = async () => [], track
     });
     const quad = looks[0]?.quad?.map(([x, y]) => [x, y + part.top]);
     if (appeared && quad && (!samePlace(appeared.quad, quad) || image.at - appeared.last > 1000)) appeared = null; // une autre carte
-    if (side === fastSide) quadInView = quad ?? null;
+    if (main) quadInView = quad ?? null;
     if (quad) image.quad = quad;
     push(looks, image);
     if (quad && !tracker.found) appeared = { at: image.at, frame: image.frame, ...appeared, quad, last: image.at };
     return looks.length > 0;
   };
   const startFine = (image) => {
-    if (fineBusy || (fineSaw && sameImage(fineSaw, image.small)) || (!cardInView && performance.now() - fineEnd < idleMs)) return;
+    if (fineOnly() || fineBusy || (fineSaw && sameImage(fineSaw, image.small)) || (!cardInView && performance.now() - fineEnd < idleMs)) return;
     fineBusy = true;
     fineSaw = image.small;
     pass(image, fineSide).then((any) => { cardInView = any; }, (err) => { failed = err; }).finally(() => { fineBusy = false; fineEnd = performance.now(); });
@@ -310,7 +310,7 @@ export async function followLive({ grab, look, recognise = async () => [], track
       if (!rest && (!fastSaw || !sameImage(fastSaw, image.small))) {
         fastSaw = image.small;
         analysed = true;
-        if (await pass(image, fastSide)) cardInView = true;
+        if (await pass(image, fineOnly() ? fineSide : fastSide, true)) cardInView = true;
         lookedAt = performance.now();
         if (!current()) return;
         if (!settled(image)) startFine(image);

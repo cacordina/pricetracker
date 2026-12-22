@@ -7,7 +7,7 @@
 // ONNX Runtime Web vient de jsDelivr, comme OpenCV.
 
 import { createDetector } from './detect.js';
-import { createEngine, createRunner } from './engine.js';
+import { createRunner } from './engine.js';
 
 export const MATCHER = 'matcher-int8.onnx';
 export const DETECTOR = 'detector.onnx'; // cartes d'une image, par leurs coins (live)
@@ -214,21 +214,6 @@ export async function loadGpuRunner(base, name) {
 }
 
 /**
- * Les deux moteurs donnent-ils les mêmes vecteurs ? Le modèle sur 8 bits n'arrondit pas pareil des deux côtés : cosinus de 0,988 à
- * 0,997 et similarités à 0,02 près sur 14 découpages d'une vraie capture ; bien en dessous, c'est une erreur de calcul.
- */
-export function sameVectors(a, b, [n]) {
-  if (a.length !== b.length) return false;
-  const D = a.length / n;
-  for (let i = 0; i < n; i++) {
-    let ab = 0, aa = 0, bb = 0;
-    for (let d = i * D; d < (i + 1) * D; d++) { ab += a[d] * b[d]; aa += a[d] * a[d]; bb += b[d] * b[d]; }
-    if (!(ab / Math.sqrt(aa * bb) > 0.98)) return false;
-  }
-  return true;
-}
-
-/**
  * Charge le modèle et le catalogue (dans le worker). `base` : dossier des fichiers (data/cardcorpus).
  * Renvoie { embed(rgba, w, h) → Float32Array, index, spec }, ou lève une erreur (fichiers pas encore publiés…).
  */
@@ -237,20 +222,19 @@ export async function loadDeep(base, options) {
   const [model, ids, mean, pca, scale, rows] = await Promise.all([
     bytes(MATCHER), bytes('ids.u32'), bytes('pca-mean.f32'), bytes('pca-128.f32'), bytes('pca-scale.f32'), bytes('catalog-pca128.i8'),
   ]);
-  const engine = createEngine(await createRunner(ort, model), { same: sameVectors });
+  const run = await createRunner(ort, model);
   const index = createDeepIndex({
     ids: new Uint32Array(ids), mean: new Float32Array(mean), pca: new Float32Array(pca), scale: new Float32Array(scale), rows: new Int8Array(rows),
   });
   return {
     spec,
     index,
-    engine,
     /** Vecteurs (normalisés) de une ou plusieurs cartes redressées [{ rgba, width, height }]. */
     async embed(cards) {
       const plane = 3 * IN_W * IN_W;
       const x = new Float32Array(plane * cards.length);
       cards.forEach((c, i) => x.set(modelInput(c.rgba, c.width, c.height, spec), i * plane));
-      const f = await engine.run({ x, dims: [cards.length, 3, IN_W, IN_W] }), D = f.length / cards.length;
+      const f = await run({ x, dims: [cards.length, 3, IN_W, IN_W] }), D = f.length / cards.length;
       return cards.map((_, i) => {
         const vec = f.slice(i * D, (i + 1) * D);
         let n = 0;

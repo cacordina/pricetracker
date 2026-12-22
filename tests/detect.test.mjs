@@ -1,7 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { engineText } from '../site/lib/engine.js';
-import { sameVectors } from '../site/lib/deep.js';
 import { detectorInput, decodeCards, uprightQuad, growQuad, quadVariants, quadArea, warpQuad, shrinkAround, createDetector } from '../site/lib/detect.js';
 
 test('entrée : image réduite, côtés multiples de 32, reste gris', () => {
@@ -90,9 +89,4 @@ test('processeur graphique : bloqué, les images continuent sur le processeur pr
   assert.equal(detector.engine.state.error, undefined);
   await new Promise((resolve) => setTimeout(resolve, 40));
   assert.match(engineText(detector.engine.state), /sans réponse/);
-});
-test('processeur graphique : vecteurs du modèle comparés carte par carte', () => {
-  assert.ok(sameVectors([1, 0, 0, 1], [2, 0.01, 0, 3], [2]));
-  assert.ok(!sameVectors([1, 0, 0, 1], [1, 0, 1, 0], [2]));
-  assert.ok(!sameVectors([1, 0], [NaN, 0], [1]));
 });
