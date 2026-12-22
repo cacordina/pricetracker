@@ -189,7 +189,7 @@ try {
   const [, , right, bottom] = (await until('la page', () => nodes().find((n) => n.cls === 'android.webkit.WebView'), 20000)).box;
   tap(right / 2, bottom - 40 * dp); // onglet Scanner
   tapNode(await until('la demande d’accès à la caméra', () => nodes().find((n) => /^while using the app$/i.test(n.text)), 30000));
-  await until('l’image de la caméra', () => nodes().some((n) => /Recherche d’une carte/.test(n.text)), 60000);
+  await until('l’image de la caméra', () => nodes().some((n) => /Recherche d’une carte|Reflet sur la carte/.test(n.text)), 60000);
   await shot('4-camera');
   console.log('ok   caméra du scanner');
 
