@@ -4,7 +4,7 @@
 // Échanges, par un port que l'application n'envoie qu'à ce site :
 //   → { t: 'frame' }   ← { t: 'frame', jpeg } (base64 ; null : rien à analyser pour l'instant)
 //   → { t: 'open', id }               ouvre la fiche dans l'application
-import { acquireLiveAnalyzer, gpuWanted } from '../lib/live-analyzer.js';
+import { acquireLiveAnalyzer } from '../lib/live-analyzer.js';
 import { loadFingerprints } from '../lib/data.js';
 import { DATA_URL } from '../config.js';
 import { displayName, priceOf } from '../lib/model.js';
@@ -50,7 +50,7 @@ export async function render(root, { catalog, snapshot, store }) {
     const card = catalog.byId.get(id);
     if (!card) return;
     if (id !== shown) console.info(`Bulle : ${card.s} ${card.n}, ${id}`); // lu par le test de l'application
-    addDelay(ms, gpuWanted());
+    addDelay(ms, analyzer?.fineOnly);
     shown = id;
     box.classList.remove('old');
     const twin = catalog.byId.get(others[0]); // même illustration, autre édition : le prix peut être très différent
@@ -65,6 +65,7 @@ export async function render(root, { catalog, snapshot, store }) {
   }
   box.addEventListener('click', () => { if (shown) port?.postMessage(JSON.stringify({ t: 'open', id: shown })); });
 
+  let analyzer = null;
   let canvas = null;
   /** L'écran à analyser, demandé à l'application. */
   async function grab() {
@@ -89,7 +90,7 @@ export async function render(root, { catalog, snapshot, store }) {
     const index = await loadFingerprints();
     if (!index) throw new Error('empreintes indisponibles');
     const times = createTimes('bulle');
-    const analyzer = acquireLiveAnalyzer(index, { liveBase: new URL(`${DATA_URL}/cardcorpus`, location.href).href, onTime: times.add });
+    analyzer = acquireLiveAnalyzer(index, { liveBase: new URL(`${DATA_URL}/cardcorpus`, location.href).href, onTime: times.add });
     say('Chargement de la reconnaissance…');
     if (!await analyzer.whenLive()) throw new Error('modèle indisponible');
     await connected;

@@ -89,4 +89,5 @@ test('processeur graphique : bloqué, les images continuent sur le processeur pr
   assert.equal(detector.engine.state.error, undefined);
   await new Promise((resolve) => setTimeout(resolve, 40));
   assert.match(engineText(detector.engine.state), /sans réponse/);
+  assert.equal(engineText({ gpu: false, error: 'RangeError: Out of memory' }), 'processeur principal (graphique écarté : pas assez de mémoire)');
 });

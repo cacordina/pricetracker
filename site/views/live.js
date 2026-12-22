@@ -28,7 +28,7 @@ export async function render(root, { catalog, snapshot, store }) {
     <label class="btn sec" style="cursor:pointer">Choisir une capture d’écran<input type="file" id="file" accept="image/*" hidden></label>
     <div id="seen"></div>
     <p class="muted" style="text-align:center;font-size:12px">Prix Cardmarket des cartes japonaises. Une carte chinoise, française ou anglaise est reconnue par son image, mais son prix peut être très différent. Reconnaissance : <a href="https://github.com/cardcorpus/pokemon-card-scanner" target="_blank" rel="noopener">CardCorpus</a> (Apache 2.0, poids sous licence DINOv3). Built with DINOv3.</p>
-    <details class="muted" id="diag" style="text-align:center;font-size:12px;padding-bottom:72px"><summary>Diagnostic</summary><p></p><button type="button" class="link" id="gpu" hidden></button><button type="button" class="link" id="speed">Tester la vitesse (trois à cinq minutes, bulle arrêtée)</button><p id="speeds" aria-live="polite"></p></details>`;
+    <details class="muted" id="diag" style="text-align:center;font-size:12px;padding-bottom:72px"><summary>Diagnostic</summary><p></p><p><button type="button" class="link" id="gpu" hidden></button></p><p><button type="button" class="link" id="speed">Tester la vitesse (trois à cinq minutes, bulle arrêtée)</button></p><p id="speeds" aria-live="polite"></p></details>`;
   const $ = (id) => root.querySelector(`#${id}`);
   const [now, stage, video, still, guide, status, shareBtn] = ['now', 'stage', 'video', 'still', 'guide', 'status', 'share'].map($);
 
@@ -67,7 +67,7 @@ export async function render(root, { catalog, snapshot, store }) {
       <div class="live-price">${formatEuro(priceOf(snapshot.cards[id]))}</div><div>${own}</div></div></a>
       ${alike.length ? `<details open><summary class="muted">Même illustration, autre édition : ${alike.length} autre${alike.length > 1 ? 's' : ''}</summary>${alike.map(row).join('')}</details>` : ''}`;
     now.classList.remove('old');
-    if (ms) addDelay(ms, gpuWanted());
+    if (ms) addDelay(ms, analyzer?.fineOnly);
     seen = addSeen(seen, { id });
     savePrefs(SEEN_KEY, { ids: seen.map((e) => e.id) });
     drawSeen();

@@ -362,7 +362,7 @@ export function readTimes(store = globalThis.localStorage) {
 const DELAYS_KEY = 'carnet:live-delais-2'; // à changer avec la détection : les temps d'avant ne se comparent plus
 /**
  * Garde le temps mis par chaque carte à s'afficher dans un vrai live, d'un live à l'autre (200 au plus), à part pour chaque
- * réglage (`gpu` : essai du processeur graphique) : de quoi les comparer sur beaucoup de cartes. Une carte jamais reconnue n'y est pas.
+ * moteur (`gpu` : le processeur graphique servait vraiment) : de quoi les comparer sur beaucoup de cartes. Une carte jamais reconnue n'y est pas.
  */
 export function addDelay(ms, gpu, store = globalThis.localStorage) {
   try {

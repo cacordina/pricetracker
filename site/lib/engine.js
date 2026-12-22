@@ -63,6 +63,7 @@ export function createEngine(run, { same, now = () => performance.now(), waitMs 
 
 /** Le moteur utilisé, en une phrase pour le diagnostic. */
 export function engineText(state) {
+  if (/out of memory/i.test(state?.error)) return 'processeur principal (graphique écarté : pas assez de mémoire)';
   if (state?.error) return `processeur principal (graphique écarté : ${state.error})`;
   if (state?.gpuMs == null) return 'processeur principal';
   const [gpu, cpu] = [state.gpuMs, state.cpuMs].map((ms) => `${Math.round(ms)} ms`);
