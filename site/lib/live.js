@@ -317,3 +317,30 @@ export function createTimes(where, store = globalThis.localStorage) {
 export function readTimes(store = globalThis.localStorage) {
   try { return JSON.parse(store.getItem(TIMES_KEY)); } catch { return null; }
 }
+
+const DELAYS_KEY = 'carnet:live-delais';
+/**
+ * Garde le temps mis par chaque carte à s'afficher dans un vrai live, d'un live à l'autre (200 au plus), à part pour chaque
+ * réglage (`gpu` : essai du processeur graphique) : de quoi les comparer sur beaucoup de cartes. Une carte jamais reconnue n'y est pas.
+ */
+export function addDelay(ms, gpu, store = globalThis.localStorage) {
+  try {
+    const all = readDelays(store), mode = gpu ? 'graphique' : 'principal';
+    all[mode] = [...(all[mode] ?? []), Math.round(ms)].slice(-200);
+    store.setItem(DELAYS_KEY, JSON.stringify(all));
+  } catch { /* stockage plein ou refusé */ }
+}
+const readDelays = (store) => { try { return JSON.parse(store.getItem(DELAYS_KEY)) ?? {}; } catch { return {}; } };
+/** Ces temps en une phrase par réglage. */
+export function delayLines(store = globalThis.localStorage) {
+  const seconds = (ms) => `${(ms / 1000).toFixed(1).replace('.', ',')} s`;
+  return Object.entries(readDelays(store)).filter(([, list]) => list.length).map(([mode, list]) => {
+    const { median, slow } = spread(list);
+    return `${list.length} carte${list.length > 1 ? 's' : ''} vue${list.length > 1 ? 's' : ''} en live (processeur ${mode}) : ${seconds(median)} en général, 9 sur 10 en ${seconds(slow)} au plus`;
+  });
+}
+/** Valeur du milieu, et celle que 9 mesures sur 10 ne dépassent pas. */
+export function spread(list) {
+  const sorted = [...list].sort((a, b) => a - b);
+  return { median: sorted[sorted.length >> 1], slow: sorted[Math.ceil(sorted.length * 0.9) - 1] };
+}

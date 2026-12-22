@@ -10,7 +10,7 @@ import { formatEuro, delay } from '../lib/format.js';
 import { cardImg, cardRow, esc, loadMine, loadPrefs, savePrefs, mineTags, rarityTag } from '../lib/ui.js';
 import { engineText } from '../lib/engine.js';
 import { speedTest, speedLines } from '../lib/speed-test.js';
-import { LIVE_SIDES, LIVE_WIDTH, fitZone, modelLook, createLiveTracker, nameOfCard, SEEN_KEY, addSeen, followLive, createTimes, readTimes } from '../lib/live.js';
+import { LIVE_SIDES, LIVE_WIDTH, fitZone, modelLook, createLiveTracker, nameOfCard, SEEN_KEY, addSeen, followLive, createTimes, readTimes, addDelay, delayLines } from '../lib/live.js';
 
 const canShare = () => !!navigator.mediaDevices?.getDisplayMedia;
 
@@ -28,7 +28,7 @@ export async function render(root, { catalog, snapshot, store }) {
     <label class="btn sec" style="cursor:pointer">Choisir une capture d’écran<input type="file" id="file" accept="image/*" hidden></label>
     <div id="seen"></div>
     <p class="muted" style="text-align:center;font-size:12px">Prix Cardmarket des cartes japonaises. Une carte chinoise, française ou anglaise est reconnue par son image, mais son prix peut être très différent. Reconnaissance : <a href="https://github.com/cardcorpus/pokemon-card-scanner" target="_blank" rel="noopener">CardCorpus</a> (Apache 2.0, poids sous licence DINOv3). Built with DINOv3.</p>
-    <details class="muted" id="diag" style="text-align:center;font-size:12px;padding-bottom:72px"><summary>Diagnostic</summary><p></p><button type="button" class="link" id="gpu" hidden></button><button type="button" class="link" id="speed">Tester la vitesse (une à deux minutes, bulle arrêtée)</button><p id="speeds" aria-live="polite"></p></details>`;
+    <details class="muted" id="diag" style="text-align:center;font-size:12px;padding-bottom:72px"><summary>Diagnostic</summary><p></p><button type="button" class="link" id="gpu" hidden></button><button type="button" class="link" id="speed">Tester la vitesse (trois à cinq minutes, bulle arrêtée)</button><p id="speeds" aria-live="polite"></p></details>`;
   const $ = (id) => root.querySelector(`#${id}`);
   const [now, stage, video, still, guide, status, shareBtn] = ['now', 'stage', 'video', 'still', 'guide', 'status', 'share'].map($);
 
@@ -67,6 +67,7 @@ export async function render(root, { catalog, snapshot, store }) {
       <div class="live-price">${formatEuro(priceOf(snapshot.cards[id]))}</div><div>${own}</div></div></a>
       ${alike.length ? `<details open><summary class="muted">Même illustration, autre édition : ${alike.length} autre${alike.length > 1 ? 's' : ''}</summary>${alike.map(row).join('')}</details>` : ''}`;
     now.classList.remove('old');
+    if (ms) addDelay(ms, gpuWanted());
     seen = addSeen(seen, { id });
     savePrefs(SEEN_KEY, { ids: seen.map((e) => e.id) });
     drawSeen();
@@ -81,6 +82,7 @@ export async function render(root, { catalog, snapshot, store }) {
     const seenTimes = readTimes();
     const gpu = await Promise.resolve(navigator.gpu?.requestAdapter()).catch(() => null);
     $('diag').querySelector('p').textContent = [
+      ...delayLines(),
       seenTimes ? `${seenTimes.where}, ${new Date(seenTimes.at).toLocaleString('fr-FR')} : ${Object.entries(seenTimes.steps).map(([k, v]) => `${k} ${v} ms`).join(', ')}` : 'Pas encore de mesure : suivez un live, puis revenez ici.',
       ...['rapide', 'fin', 'modèle'].filter((k) => seenTimes?.engines?.[k]).map((k) => `${k} : ${engineText(seenTimes.engines[k])}`),
       `${navigator.hardwareConcurrency ?? '?'} cœurs`, `processeur graphique ${gpu ? 'utilisable' : 'non utilisable'}`].join(' · ');
