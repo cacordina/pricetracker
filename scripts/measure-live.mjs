@@ -10,7 +10,7 @@ import { join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { CARD_RATIO } from '../site/lib/fingerprint.js';
-import { LIVE_PASSES, LIVE_MARGIN, LIVE_WIDTH, LIVE_RULE, liveCards, vote, acceptVote } from '../site/lib/live.js';
+import { LIVE_PASSES, LIVE_MARGIN, LIVE_WIDTH, LIVE_RULES, liveCards, vote, acceptVote } from '../site/lib/live.js';
 import { samplePool } from './lib/degrade-card.mjs';
 
 const { values } = parseArgs({ options: {
@@ -47,17 +47,17 @@ async function main() {
   const pct = (list, test) => `${((100 * list.filter(test).length) / (list.length || 1)).toFixed(1)} %`;
   const pos = rows.filter((r) => r.id !== null), neg = rows.filter((r) => r.id === null);
   const right = (r) => r.vote && (r.vote.id === r.id || r.vote.others.includes(r.id));
-  const cells = (rule) => [
-    ...Object.keys(LEVELS).map((level) => pct(pos.filter((r) => r.level === level && !r.loose), (r) => right(r) && acceptVote(r.vote, rule))),
-    pct(pos.filter((r) => r.loose), (r) => right(r) && acceptVote(r.vote, rule)),
-    pct(pos, (r) => !right(r) && acceptVote(r.vote, rule)), pct(neg, (r) => acceptVote(r.vote, rule)),
+  const cells = (rules) => [
+    ...Object.keys(LEVELS).map((level) => pct(pos.filter((r) => r.level === level && !r.loose), (r) => right(r) && acceptVote(r.vote, rules))),
+    pct(pos.filter((r) => r.loose), (r) => right(r) && acceptVote(r.vote, rules)),
+    pct(pos, (r) => !right(r) && acceptVote(r.vote, rules)), pct(neg, (r) => acceptVote(r.vote, rules)),
   ].join(' | ');
   const ms = rows.map((r) => r.ms).sort((a, b) => a - b)[rows.length >> 1];
   const lines = ['# Live : carte dans le cadre posé par l’utilisateur', '',
     `${picks.length} cartes × 3 qualités de vidéo et un cadre 1,7 fois trop grand, ${neg.length} scènes sans carte. ${Math.round(ms)} ms par découpage (${shards} processus à la fois).`, '',
     '| accord ≥ | similarité ≥ | écart ≥ | bonne | moyenne | mauvaise | cadre trop grand | mauvaise carte | fausses (sans carte) |', '|---:|---:|---:|---:|---:|---:|---:|---:|---:|',
-    `| **règle du site** | ${LIVE_RULE.share} / ${LIVE_RULE.minSim} | ${LIVE_RULE.minGap} | ${cells(LIVE_RULE)} |`,
-    ...[0.375, 0.5, 0.625, 0.75].flatMap((share) => [0.75, 0.8, 0.85].flatMap((minSim) => [0.08, 0.1, 0.12, 0.14, 0.17].map((minGap) => `| ${share} | ${minSim} | ${minGap} | ${cells({ share, minSim, minGap })} |`)))];
+    `| **règles du site** | | | ${cells(LIVE_RULES)} |`,
+    ...[0.375, 0.5, 0.625, 0.75].flatMap((share) => [0.75, 0.8, 0.85].flatMap((minSim) => [0.08, 0.1, 0.12, 0.14, 0.17].map((minGap) => `| ${share} | ${minSim} | ${minGap} | ${cells([{ share, minSim, minGap }])} |`)))];
   await mkdir(values.out, { recursive: true });
   await writeFile(join(values.out, 'live.md'), lines.join('\n'));
   console.log(lines.join('\n'));

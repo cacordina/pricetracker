@@ -19,9 +19,12 @@ export const LIVE_MARGIN = 1.15;
 export const LIVE_WIDTH = 420; // largeur de cette partie, une fois réduite
 
 /**
- * Règle d'acceptation : part des découpages d'accord, similarité et écart avec la 5e du meilleur d'entre eux.
+ * Règles d'acceptation, l'une ou l'autre : part des découpages d'accord, similarité et écart avec la 5e du meilleur d'entre
+ * eux. Mesure (100 cartes × 4 situations, 240 scènes sans carte) : aucune fausse carte avec chacune. Un live fait des
+ * centaines d'essais à l'heure : mieux vaut une carte manquée, reprise à l'essai suivant, qu'un prix faux. Par essai,
+ * 44 % des cartes sont reconnues sur une vidéo nette, 11 % sur une vidéo moyenne, presque aucune sur une mauvaise.
  */
-export const LIVE_RULE = { share: 0.5, minSim: 0.8, minGap: 0.12 };
+export const LIVE_RULES = [{ share: 0.5, minSim: 0.75, minGap: 0.17 }, { share: 0.5, minSim: 0.85, minGap: 0.12 }];
 
 /** Découpages d'un passage, en fractions de la partie envoyée (voir LIVE_MARGIN). */
 export const liveRects = (pass) => pass.map(({ size, tilt }) => {
@@ -73,13 +76,13 @@ export function vote(tops) {
   };
 }
 
-export const acceptVote = (v, rule = LIVE_RULE) => !!v && v.share >= rule.share && v.sim >= rule.minSim && v.gap >= rule.minGap;
+export const acceptVote = (v, rules = LIVE_RULES) => !!v && rules.some((r) => v.share >= r.share && v.sim >= r.minSim && v.gap >= r.minGap);
 
 /**
  * Suivi d'un live, passage après passage : une carte est annoncée quand les deux derniers passages réunis la reconnaissent. Une
  * carte annoncée ne l'est plus tant qu'elle reste à l'écran ; elle peut le redevenir après une autre.
  */
-export function createLiveTracker({ rule = LIVE_RULE } = {}) {
+export function createLiveTracker({ rules = LIVE_RULES } = {}) {
   let previous = null;
   let reported = null;
   return {
@@ -88,7 +91,7 @@ export function createLiveTracker({ rule = LIVE_RULE } = {}) {
       previous = tops;
       if (!both) return null;
       const v = vote(both);
-      if (!acceptVote(v, rule) || v.id === reported || v.others.includes(reported)) return null;
+      if (!acceptVote(v, rules) || v.id === reported || v.others.includes(reported)) return null;
       reported = v.id;
       return v;
     },
