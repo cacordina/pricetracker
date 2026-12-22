@@ -31,9 +31,9 @@ function offsets(index) {
 
 /**
  * Carte trouvée (quatre coins, dans l'ordre) → les cartes du catalogue qui lui ressemblent, [{ id, distance }], la plus proche
- * d'abord, et `quad`, les coins ajustés de la première. Environ 230 empreintes calculées au plus.
+ * d'abord, et `quad`, les coins ajustés de la première. Environ 200 empreintes calculées au plus.
  */
-export function matchQuad(index, source, sourceWidth, sourceHeight, sourceQuad, { keep = 3, card: [w, h] = [WARP_W, WARP_H], shapes = 8 } = {}) {
+export function matchQuad(index, source, sourceWidth, sourceHeight, sourceQuad, { keep = 3, card: [w, h] = [WARP_W, WARP_H], shapes = 4 } = {}) {
   // une grande carte est d'abord réduite par moyenne : la redresser en petit sauterait des pixels
   const by = Math.max(1, Math.floor(Math.sqrt(quadArea(sourceQuad) * CARD_RATIO) / w));
   const { rgba, width, height, quad, restore } = shrinkAround(source, sourceWidth, sourceHeight, sourceQuad, by);
