@@ -7,6 +7,7 @@ import { readFile, readdir, writeFile, mkdir } from 'node:fs/promises';
 import { fork } from 'node:child_process';
 import { availableParallelism } from 'node:os';
 import { join, resolve } from 'node:path';
+import { gzipSync } from 'node:zlib';
 import { parseArgs } from 'node:util';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { CARD_RATIO } from '../site/lib/fingerprint.js';
@@ -62,6 +63,9 @@ async function main() {
   await writeFile(join(values.out, 'live-rows.json'), JSON.stringify(rows)); // résultats bruts, pour essayer d'autres règles sans tout refaire
   await writeFile(join(values.out, 'live.md'), lines.join('\n'));
   console.log(lines.join('\n'));
+  // Les mêmes résultats bruts dans le journal (gzip, base64), lisibles sans télécharger l'artefact.
+  const brief = rows.map(({ vote: _, tops, ...r }) => ({ ...r, tops: tops.map((t) => t.map(({ id, sim }) => [id, Math.round(sim * 1000)])), prints: r.prints.map((p) => [p.id, p.distance]) }));
+  for (const [i, part] of gzipSync(JSON.stringify(brief)).toString('base64').match(/.{1,4000}/g).entries()) console.log(`BRUT ${i} ${part}`);
 }
 
 async function work() {
