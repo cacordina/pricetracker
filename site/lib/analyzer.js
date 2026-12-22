@@ -5,9 +5,10 @@ import { cropRGBA, glareShare, SCAN_RULE } from './fingerprint.js';
 import { lookPhoto } from './contour.js';
 
 /**
- * `deepBase` : adresse (absolue) du dossier du second recours (deep.js), chargé en arrière-plan dans le worker ; rien sans.
+ * Adresse (absolue) du dossier des modèles, chargés en arrière-plan dans le worker : `deepBase` pour le scanner (second
+ * recours, deep.js), `liveBase` pour un live (détecteur de cartes seul : ni OpenCV ni second recours). Rien sans.
  */
-export function createAnalyzer(index, { deepBase = null } = {}) {
+export function createAnalyzer(index, { deepBase = null, liveBase = null } = {}) {
   const inline = () => {
     const search = createPoseSearch();
     return {
@@ -23,7 +24,7 @@ export function createAnalyzer(index, { deepBase = null } = {}) {
         return { ...lookPhoto(null, index, rgba, width, height, { rule: SCAN_RULE, accept: acceptMatch, poses: POSES, lookRect }), width, height };
       },
       deepReady: false,
-      async whenDeep() { return false; },
+      async whenLive() { return false; },
       async deep() { return { top: [], ran: false }; },
       reset() { search.reset(); },
       close() {},
@@ -39,13 +40,14 @@ export function createAnalyzer(index, { deepBase = null } = {}) {
   let next = 1;
   let bitmaps = false; // le worker sait lire des ImageBitmap (OffscreenCanvas)
   let deepReady = false; // second recours chargé dans le worker
-  let settleDeep;
-  const deepSettled = new Promise((resolve) => { settleDeep = resolve; }); // true : second recours chargé ; false : il ne viendra pas
-  if (!deepBase) settleDeep(false);
+  let liveReady = false; // détecteur du live chargé dans le worker
+  let settleLive;
+  const liveSettled = new Promise((resolve) => { settleLive = resolve; }); // true : détecteur chargé ; false : il ne viendra pas
+  if (!liveBase) settleLive(false);
   const waiting = new Map();
   const fail = () => {
     fallback ??= inline();
-    settleDeep(false);
+    settleLive(false);
     worker.terminate();
     for (const [, { reject }] of waiting) reject(new Error('worker indisponible'));
     waiting.clear();
@@ -53,14 +55,15 @@ export function createAnalyzer(index, { deepBase = null } = {}) {
   worker.onerror = fail;
   worker.onmessage = ({ data }) => {
     if (data.type === 'ready') { bitmaps = data.bitmaps; return; }
-    if (data.type === 'deep-ready') { deepReady = true; settleDeep(true); return; }
-    if (data.type === 'deep-failed') { settleDeep(false); return; }
+    if (data.type === 'deep-ready') { deepReady = true; return; }
+    if (data.type === 'live-ready') { liveReady = true; settleLive(true); return; }
+    if (data.type === 'live-failed') { settleLive(false); return; }
     const job = waiting.get(data.id);
     if (!job) return;
     waiting.delete(data.id);
     if (data.error) job.reject(new Error(data.error)); else job.resolve(data);
   };
-  worker.postMessage({ type: 'index', index, deep: deepBase });
+  worker.postMessage({ type: 'index', index, deep: deepBase, live: liveBase });
   return {
     get threaded() { return !fallback; },
     get bitmaps() { return !fallback && bitmaps; },
@@ -90,11 +93,12 @@ export function createAnalyzer(index, { deepBase = null } = {}) {
       });
     },
     get deepReady() { return !fallback && deepReady; },
-    /** Attend la fin du chargement du second recours : true s'il est prêt, false s'il n'est pas disponible. */
-    whenDeep: () => deepSettled.then((ok) => ok && !fallback),
+    get liveReady() { return !fallback && liveReady; },
+    /** Attend la fin du chargement du détecteur du live : true s'il est prêt, false s'il n'est pas disponible. */
+    whenLive: () => liveSettled.then((ok) => ok && !fallback),
     /** Live (voir lookLive dans live.js) : les cartes d'une image, `side` étant le grand côté donné au détecteur. */
     live(rgba, width, height, side) {
-      if (fallback || !deepReady) return Promise.reject(new Error('modèle indisponible'));
+      if (fallback || !liveReady) return Promise.reject(new Error('détecteur indisponible'));
       const id = next++;
       return new Promise((resolve, reject) => {
         waiting.set(id, { resolve: ({ looks }) => resolve(looks), reject });
@@ -115,19 +119,20 @@ export function createAnalyzer(index, { deepBase = null } = {}) {
   };
 }
 
-// Analyseur gardé d'une ouverture du scanner à l'autre : OpenCV et le modèle ne sont pas relancés à chaque fois. Libéré
+// Analyseur gardé d'une ouverture du scanner (ou du live) à l'autre : les modèles ne sont pas relancés à chaque fois. Libéré
 // (avec sa mémoire) après IDLE_MS sans scanner.
 const IDLE_MS = 3 * 60 * 1000;
-let kept = null; // { analyzer, index, timer }
+let kept = null; // { analyzer, index, live, timer }
 
 /** L'analyseur gardé s'il convient encore, sinon un nouveau. À rendre avec releaseAnalyzer. */
 export function acquireAnalyzer(index, options, { create = createAnalyzer } = {}) {
+  const live = !!options.liveBase;
   if (kept) {
     clearTimeout(kept.timer);
-    if (kept.index === index && kept.analyzer.threaded) { kept.analyzer.reset(); return kept.analyzer; }
+    if (kept.index === index && kept.live === live && kept.analyzer.threaded) { kept.analyzer.reset(); return kept.analyzer; }
     kept.analyzer.close();
   }
-  kept = { analyzer: create(index, options), index, timer: null };
+  kept = { analyzer: create(index, options), index, live, timer: null };
   return kept.analyzer;
 }
 

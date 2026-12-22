@@ -171,46 +171,45 @@ export async function dropStale(cache, urls) {
 /** Adresse d'un fichier du modèle : elle ne change que si son contenu change (`files`, voir assemble-site.mjs). */
 export const modelUrl = (base, name, spec) => `${base}/${name}?v=${spec.files?.[name] ?? spec.version ?? ''}`;
 
-/**
- * Charge le modèle et le catalogue (dans le worker). `base` : dossier des fichiers (data/cardcorpus).
- * Renvoie { embed(rgba, w, h) → Float32Array, index, spec }, ou lève une erreur (fichiers pas encore publiés…).
- */
-export async function loadDeep(base, { fetchImpl = fetch, ortImpl = null } = {}) {
+/** Prépare le moteur et la lecture des fichiers de `base` (data/cardcorpus) : { ort, spec, bytes(name) }. */
+async function openModels(base, { fetchImpl = fetch, ortImpl = null } = {}) {
   const specRes = await fetchImpl(`${base}/spec.json`, { cache: 'no-cache' });
   if (!specRes.ok) throw new Error(`modèle non publié (HTTP ${specRes.status})`);
   const spec = await specRes.json();
   const cache = await openCache();
-  const urls = [];
-  const bytes = (name) => {
-    const url = modelUrl(base, name, spec);
-    urls.push(url);
-    return cachedBytes(cache, url, fetchImpl);
-  };
+  if (cache && spec.files) await dropStale(cache, Object.keys(spec.files).map((name) => modelUrl(base, name, spec))).catch(() => {});
   const ort = ortImpl ?? await import(/* @vite-ignore */ `${ORT_BASE}ort.wasm.min.mjs`);
   if (!ortImpl) {
     ort.env.wasm.wasmPaths = ORT_BASE;
     // Plusieurs fils seulement si la page est isolée (SharedArrayBuffer) ; GitHub Pages ne l'est pas.
     ort.env.wasm.numThreads = globalThis.crossOriginIsolated ? Math.min(4, navigator.hardwareConcurrency || 1) : 1;
   }
+  return { ort, spec, bytes: (name) => cachedBytes(cache, modelUrl(base, name, spec), fetchImpl) };
+}
+
+/** Charge le détecteur de cartes (detect.js) : le live n'a besoin que de lui. */
+export async function loadDetector(base, options) {
+  const { ort, bytes } = await openModels(base, options);
+  return createDetector(ort, await bytes(DETECTOR));
+}
+
+/**
+ * Charge le modèle et le catalogue (dans le worker). `base` : dossier des fichiers (data/cardcorpus).
+ * Renvoie { embed(rgba, w, h) → Float32Array, index, spec }, ou lève une erreur (fichiers pas encore publiés…).
+ */
+export async function loadDeep(base, options) {
+  const { ort, spec, bytes } = await openModels(base, options);
   const [model, ids, mean, pca, scale, rows] = await Promise.all([
     bytes('matcher-int8.onnx'), bytes('ids.u32'), bytes('pca-mean.f32'), bytes('pca-128.f32'), bytes('pca-scale.f32'), bytes('catalog-pca128.i8'),
   ]);
-  if (cache) await dropStale(cache, [...urls, modelUrl(base, DETECTOR, spec)]).catch(() => {});
   const session = await ort.InferenceSession.create(new Uint8Array(model), { executionProviders: ['wasm'], graphOptimizationLevel: 'all' });
   const index = createDeepIndex({
     ids: new Uint32Array(ids), mean: new Float32Array(mean), pca: new Float32Array(pca), scale: new Float32Array(scale), rows: new Int8Array(rows),
   });
   const input = session.inputNames[0], output = session.outputNames[0];
-  let detector = null;
   return {
     spec,
     index,
-    /** Détecteur de cartes (detect.js), chargé au premier appel : seul le live s'en sert. */
-    detector() {
-      detector ??= bytes(DETECTOR).then((model) => createDetector(ort, model));
-      detector.catch(() => { detector = null; });
-      return detector;
-    },
     /** Vecteurs (normalisés) de une ou plusieurs cartes redressées [{ rgba, width, height }]. */
     async embed(cards) {
       const plane = 3 * IN_W * IN_W;

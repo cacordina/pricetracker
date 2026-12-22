@@ -5,7 +5,7 @@ import { createPoseSearch, acceptMatch, lookRect, GUIDE, POSES } from './scan.js
 import { nearest, cropRGBA, glareShare, rotateQuarter, CARD_RATIO, SCAN_RULE } from './fingerprint.js';
 import { loadOpenCV, lookAny, lookPhoto, warpCard } from './contour.js';
 import { lookLive } from './live.js';
-import { loadDeep, agreeing, acceptDeep, photoWindows, windowsAround, bestWindow, DEEP_MARGINS } from './deep.js';
+import { loadDeep, loadDetector, agreeing, acceptDeep, photoWindows, windowsAround, bestWindow, DEEP_MARGINS } from './deep.js';
 
 const RULE = SCAN_RULE;
 let index = null;
@@ -15,6 +15,7 @@ let cvMs = null; // durée du chargement d'OpenCV
 let cvError = null;
 let canvas = null; // OffscreenCanvas où les ImageBitmap sont lues
 const search = createPoseSearch();
+let detector = null; // cartes d'une image, pour le live (detect.js)
 let deep = null; // second recours (deep.js) : { embed, index }, une fois chargé
 let deepState = 'absent'; // absent, chargement, prêt, ou « erreur : … »
 let deepMs = null;
@@ -66,7 +67,10 @@ self.onmessage = ({ data }) => {
   if (data.type === 'index') {
     index = data.index;
     nearest(index, new Uint8Array(64), { limit: 1 }); // prépare l'index (recopie en mots de 32 bits) dès maintenant
-    if (data.opencv !== false) {
+    if (data.live) {
+      loadDetector(data.live).then((d) => { detector = d; self.postMessage({ type: 'live-ready' }); },
+        (err) => { console.warn('Live :', err); self.postMessage({ type: 'live-failed' }); });
+    } else if (data.opencv !== false) {
       const t0 = performance.now();
       cvReady = loadOpenCV().then((m) => { cv = m.cv; cvMs = performance.now() - t0; }, (err) => { cvError = String(err?.message ?? err); });
     }
@@ -87,12 +91,8 @@ self.onmessage = ({ data }) => {
   }
   if (data.type === 'live') {
     // Live (voir live.js) : les cartes de l'image, trouvées par le détecteur et comparées au catalogue.
-    const run = async () => {
-      if (!deep) throw new Error('modèle pas encore chargé');
-      const { width, height, side } = data;
-      return { looks: await lookLive({ index, detector: await deep.detector(), deep }, new Uint8ClampedArray(data.buffer), width, height, side) };
-    };
-    run().then((look) => self.postMessage({ id: data.id, ...look }), (err) => self.postMessage({ id: data.id, error: String(err?.message ?? err) }));
+    const { width, height, side } = data;
+    lookLive({ index, detector }, new Uint8ClampedArray(data.buffer), width, height, side).then((looks) => self.postMessage({ id: data.id, looks }), (err) => self.postMessage({ id: data.id, error: String(err?.message ?? err) }));
     return;
   }
   if (data.type === 'photo') {

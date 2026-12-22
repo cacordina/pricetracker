@@ -131,9 +131,9 @@ export async function render(root, { catalog, snapshot, store }) {
     if (!analyzer) {
       const index = await loadFingerprints();
       if (!alive || !index) return false;
-      analyzer ??= acquireAnalyzer(index, { deepBase: new URL(`${DATA_URL}/cardcorpus`, location.href).href });
+      analyzer ??= acquireAnalyzer(index, { liveBase: new URL(`${DATA_URL}/cardcorpus`, location.href).href });
     }
-    return analyzer.whenDeep();
+    return analyzer.whenLive();
   }
 
   /** Cadre déplacé ou source changée : la capture est réanalysée, le live reprend de zéro. */
@@ -142,7 +142,7 @@ export async function render(root, { catalog, snapshot, store }) {
     tracker.reset();
     const current = () => alive && mineRun === run && source;
     try {
-      if (!analyzer?.deepReady) say('Chargement de la reconnaissance (30 Mo la première fois)…');
+      if (!analyzer?.liveReady) say('Chargement de la reconnaissance (environ 10 Mo la première fois)…');
       if (!await ready()) { if (current()) say('Reconnaissance indisponible sur cet appareil.'); return; }
       if (!current()) return;
       if (source === still) {

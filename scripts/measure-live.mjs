@@ -63,26 +63,23 @@ async function main() {
   const found = pct(pos, (r) => r.looks.flat().some((l) => l.cards.some((c) => c.id === r.id)));
   const lines = ['# Live : carte montrée n’importe où dans la vidéo', '',
     `${picks.length} cartes × 3 qualités de vidéo, ${neg.length} scènes sans carte. ${Math.round(ms)} ms par image (${shards} processus à la fois). Bonne carte parmi les proches : ${found}.`, '',
-    '| sûre ≤ | écart ≥ | probable ≤ | écart ≥ | modèle d’accord ≤ | bonne | moyenne | mauvaise | édition exacte (toutes) | mauvaise carte | fausses (sans carte) |', '|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|',
-    ...[LIVE_RULE, ...[60, 64, 68].flatMap((s) => [66, 70, 74].flatMap((l) => [76, 80, 84].map((g) => ({ sure: { distance: s, gap: 8 }, likely: { distance: l, gap: 5 }, agree: { distance: g, sim: 0.7 } }))))]
-      .map((r, i) => `| ${i ? '' : '**site** '}${r.sure.distance} | ${r.sure.gap} | ${r.likely.distance} | ${r.likely.gap} | ${r.agree.distance} | ${cells(r)} |`)];
+    '| sûre ≤ | écart ≥ | probable ≤ | écart ≥ | bonne | moyenne | mauvaise | édition exacte (toutes) | mauvaise carte | fausses (sans carte) |', '|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|',
+    ...[LIVE_RULE, ...[60, 64, 68].flatMap((s) => [66, 70, 74].map((l) => ({ sure: { distance: s, gap: 8 }, likely: { distance: l, gap: 5 } })))]
+      .map((r, i) => `| ${i ? '' : '**site** '}${r.sure.distance} | ${r.sure.gap} | ${r.likely.distance} | ${r.likely.gap} | ${cells(r)} |`)];
   await mkdir(values.out, { recursive: true });
   await writeFile(join(values.out, 'live-rows.json'), JSON.stringify(rows)); // résultats bruts, pour essayer d'autres règles sans tout refaire
   await writeFile(join(values.out, 'live.md'), lines.join('\n'));
   console.log(lines.join('\n'));
   // Les mêmes résultats bruts dans le journal (gzip, base64), lisibles sans télécharger l'artefact.
-  const brief = rows.map((r) => ({ ...r, looks: r.looks.map((l) => l.map(({ cards, deep }) => ({ cards, deep: deep.map(({ id, sim }) => ({ id, sim: Math.round(sim * 1000) / 1000 })) }))) }));
-  for (const [i, part] of gzipSync(JSON.stringify(brief)).toString('base64').match(/.{1,4000}/g).entries()) console.log(`BRUT ${i} ${part}`);
+  for (const [i, part] of gzipSync(JSON.stringify(rows)).toString('base64').match(/.{1,4000}/g).entries()) console.log(`BRUT ${i} ${part}`);
 }
 
 async function work() {
   const sharp = (await import('sharp')).default;
   sharp.concurrency(1);
-  const { loadDeep } = await import('../site/lib/deep.js');
   const { decode } = await import('./build-fingerprints.mjs');
   const ort = await import(pathToFileURL(resolve(values.ort, 'dist/ort.wasm.min.mjs')).href);
   ort.env.wasm.numThreads = 1; // comme sur le site (page non isolée)
-  const deep = await loadDeep('modele', { ortImpl: ort, fetchImpl: async (url) => new Response(await readFile(join(values.data, 'cardcorpus', url.split('/').at(-1).split('?')[0]))) });
   const image = (f) => readFile(join(values.cache, f));
   const index = new Uint8Array(await readFile(join(values.data, 'fingerprints.bin')));
   const detector = await createDetector(ort, await readFile(new URL('../models/detector.onnx', import.meta.url)));
@@ -134,7 +131,7 @@ async function work() {
     if (i % Number(values.shards) !== Number(values.shard)) continue;
     const { rgba, width, height } = await scene(job);
     const t0 = performance.now(), looks = [];
-    for (const side of LIVE_SIDES) looks.push((await lookLive({ index, detector, deep }, rgba, width, height, side)).map(({ cards: near, deep: second }) => ({ cards: near, deep: second })));
+    for (const side of LIVE_SIDES) looks.push((await lookLive({ index, detector }, rgba, width, height, side)).map(({ cards: near }) => ({ cards: near })));
     rows.push({ level: job.level, overlay: job.overlay, id: job.id, kind: job.file ? 'objet' : 'fond', looks, ms: (performance.now() - t0) / LIVE_SIDES.length });
   }
   process.send(rows, () => process.exit(0));

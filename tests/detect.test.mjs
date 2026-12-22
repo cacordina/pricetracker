@@ -33,7 +33,7 @@ test('coins remis dans l’ordre, quel que soit le premier', () => {
 test('variantes : la forme trouvée, et chaque coin caché redéduit des trois autres', () => {
   assert.equal(Math.round(quadArea(growQuad(CARD, 0.5))), Math.round(4 * 63 * 88));
   const hidden = [[0, 30], ...CARD.slice(1)];
-  assert.ok(quadVariants(hidden).some((q) => q.every((p, i) => Math.hypot(p[0] - CARD[i][0], p[1] - CARD[i][1]) < 1e-6)));
+  assert.ok(quadVariants(hidden).flat().some((q) => q.every((p, i) => Math.hypot(p[0] - CARD[i][0], p[1] - CARD[i][1]) < 1e-6)));
 });
 test('redressement : la partie entre les coins, à la taille demandée', () => {
   const w = 100, h = 120, rgba = new Uint8ClampedArray(w * h * 4).fill(0);

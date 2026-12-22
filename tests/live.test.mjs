@@ -5,7 +5,7 @@ import { encodeIndex, scanHash } from '../site/lib/fingerprint.js';
 
 // 1 et 11 : deux éditions de la même carte
 const nameOf = (id) => ({ 1: 'Mew', 11: 'Mew', 2: 'Abra', 3: 'Onix' })[id];
-const look = (...pairs) => ({ cards: pairs.map(([id, distance]) => ({ id, distance })), deep: [] });
+const look = (...pairs) => ({ cards: pairs.map(([id, distance]) => ({ id, distance })) });
 
 test('conclusion : sûre, à confirmer, ou rien', () => {
   assert.equal(judge(look([1, 55], [2, 75]), nameOf).level, 2);
@@ -16,12 +16,6 @@ test('conclusion : sûre, à confirmer, ou rien', () => {
 });
 test('conclusion : une réédition n’est pas une rivale, elle est proposée', () => {
   assert.deepEqual(judge(look([1, 55], [11, 56], [2, 75]), nameOf), { id: 1, distance: 55, others: [11], level: 2 });
-});
-test('conclusion : le modèle, d’accord avec l’empreinte, lève le doute', () => {
-  const doubt = look([1, 78], [2, 79]);
-  assert.equal(judge({ ...doubt, deep: [{ id: 11, sim: 0.8 }] }, nameOf).level, 2);
-  assert.equal(judge({ ...doubt, deep: [{ id: 2, sim: 0.8 }] }, nameOf), null);
-  assert.equal(judge({ ...doubt, deep: [{ id: 1, sim: 0.6 }] }, nameOf), null);
 });
 test('suivi : sûre tout de suite, probable à la deuxième image, une seule annonce', () => {
   const t = createLiveTracker(nameOf);
@@ -85,21 +79,6 @@ test('image : les plus grandes cartes d’abord, les petites et les doublons éc
   const looks = await lookLive({ index, detector }, rgba, width, height);
   assert.equal(looks.length, 1);
   assert.equal(looks[0].cards[0].id, 2);
-  assert.deepEqual(looks[0].deep, []);
-});
-test('second avis du modèle : demandé seulement en cas de doute', async () => {
-  // une carte ressemblante : 72 bits d'écart avec celle de l'image
-  const close = Uint8Array.from(scanHash(cards[1].card.rgba, 126, 176), (v, i) => (i < 9 ? v ^ 255 : v));
-  const doubtful = encodeIndex([{ id: 2, hash: close }]);
-  let asked = 0;
-  const deep = { embed: async (list) => { asked += list.length; return list.map(() => 0); }, index: { nearest: () => [{ id: 3, sim: 0.9 }] } };
-  const detector = { find: async () => [{ score: 0.9, quad: QUAD }] };
-  const good = scene(QUAD);
-  await lookLive({ index, detector, deep }, good.rgba, good.width, good.height);
-  assert.equal(asked, 0);
-  const [odd] = await lookLive({ index: doubtful, detector, deep }, good.rgba, good.width, good.height);
-  assert.equal(asked, 1);
-  assert.equal(odd.deep[0].id, 3);
 });
 test('image : identique ou changée', () => {
   const img = (v) => new Uint8ClampedArray(64 * 88 * 4).fill(v);
@@ -120,4 +99,14 @@ test('suivre un live : images absentes ignorées, image inchangée analysée une
   });
   assert.deepEqual(looked, LIVE_SIDES.map((side) => [100, side])); // la dernière image : `current` est déjà faux
   assert.deepEqual(hits, [1]);
+});
+test('suivre un live : le passage rapide seul tant qu’il reconnaît la carte, les deux dès qu’il ne la voit plus', async () => {
+  const frames = [100, 110, 120, 130, 140, 150].map((v) => ({ rgba: new Uint8ClampedArray(64 * 88 * 4).fill(v), width: 64, height: 88 }));
+  const sides = [];
+  await followLive({
+    pauseMs: 0, tracker: createLiveTracker(nameOf), current: () => frames.length > 0, grab: () => frames.shift(), onHit: () => {},
+    look: async (part, side) => { sides.push(side); return part.rgba[0] < 120 ? [look([1, 55], [2, 75])] : []; },
+  });
+  const [fast, fine] = LIVE_SIDES;
+  assert.deepEqual(sides, [fast, fast, fast, fine, fast]);
 });
