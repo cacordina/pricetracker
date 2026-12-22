@@ -1,0 +1,18 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { speedTest, speedLines, STEPS } from '../site/lib/speed-test.js';
+
+const open = (gpu) => () => ({
+  terminate() {},
+  postMessage(m) { setTimeout(() => this.onmessage({ data: m.type === 'same' ? { same: true } : m.engine === 'gpu' ? gpu : { ms: 100, out: [] } })); },
+});
+test('vitesse : chaque calcul seul, ensemble, puis sur le processeur graphique', async () => {
+  const lines = speedLines(await speedTest('x', undefined, { open: open({ ms: 20, out: [] }), forMs: 1 }));
+  assert.equal(lines[0], 'Principal, seul : rapide 100 ms, fin 100 ms, modèle 100 ms');
+  assert.equal(lines[2], 'Graphique : rapide 20 ms, fin 20 ms, modèle 20 ms');
+  assert.equal(STEPS.length, 3);
+});
+test('vitesse : sans processeur graphique, le reste est donné', async () => {
+  const lines = speedLines(await speedTest('x', undefined, { open: open({ error: 'indisponible' }), forMs: 1 }));
+  assert.deepEqual(lines.slice(2), ['Graphique arrêté : indisponible']);
+});

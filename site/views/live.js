@@ -9,6 +9,7 @@ import { displayName, priceOf } from '../lib/model.js';
 import { formatEuro, delay } from '../lib/format.js';
 import { cardImg, cardRow, esc, loadMine, loadPrefs, savePrefs, mineTags, rarityTag } from '../lib/ui.js';
 import { engineText } from '../lib/engine.js';
+import { speedTest, speedLines } from '../lib/speed-test.js';
 import { LIVE_SIDES, LIVE_WIDTH, fitZone, modelLook, createLiveTracker, nameOfCard, SEEN_KEY, addSeen, followLive, createTimes, readTimes } from '../lib/live.js';
 
 const canShare = () => !!navigator.mediaDevices?.getDisplayMedia;
@@ -27,7 +28,7 @@ export async function render(root, { catalog, snapshot, store }) {
     <label class="btn sec" style="cursor:pointer">Choisir une capture d’écran<input type="file" id="file" accept="image/*" hidden></label>
     <div id="seen"></div>
     <p class="muted" style="text-align:center;font-size:12px">Prix Cardmarket des cartes japonaises. Une carte chinoise, française ou anglaise est reconnue par son image, mais son prix peut être très différent. Reconnaissance : <a href="https://github.com/cardcorpus/pokemon-card-scanner" target="_blank" rel="noopener">CardCorpus</a> (Apache 2.0, poids sous licence DINOv3). Built with DINOv3.</p>
-    <details class="muted" id="diag" style="text-align:center;font-size:12px;padding-bottom:72px"><summary>Diagnostic</summary><p></p><button type="button" class="link" id="gpu" hidden></button></details>`;
+    <details class="muted" id="diag" style="text-align:center;font-size:12px;padding-bottom:72px"><summary>Diagnostic</summary><p></p><button type="button" class="link" id="gpu" hidden></button><button type="button" class="link" id="speed">Tester la vitesse (une à deux minutes, bulle arrêtée)</button><p id="speeds" aria-live="polite"></p></details>`;
   const $ = (id) => root.querySelector(`#${id}`);
   const [now, stage, video, still, guide, status, shareBtn] = ['now', 'stage', 'video', 'still', 'guide', 'status', 'share'].map($);
 
@@ -73,6 +74,7 @@ export async function render(root, { catalog, snapshot, store }) {
   }
   drawSeen();
 
+  const liveBase = new URL(`${DATA_URL}/cardcorpus`, location.href).href;
   const times = createTimes('écran Live');
   /** Temps mesurés sur cet appareil (écran Live ou bulle), pour savoir quoi accélérer. */
   $('diag').addEventListener('toggle', async () => {
@@ -88,6 +90,16 @@ export async function render(root, { catalog, snapshot, store }) {
     button.onclick = () => { wantGpu(!gpuWanted()); label(); };
     label();
   });
+  $('speed').onclick = async () => {
+    const button = $('speed'), say = (lines) => { $('speeds').innerHTML = lines.map(esc).join('<br>'); };
+    button.disabled = true;
+    try {
+      say(speedLines(await speedTest(liveBase, (text, part) => say([...speedLines(part), text]))));
+    } catch (err) {
+      say([`Test arrêté : ${err.message}`]);
+    }
+    button.disabled = false;
+  };
 
   // ---------- Zone ----------
   function placeGuide() {
@@ -152,7 +164,7 @@ export async function render(root, { catalog, snapshot, store }) {
     if (!analyzer) {
       const index = await loadFingerprints();
       if (!alive || !index) return false;
-      analyzer ??= acquireLiveAnalyzer(index, { liveBase: new URL(`${DATA_URL}/cardcorpus`, location.href).href, onTime: times.add });
+      analyzer ??= acquireLiveAnalyzer(index, { liveBase, onTime: times.add });
     }
     return analyzer.whenLive();
   }

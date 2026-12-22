@@ -191,8 +191,13 @@ async function openModels(base, { fetchImpl = fetch, ortImpl = null } = {}) {
 
 /** Charge le détecteur de cartes (detect.js) : le live commence avec lui seul. */
 export async function loadDetector(base, options) {
+  return createDetector(await loadCpuRunner(base, DETECTOR, options));
+}
+
+/** Le réseau du fichier `name` sur le processeur principal. */
+export async function loadCpuRunner(base, name, options) {
   const { ort, bytes } = await openModels(base, options);
-  return createDetector(await createRunner(ort, await bytes(DETECTOR)));
+  return createRunner(ort, await bytes(name));
 }
 
 /**
