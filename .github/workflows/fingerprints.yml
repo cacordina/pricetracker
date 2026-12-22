@@ -73,7 +73,7 @@ jobs:
       - run: |
           pip install -q torch torchvision --index-url https://download.pytorch.org/whl/cpu
           pip install -q "cardcorpus-scanner @ git+https://github.com/cardcorpus/pokemon-card-scanner" onnxruntime onnx
-          python scripts/export-detector.py
+          python scripts/export-detector.py --log
 
   fingerprints:
     if: (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success') && !inputs.detector
