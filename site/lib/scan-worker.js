@@ -4,7 +4,7 @@
 import { createPoseSearch, acceptMatch, lookRect, GUIDE, POSES } from './scan.js';
 import { nearest, cropRGBA, glareShare, rotateQuarter, CARD_RATIO, SCAN_RULE } from './fingerprint.js';
 import { loadOpenCV, lookAny, lookPhoto, warpCard } from './contour.js';
-import { lookLive } from './live.js';
+import { lookLive, withDistances } from './live.js';
 import { loadDeep, loadDetector, loadGpuRunner, DETECTOR, agreeing, acceptDeep, photoWindows, windowsAround, bestWindow, DEEP_MARGINS } from './deep.js';
 
 const RULE = SCAN_RULE;
@@ -115,8 +115,9 @@ self.onmessage = ({ data }) => {
     return;
   }
   if (data.type === 'recognise') {
-    deep.embed([{ rgba: new Uint8ClampedArray(data.buffer), width: data.width, height: data.height }])
-      .then(([vec]) => self.postMessage({ id: data.id, top: deep.index.nearest(vec, { limit: 5 }) }), (err) => self.postMessage({ id: data.id, error: String(err?.message ?? err) }));
+    const card = { rgba: new Uint8ClampedArray(data.buffer), width: data.width, height: data.height };
+    deep.embed([card])
+      .then(([vec]) => self.postMessage({ id: data.id, top: withDistances(index, card, deep.index.nearest(vec, { limit: 5 })) }), (err) => self.postMessage({ id: data.id, error: String(err?.message ?? err) }));
     return;
   }
   if (data.type === 'photo') {

@@ -304,6 +304,9 @@ p .link, .muted .link { text-decoration: underline; text-underline-offset: 3px; 
 .live-stage[hidden] { display: none; }
 .live-stage video, .live-stage canvas { width: 100%; height: 100%; display: block; }
 .live-stage video[hidden], .live-stage canvas[hidden] { display: none; }
+.live-missed { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.live-missed figure { margin: 0; }
+.live-missed img { width: 100%; border-radius: 6px; }
 .live-guide { position: absolute; border: 3px solid var(--gold); border-radius: 6px; box-shadow: 0 0 0 999px #0f122659; cursor: move; }
 .live-grip { position: absolute; width: 44px; height: 44px; cursor: nwse-resize; }
 .live-grip.start { left: -12px; top: -12px; }
@@ -319,17 +322,47 @@ p .link, .muted .link { text-decoration: underline; text-underline-offset: 3px; 
 body.in-bubble { padding: 0; background: var(--panel); overflow: hidden; }
 body.in-bubble > .top, body.in-bubble > .tabs, body.in-bubble > .banner { display: none; }
 body.in-bubble #view { padding: 0; margin: 0; max-width: none; }
-.bubble-card { display: flex; gap: 10px; align-items: center; height: 100vh; padding: 6px 10px; color: var(--text); overflow: hidden; }
-.bubble-card img, .bubble-card .noimg { height: calc(100vh - 12px); width: auto; aspect-ratio: 63 / 88; flex: none; border-radius: 4px; font-size: 9px; }
-.bubble-card .txt { min-width: 0; font-size: 13px; line-height: 1.25; }
-.bubble-card .txt > div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.bubble-card .live-price { font-size: 24px; line-height: 1.1; }
+.bubble-card { display: flex; gap: 10px; align-items: center; height: 100vh; padding: 6px 10px 6px 4px; color: var(--text); overflow: hidden; }
+.bubble-card img, .bubble-card .noimg { height: calc(100vh - 12px); max-height: 128px; width: auto; aspect-ratio: 63 / 88; flex: none; border-radius: 5px; font-size: 9px; }
+.bubble-card .txt { flex: 1; min-width: 0; font-size: 13px; line-height: 1.3; }
+.bubble-card .head { display: flex; gap: 8px; align-items: center; padding-right: 40px; }
+.bubble-card .head > b { font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.bubble-card .own { flex: none; padding: 1px 7px; border-radius: 99px; background: var(--panel-2); color: var(--muted); font-size: 11px; font-weight: 700; }
+.bubble-card .own.yes { background: var(--up-soft); color: var(--up); }
+.bubble-card .sub { padding-right: 40px; color: var(--muted); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.bubble-card .sub b { color: var(--text); }
+.bubble-card .was { display: none; }
+.bubble-card .prices { display: flex; gap: 12px; margin-top: 4px; }
+.bubble-card .price { flex: 1; min-width: 0; font-family: var(--num); white-space: nowrap; text-align: left; }
+.bubble-card .price > * { display: block; }
+.bubble-card .price > span { font-size: 11px; color: var(--muted); }
+.bubble-card .price > b { font-size: 21px; line-height: 1.15; }
+.bubble-card .price i { font-style: normal; }
+.bubble-card .price.us > b { color: var(--us); }
+.bubble-card .curve { display: flex; gap: 8px; align-items: center; height: 28px; margin-top: 3px; font-size: 11px; color: var(--muted); white-space: nowrap; }
+.spark { flex: 1; min-width: 0; height: 100%; }
+.spark path { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; vector-effect: non-scaling-stroke; }
+.spark .eu { stroke: var(--chart); }
+.spark .us { stroke: var(--us); stroke-width: 1.5; }
+.bubble-wish { position: fixed; right: 0; top: 0; width: 48px; height: 46px; border: 0; background: none; color: var(--gold-ink); font-size: 26px; line-height: 1; cursor: pointer; }
+.bubble-wish:disabled { opacity: .4; }
+/* Application d'avant la bulle large (250 px pour la page) : une image plus petite, sans la courbe. */
+@media (max-width: 299px) {
+  .bubble-card { gap: 8px; }
+  .bubble-card img, .bubble-card .noimg { height: 76px; }
+  .bubble-card .prices { gap: 6px; }
+  .bubble-card .price > span { font-size: 9.5px; overflow: hidden; }
+  .bubble-card .price > b { font-size: 16px; }
+  .bubble-card .head { flex-wrap: wrap; gap: 2px; }
+  .bubble-card .head > b { width: 100%; }
+  .bubble-card .curve, .bubble-card .price i { display: none; }
+}
 /* Carte annoncée qui n'est plus à l'écran : son prix ne doit pas passer pour celui de la carte montrée. */
 .live-now.old > *, .bubble-card.old > * { opacity: .45; }
-.live-now.old::before, .bubble-card.old .txt::before { content: 'Carte précédente'; display: block; font-size: 13px; font-weight: 700; }
+.live-now.old::before { content: 'Carte précédente'; display: block; font-size: 13px; font-weight: 700; }
 .bubble-card.old .txt { opacity: 1; }
-.bubble-card.old .txt > div { opacity: .5; }
-.bubble-card.old .txt > div:nth-child(2) { display: none; }
+.bubble-card.old .txt > div:not(.sub) { opacity: .5; }
+.bubble-card.old .was { display: inline; color: var(--text); font-weight: 700; }
 
 /* uPlot */
 .uplot, .uplot * { font-family: var(--num); }

@@ -10,7 +10,7 @@ import { formatEuro, delay } from '../lib/format.js';
 import { cardImg, cardRow, esc, loadMine, loadPrefs, savePrefs, mineTags, rarityTag } from '../lib/ui.js';
 import { engineText } from '../lib/engine.js';
 import { speedTest, speedLines } from '../lib/speed-test.js';
-import { LIVE_SIDES, LIVE_WIDTH, fitZone, modelLook, createLiveTracker, nameOfCard, SEEN_KEY, addSeen, followLive, createTimes, readTimes, addDelay, delayLines } from '../lib/live.js';
+import { LIVE_SIDES, LIVE_WIDTH, fitZone, modelLook, createLiveTracker, nameOfCard, SEEN_KEY, addSeen, followLive, createTimes, readTimes, addDelay, delayLines, addMissed, clearMissed, missedEntry, readMissed } from '../lib/live.js';
 
 const canShare = () => !!navigator.mediaDevices?.getDisplayMedia;
 
@@ -28,7 +28,7 @@ export async function render(root, { catalog, snapshot, store }) {
     <label class="btn sec" style="cursor:pointer">Choisir une capture d’écran<input type="file" id="file" accept="image/*" hidden></label>
     <div id="seen"></div>
     <p class="muted" style="text-align:center;font-size:12px">Prix Cardmarket des cartes japonaises. Une carte chinoise, française ou anglaise est reconnue par son image, mais son prix peut être très différent. Reconnaissance : <a href="https://github.com/cardcorpus/pokemon-card-scanner" target="_blank" rel="noopener">CardCorpus</a> (Apache 2.0, poids sous licence DINOv3). Built with DINOv3.</p>
-    <details class="muted" id="diag" style="text-align:center;font-size:12px;padding-bottom:72px"><summary>Diagnostic</summary><p></p><p><button type="button" class="link" id="gpu" hidden></button></p><p><button type="button" class="link" id="speed">Tester la vitesse (trois à cinq minutes, bulle arrêtée)</button></p><p id="speeds" aria-live="polite"></p></details>`;
+    <details class="muted" id="diag" style="text-align:center;font-size:12px;padding-bottom:72px"><summary>Diagnostic</summary><p></p><div id="missed"></div><p><button type="button" class="link" id="gpu" hidden></button></p><p><button type="button" class="link" id="speed">Tester la vitesse (trois à cinq minutes, bulle arrêtée)</button></p><p id="speeds" aria-live="polite"></p></details>`;
   const $ = (id) => root.querySelector(`#${id}`);
   const [now, stage, video, still, guide, status, shareBtn] = ['now', 'stage', 'video', 'still', 'guide', 'status', 'share'].map($);
 
@@ -86,12 +86,21 @@ export async function render(root, { catalog, snapshot, store }) {
       seenTimes ? `${seenTimes.where}, ${new Date(seenTimes.at).toLocaleString('fr-FR')} : ${Object.entries(seenTimes.steps).map(([k, v]) => `${k} ${v} ms`).join(', ')}` : 'Pas encore de mesure : suivez un live, puis revenez ici.',
       ...['rapide', 'fin'].filter((k) => seenTimes?.engines?.[k]).map((k) => `${k} : ${engineText(seenTimes.engines[k])}`),
       `${navigator.hardwareConcurrency ?? '?'} cœurs`, `processeur graphique ${gpu ? 'utilisable' : 'non utilisable'}`].join(' · ');
+    drawMissed();
     const button = $('gpu');
     const label = () => { button.textContent = gpuWanted() ? 'Ne plus utiliser le processeur graphique' : 'Essayer le processeur graphique (au prochain lancement)'; };
     button.hidden = !gpu;
     button.onclick = () => { wantGpu(!gpuWanted()); label(); };
     label();
   });
+  /** Les dernières cartes restées sans réponse, gardées sur l'appareil. */
+  function drawMissed() {
+    const missed = readMissed();
+    $('missed').innerHTML = missed.length ? `<p>Cartes vues mais non reconnues, gardées sur cet appareil :</p><div class="live-missed">${missed.map((m) =>
+      `<figure><img src="${esc(m.image)}" alt=""><figcaption>${new Date(m.at).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}<br>${esc(m.near)}</figcaption></figure>`).join('')}</div><p><button type="button" class="link">Effacer ces images</button></p>` : '';
+    const clear = $('missed').querySelector('button');
+    if (clear) clear.onclick = () => { clearMissed(); drawMissed(); };
+  }
   $('speed').onclick = async () => {
     const button = $('speed'), say = (lines) => { $('speeds').innerHTML = lines.map(esc).join('<br>'); };
     button.disabled = true;
@@ -203,7 +212,7 @@ export async function render(root, { catalog, snapshot, store }) {
         return;
       }
       say('Le live est suivi : le cadre doit entourer la vidéo, sans ce site.');
-      await followLive({ grab: () => (video.readyState >= 2 && !drag && !document.hidden ? grab() : null), fineOnly: () => analyzer.fineOnly, look, recognise, tracker, current, onHit: show, onGrab: (ms) => times.add('capture', ms), onFresh: (fresh) => now.classList.toggle('old', !fresh) });
+      await followLive({ grab: () => (video.readyState >= 2 && !drag && !document.hidden ? grab() : null), fineOnly: () => analyzer.fineOnly, look, recognise, tracker, current, onHit: show, onMiss: (missed) => addMissed(missedEntry(missed, catalog)), onGrab: (ms) => times.add('capture', ms), onFresh: (fresh) => now.classList.toggle('old', !fresh) });
     } catch (err) {
       console.warn('Live :', err);
       if (current()) say(`Analyse impossible : ${err.message}`);

@@ -146,9 +146,9 @@ public class LiveService extends Service {
         tools.setOrientation(LinearLayout.VERTICAL);
         TextView handle = tool("⠿", null);
         handle.setOnTouchListener(new Drag());
-        tools.addView(handle, new LinearLayout.LayoutParams(dp(40), 0, 1));
-        tools.addView(tool("✕", view -> stopSelf(), R.string.close), new LinearLayout.LayoutParams(dp(40), 0, 1));
-        row.addView(tools, new LinearLayout.LayoutParams(dp(40), LinearLayout.LayoutParams.MATCH_PARENT));
+        tools.addView(handle, new LinearLayout.LayoutParams(dp(36), 0, 1));
+        tools.addView(tool("✕", view -> stopSelf(), R.string.close), new LinearLayout.LayoutParams(dp(36), 0, 1));
+        row.addView(tools, new LinearLayout.LayoutParams(dp(36), LinearLayout.LayoutParams.MATCH_PARENT));
 
         web = Site.create(context);
         web.setBackgroundColor(Color.TRANSPARENT);
@@ -158,12 +158,17 @@ public class LiveService extends Service {
         });
         row.addView(web, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1));
 
-        bubbleParams = overlay(dp(290), dp(124), 0);
-        bubbleParams.x = prefs.getInt("bx", dp(8));
+        bubbleParams = overlay(bubbleWidth(), dp(132), 0);
+        bubbleParams.x = Math.min(prefs.getInt("bx", dp(4)), windows.getMaximumWindowMetrics().getBounds().width() - bubbleParams.width);
         bubbleParams.y = prefs.getInt("by", dp(56));
         bubble = row;
         windows.addView(bubble, bubbleParams);
         web.loadUrl(Site.URL + "#/bulle");
+    }
+
+    /** Toute la largeur d'un téléphone tenu droit ; moins sur un écran large ou couché. */
+    private int bubbleWidth() {
+        return Math.min(windows.getMaximumWindowMetrics().getBounds().width() - dp(8), dp(440));
     }
 
     private TextView tool(String text, View.OnClickListener action) {
@@ -256,6 +261,10 @@ public class LiveService extends Service {
         if (capture == null) return;
         Rect size = windows.getMaximumWindowMetrics().getBounds();
         capture.post(() -> { if (screen != null) screen.resize(size.width(), size.height()); });
+        if (bubble == null) return;
+        bubbleParams.width = bubbleWidth(); // écran tourné ou déplié
+        bubbleParams.x = Math.max(0, Math.min(bubbleParams.x, size.width() - bubbleParams.width));
+        windows.updateViewLayout(bubble, bubbleParams);
     }
 
     @Override

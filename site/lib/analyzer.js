@@ -124,7 +124,8 @@ export function createAnalyzer(index, { deepBase = null, liveBase = null, livePa
       const id = next++;
       return new Promise((resolve, reject) => {
         waiting.set(id, { resolve: ({ top }) => resolve(top), reject });
-        worker.postMessage({ type: 'recognise', id, buffer: rgba.buffer, width, height }, [rgba.buffer]);
+        const { buffer } = rgba.slice(); // une copie : l'image sert encore si la carte n'est pas reconnue
+        worker.postMessage({ type: 'recognise', id, buffer, width, height }, [buffer]);
       });
     },
     /** Second recours sur la dernière image analysée : { top: [{ id, sim }], ran, ms }. */
