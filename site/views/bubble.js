@@ -5,11 +5,14 @@
 //   → { t: 'frame' }   ← { t: 'frame', jpeg } (base64 ; null : rien à analyser pour l'instant)
 //   → { t: 'open', id }               ouvre la fiche dans l'application
 import { acquireLiveAnalyzer } from '../lib/live-analyzer.js';
-import { loadFingerprints } from '../lib/data.js';
+import { loadFingerprints, loadHistory, loadUsHistory, loadUsSnapshot } from '../lib/data.js';
 import { DATA_URL } from '../config.js';
-import { displayName, priceOf } from '../lib/model.js';
-import { formatEuro, delay } from '../lib/format.js';
-import { cardImg, esc, loadMine, loadPrefs, savePrefs } from '../lib/ui.js';
+import { COL, displayName, priceOf } from '../lib/model.js';
+import { formatEuro, formatUsd, delay } from '../lib/format.js';
+import { usdToEur } from '../lib/market.js';
+import { alignTo } from '../lib/series.js';
+import { sparkline } from '../lib/spark.js';
+import { cardImg, esc, loadMine, loadPrefs, pctSpan, savePrefs } from '../lib/ui.js';
 import { SEEN_KEY, nameOfCard, createLiveTracker, followLive, addSeen, createTimes, addDelay, addMissed, missedEntry } from '../lib/live.js';
 
 const PAUSE_MS = 150; // entre deux passages : ménage la batterie
@@ -34,8 +37,14 @@ const connected = new Promise((resolve) => {
   });
 });
 
+/** Toujours sombre, comme le cadre dessiné par l'application, et plus lisible par-dessus une vidéo. */
+const dark = () => { document.documentElement.dataset.theme = 'dark'; };
+const known = (value) => value !== null && value !== undefined;
+
 export async function render(root, { catalog, snapshot, store }) {
   document.body.classList.add('in-bubble');
+  dark();
+  window.addEventListener('theme-changed', dark);
   root.innerHTML = `<div class="bubble-card" id="card"><div class="txt" id="text">Chargement…</div></div>
     <button type="button" class="bubble-wish" id="wish" hidden></button>`;
   const box = root.querySelector('#card'), star = root.querySelector('#wish');
@@ -79,11 +88,27 @@ export async function render(root, { catalog, snapshot, store }) {
       }
     } catch (err) {
       console.warn('Envie :', err);
-      if (id === shown) box.querySelector('.own').textContent = 'Envie non enregistrée, réessayez';
+      if (id === shown) box.querySelector('.own').textContent = 'Envie non enregistrée';
     }
     star.disabled = false;
     drawStar();
   });
+  const euPrice = (row) => `<div class="price"><span>Cardmarket ${known(row?.[COL.d7]) ? `<i>7 j </i>${pctSpan(row[COL.d7])}` : ''}</span><b class="live-price">${formatEuro(priceOf(row))}</b></div>`;
+  /** Prix TCGplayer et courbes sur 30 jours : chargés à part, pour ne pas retarder l'affichage de la carte. */
+  async function drawMarket(card) {
+    const [us, history, usHistory] = await Promise.all([loadUsSnapshot(), loadHistory(card.s).catch(() => null), loadUsHistory(card.s)]);
+    if (!alive || shown !== card.id) return;
+    const usd = us?.cards?.[card.id] ?? null, eur = usdToEur(usd, us?.rate);
+    if (us) box.querySelector('#us').innerHTML = `<span>TCGplayer${eur === null ? '' : ` ${formatUsd(usd)}`}</span><b>${usd === null ? '–' : eur === null ? formatUsd(usd) : `≈ ${formatEuro(eur)}`}</b>`;
+    const { dates = [], cards = {} } = history ?? {};
+    const usValues = usHistory?.cards?.[card.id]?.map((v, i) => usdToEur(v, usHistory.rates?.[i] ?? us?.rate));
+    const curve = sparkline(dates, [
+      { values: cards[card.id]?.p ?? [], className: 'eu' },
+      ...(usValues ? [{ values: alignTo(dates, usHistory.dates, usValues), className: 'us' }] : []),
+    ]);
+    const d30 = snapshot.cards[card.id]?.[COL.d30];
+    box.querySelector('#curve').innerHTML = curve ? `${curve}<span>30 j ${known(d30) ? pctSpan(d30) : ''}</span>` : '';
+  }
   function show({ id, others, ms, tries }) {
     const card = catalog.byId.get(id);
     if (!card) return;
@@ -93,11 +118,15 @@ export async function render(root, { catalog, snapshot, store }) {
     box.classList.remove('old');
     const twin = catalog.byId.get(others[0]); // même illustration, autre édition : le prix peut être très différent
     const qty = mine?.owned.get(id) ?? 0;
-    const own = !mine ? '<span class="muted">Non connecté</span>'
-      : qty ? `<b class="up">Vous l’avez${qty > 1 ? ` ×${qty}` : ''}</b>` : '<b>Vous ne l’avez pas</b>';
-    box.innerHTML = `${cardImg(card, catalog.sets)}<div class="txt"><div><b>${esc(displayName(card))}</b></div>
-      <div class="muted">${esc(card.s)} ${esc(card.n)} · prix JP · ${delay(ms, tries)}</div><div class="live-price">${formatEuro(priceOf(snapshot.cards[id]))}</div><div class="own">${own}</div>
-      ${twin ? `<div class="muted">ou ${esc(twin.s)} ${esc(twin.n)} : ${formatEuro(priceOf(snapshot.cards[twin.id]))}</div>` : ''}</div>`;
+    const own = !mine ? '<span class="own">Non connecté</span>'
+      : qty ? `<span class="own yes">✓ Possédée${qty > 1 ? ` ×${qty}` : ''}</span>` : '<span class="own">Pas possédée</span>';
+    box.innerHTML = `${cardImg(card, catalog.sets)}<div class="txt">
+      <div class="head"><b>${esc(displayName(card))}</b>${own}</div>
+      <div class="sub"><span class="was">Carte précédente · </span>${esc(card.s)} ${esc(card.n)}${twin
+        ? ` · <b>ou ${esc(twin.s)} ${esc(twin.n)} : ${formatEuro(priceOf(snapshot.cards[twin.id]))}</b>` : ` · ${delay(ms, tries)}`}</div>
+      <div class="prices">${euPrice(snapshot.cards[id])}<div class="price us" id="us"></div></div>
+      <div class="curve" id="curve"></div></div>`;
+    drawMarket(card);
     drawStar();
     const seen = addSeen(loadPrefs(SEEN_KEY, { ids: [] }).ids.map((x) => ({ id: x })), { id });
     savePrefs(SEEN_KEY, { ids: seen.map((e) => e.id) }); // retrouvées dans l'écran Live de l'application

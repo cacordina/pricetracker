@@ -299,3 +299,13 @@ test('suivre un live : une carte reconnue par le modèle n’est pas redemandée
   await run({ trustMs: 20 });
   assert.ok(asked >= 3, String(asked)); // vérifiée de temps en temps
 });
+test('suivre un live : écran figé avant que le modèle soit chargé, la carte est regardée de nouveau', async () => {
+  let ready = false;
+  const hits = [];
+  setTimeout(() => { ready = true; }, 60);
+  await watched(60, () => 100, null, {
+    againMs: 50, onHit: ({ id }) => hits.push(id), recognise: async () => (ready ? [{ id: 1, sim: 0.95 }] : []),
+    look: async (part, side, onCrop) => { onCrop(part.n); return [{ ...look([3, 90]), quad: FULL }]; },
+  });
+  assert.deepEqual(hits, [1]);
+});
