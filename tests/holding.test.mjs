@@ -1,0 +1,80 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+
+globalThis.window ??= new EventTarget();
+const { renderMine } = await import('../site/lib/holding.js');
+
+/** Conteneur minimal : garde le HTML écrit et ses champs de saisie, et transmet les appuis. */
+function fakeBox() {
+  let html = '';
+  let fields = {};
+  let onClick;
+  return {
+    get innerHTML() { return html; },
+    set innerHTML(value) {
+      html = value;
+      fields = {};
+      for (const [tag] of value.matchAll(/<input[^>]*>/g)) {
+        const attr = (name) => new RegExp(` ${name}="([^"]*)"`).exec(tag)?.[1] ?? '';
+        fields[attr('id')] = { value: attr('value'), defaultValue: attr('value') };
+      }
+    },
+    addEventListener(type, handler) { onClick = handler; },
+    querySelector: (selector) => fields[selector.slice(1)] ?? null,
+    press: (act) => onClick({ target: { closest: () => ({ dataset: { act } }) } }),
+  };
+}
+
+const later = () => new Promise((resolve) => setTimeout(resolve, 5));
+function fakeStore({ holding = null, failOn = null } = {}) {
+  const calls = [];
+  return {
+    calls,
+    isConfigured: () => true,
+    getSession: async () => ({}),
+    listHoldings: async () => (holding ? [{ id_product: 1, paid_cents: null, bought_on: null, ...holding }] : []),
+    listWishes: async () => [],
+    async setHolding(id, qty) { const n = calls.push(qty); await later(); if (n === failOn) throw new Error('panne'); },
+    async setPurchase(id, purchase) { calls.push(purchase); await later(); },
+    async setWish(id, target) { calls.push(target); await later(); },
+  };
+}
+const shownQty = (box) => Number(/<b>(\d+)<\/b>/.exec(box.innerHTML)[1]);
+
+test('ma collection : des appuis rapides sur + comptent tous', async () => {
+  const box = fakeBox(), store = fakeStore();
+  await renderMine(box, 1, store, 100);
+  await Promise.all([box.press('plus'), box.press('plus'), box.press('plus')]);
+  assert.deepEqual(store.calls, [1, 2, 3]);
+  assert.equal(shownQty(box), 3);
+});
+
+test('ma collection : un échec au milieu ne compte pas, la suite repart de ce qui est enregistré', async () => {
+  const box = fakeBox(), store = fakeStore({ failOn: 2 });
+  await renderMine(box, 1, store, 100);
+  await Promise.all([box.press('plus'), box.press('plus'), box.press('plus')]);
+  assert.deepEqual(store.calls, [1, 2, 2]);
+  assert.equal(shownQty(box), 2);
+});
+
+test('ma collection : + et − gardent les saisies pas encore enregistrées', async () => {
+  const box = fakeBox(), store = fakeStore({ holding: { qty: 1 } });
+  await renderMine(box, 1, store, 100);
+  box.querySelector('#paid').value = '12.5';
+  box.querySelector('#target').value = '9';
+  await box.press('plus');
+  assert.equal(box.querySelector('#paid').value, '12.5');
+  assert.equal(box.querySelector('#target').value, '9');
+  await box.press('purchase');
+  assert.deepEqual(store.calls.at(-1), { paidCents: 1250, boughtOn: null });
+  assert.equal(box.querySelector('#paid').value, '12.50'); // enregistré : la valeur affichée est celle de la base
+  assert.equal(box.querySelector('#target').value, '9');
+});
+
+test('ma collection : l’achat enregistré est celui saisi au moment de l’appui', async () => {
+  const box = fakeBox(), store = fakeStore({ holding: { qty: 1 } });
+  await renderMine(box, 1, store, 100);
+  box.querySelector('#paid').value = '3';
+  await Promise.all([box.press('plus'), box.press('purchase')]);
+  assert.deepEqual(store.calls, [2, { paidCents: 300, boughtOn: null }]);
+});

@@ -7,14 +7,12 @@ import { parseArgs } from 'node:util';
 import { toCents } from './lib/money.mjs';
 import { mainPrice } from '../site/lib/model.js';
 import { appendDay } from './lib/history.mjs';
-import { historyYears, readHistory, writeHistory } from './lib/history-store.mjs';
+import { historyYears, readHistory, readJson, writeHistory } from './lib/history-store.mjs';
 import { checkDay } from './lib/guards.mjs';
 import { buildSnapshot } from './lib/snapshot.mjs';
 
 export const PRICES_URL = 'https://downloads.s3.cardmarket.com/productCatalog/priceGuide/price_guide_6.json';
 
-
-const readJson = async (file) => { try { return JSON.parse(await readFile(file, 'utf8')); } catch { return null; } };
 const writeAtomic = async (file, value) => {
   await writeFile(`${file}.tmp`, JSON.stringify(value));
   await rename(`${file}.tmp`, file);

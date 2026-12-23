@@ -1,6 +1,7 @@
 // Collection et envies, gardées dans Supabase derrière une connexion.
 // Les tables sont protégées par des règles d'accès : chacun ne voit que ses propres lignes.
 import { SUPABASE_URL, SUPABASE_KEY } from '../config.js';
+import { PAGE_SIZE, readAll } from './pages.js';
 
 /** code : "config" (Supabase non configuré) | "auth" (connexion requise) | "network" (service injoignable) */
 export class StoreError extends Error {
@@ -35,7 +36,7 @@ function fail(error) {
   return new StoreError('network', 'Service indisponible, réessayez.');
 }
 
-/** Exécute une requête Supabase et normalise les erreurs. */
+/** Exécute une requête Supabase et normalise les erreurs ; rend la réponse ({ data, count }). */
 async function run(build) {
   let result;
   try {
@@ -44,7 +45,7 @@ async function run(build) {
     throw fail(err);
   }
   if (result.error) throw fail(result.error);
-  return result.data;
+  return result;
 }
 
 export async function getSession() {
@@ -107,12 +108,18 @@ export function onAuthChange(callback) {
 // Dernière collection et dernières envies reçues, gardées sur l'appareil pour les consulter hors connexion.
 const OFFLINE_PREFIX = 'carnet:offline:';
 
-/** Lit une liste ; si le service est injoignable, rend la dernière copie gardée pour cet utilisateur. */
+/**
+ * Lit une liste en entier, page par page (voir pages.js) ; `build` doit donner un ordre sans égalité possible.
+ * Si le service est injoignable, rend la dernière copie gardée pour cet utilisateur.
+ */
 async function readWithCopy(what, build) {
   const session = await requireSession();
   const key = `${OFFLINE_PREFIX}${what}:${session.user.id}`;
   try {
-    const data = await run(build);
+    const data = await readAll(async (from) => {
+      const { data: rows, count } = await run((db) => build(db).range(from, from + PAGE_SIZE - 1));
+      return { rows, count };
+    });
     try { localStorage.setItem(key, JSON.stringify(data)); } catch { /* stockage plein ou bloqué : tant pis */ }
     return data;
   } catch (err) {
@@ -133,7 +140,7 @@ function forgetCopies() {
 
 /** @returns {Promise<Array<{ id_product: number, qty: number, paid_cents: number | null, bought_on: string | null }>>} */
 export async function listHoldings() {
-  return readWithCopy('holdings', (db) => db.from('holdings').select('id_product, qty, paid_cents, bought_on').order('id_product'));
+  return readWithCopy('holdings', (db) => db.from('holdings').select('id_product, qty, paid_cents, bought_on', { count: 'exact' }).order('id_product'));
 }
 
 /** Prix d'achat par exemplaire (centimes) et date d'achat ("AAAA-MM-JJ") d'une carte possédée ; null efface. */
@@ -159,7 +166,7 @@ export async function setHolding(idProduct, qty) {
 
 /** @returns {Promise<Array<{ id_product: number, target_cents: number | null }>>} */
 export async function listWishes() {
-  return readWithCopy('wishes', (db) => db.from('wishes').select('id_product, target_cents').order('created_at'));
+  return readWithCopy('wishes', (db) => db.from('wishes').select('id_product, target_cents', { count: 'exact' }).order('created_at').order('id_product'));
 }
 
 export async function setWish(idProduct, targetCents) {

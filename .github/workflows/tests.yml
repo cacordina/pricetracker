@@ -1,0 +1,22 @@
+name: Tests unitaires
+
+# À chaque pull request et sur main : une erreur se voit avant la fusion, et non à la mise à jour quotidienne des prix.
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  unit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - run: node --test

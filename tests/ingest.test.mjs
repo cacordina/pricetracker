@@ -90,6 +90,17 @@ test('reprise après écriture partielle : historique déjà à jour, instantan�
   assert.deepEqual(await tree(dataDir), await tree(done));
 });
 
+test('historique ou instantané illisible : erreur qui nomme le fichier, rien n’est écrasé', async () => {
+  for (const file of ['history/2026/SV8a.json', 'snapshot.json']) {
+    const dataDir = await fresh();
+    await ingest({ dataDir, priceGuide, catalog });
+    await writeFile(join(dataDir, file), '{"dates":["2026-11-09"');
+    const before = await tree(dataDir);
+    await assert.rejects(ingest({ dataDir, priceGuide: nextDay(priceGuide, '2026-11-10'), catalog }), (err) => err.message.includes(file));
+    assert.deepEqual(await tree(dataDir), before);
+  }
+});
+
 test('nom de fichier d’historique sûr', () => {
   assert.equal(historyFile('SV8a'), 'SV8a.json');
   assert.equal(historyFile('sm3+'), 'sm3_2b.json');
