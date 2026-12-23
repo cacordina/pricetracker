@@ -44,6 +44,7 @@ GitHub envoie un e-mail. Le site reste en ligne avec les dernières données val
 - Onglet **Actions** du dépôt → *Mise à jour quotidienne* → ouvrir l'exécution en rouge : la ligne `ÉCHEC : …` dit pourquoi.
 - Prix en retard : si les derniers prix Cardmarket ont plus d'un jour, l'étape *Vérifier que les prix Cardmarket sont à jour* passe en rouge (le site et TCGplayer sont tout de même traités). Cardmarket n'a pas publié de nouveau fichier : il n'y a rien à faire, sinon relancer plus tard. Un jour enregistré après un trou laisse aussi un avertissement dans le résumé de l'exécution.
 - Causes prévues : fichier Cardmarket pas encore publié ou incomplet (moins de 80 % des cartes cotées par rapport à la veille), date du fichier antérieure au dernier jour enregistré.
+- `Fichier illisible` : un historique ou l'instantané de la branche `data` est abîmé. Rien n'est écrit ; reprendre ce fichier d'un commit précédent de la branche, puis relancer.
 - Pour relancer : *Run workflow*. Rejouer est sans risque, un jour déjà enregistré est simplement sauté.
 - Un jour réellement manqué reste un trou dans les courbes ; aucune valeur n'est inventée.
 
@@ -62,6 +63,8 @@ Valeurs acceptées : `AR`, `SAR`, `promo`, `secret`, `regular`. Les promos (rare
 ```bash
 node --test
 ```
+
+Sur GitHub, ces tests tournent à chaque pull request et sur `main` (*Tests unitaires*).
 
 ```bash
 node scripts/build-catalog.mjs --out data --only SV8a,M2

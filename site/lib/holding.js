@@ -47,7 +47,12 @@ export async function renderMine(box, id, store, trend, { onChange = () => {} } 
       ${qty > 1 ? '<div class="muted" style="margin-top:4px">Prix par exemplaire ; s’ils n’ont pas coûté pareil, indiquez la moyenne.</div>' : ''}`;
   }
 
-  function draw(message = '') {
+  /** Redessine le bloc. Une saisie pas encore enregistrée est gardée, sauf dans les champs `saved`, qui viennent de l'être. */
+  function draw(message = '', saved = []) {
+    const drafts = ['paid', 'bought', 'target'].filter((name) => !saved.includes(name))
+      .map((name) => [name, box.querySelector(`#${name}`)])
+      .filter(([, input]) => input && input.value !== input.defaultValue)
+      .map(([name, input]) => [name, input.value]);
     box.innerHTML = `
       <div class="box"><div class="line">
         <span>${qty ? '✓ Dans ma collection' : 'Dans ma collection'}</span>
@@ -64,45 +69,76 @@ export async function renderMine(box, id, store, trend, { onChange = () => {} } 
         ${wish ? '<button type="button" class="link" data-act="unwish">Retirer de mes envies</button>' : ''}
       </div></div>
       ${message ? `<p class="error">${esc(message)}</p>` : ''}`;
+    for (const [name, value] of drafts) {
+      const input = box.querySelector(`#${name}`);
+      if (input) input.value = value;
+    }
   }
 
-  box.addEventListener('click', async (event) => {
-    const act = event.target.closest('[data-act]')?.dataset.act;
-    if (!act) return;
-    try {
-      if (act === 'plus' || act === 'minus') {
-        const next = Math.max(0, qty + (act === 'plus' ? 1 : -1));
+  /** Montant saisi en centimes ; null : champ vide ; NaN : illisible. */
+  const centsOf = (selector) => {
+    const raw = box.querySelector(selector).value.trim().replace(',', '.');
+    return raw === '' ? null : Math.round(Number(raw) * 100);
+  };
+
+  /** L'enregistrement demandé par un bouton (une fonction qui rend les champs enregistrés), ou null si la saisie est refusée. */
+  function saveFor(act) {
+    if (act === 'plus' || act === 'minus') {
+      return async () => {
+        const next = Math.max(0, qty + (act === 'plus' ? 1 : -1)); // lue ici : les appuis précédents sont déjà enregistrés
+        if (next === qty) return [];
         await store.setHolding(id, next);
         qty = next;
         if (!next) { paid = null; bought = null; } // la ligne est supprimée avec ses infos d’achat
-      } else if (act === 'purchase') {
-        const raw = box.querySelector('#paid').value.trim().replace(',', '.');
-        const euros = raw === '' ? null : Number(raw);
-        if (euros !== null && !(euros >= 0)) return draw('Le prix d’achat doit être un montant positif.');
-        const date = box.querySelector('#bought').value || null;
-        if (date && date > new Date().toISOString().slice(0, 10)) return draw('La date d’achat ne peut pas être dans le futur.');
-        const cents = euros === null ? null : Math.round(euros * 100);
+        return [];
+      };
+    }
+    if (act === 'purchase') {
+      const cents = centsOf('#paid');
+      if (cents !== null && !(cents >= 0)) { draw('Le prix d’achat doit être un montant positif.'); return null; }
+      const date = box.querySelector('#bought').value || null;
+      if (date && date > new Date().toISOString().slice(0, 10)) { draw('La date d’achat ne peut pas être dans le futur.'); return null; }
+      return async () => {
+        if (!qty) return []; // carte retirée entre-temps
         await store.setPurchase(id, { paidCents: cents, boughtOn: date });
         paid = cents;
         bought = date;
-      } else if (act === 'wish') {
-        const raw = box.querySelector('#target').value.trim().replace(',', '.');
-        const euros = raw === '' ? null : Number(raw);
-        if (euros !== null && !(euros > 0)) return draw('Le prix cible doit être un montant positif.');
-        const target = euros === null ? null : Math.round(euros * 100);
+        return ['paid', 'bought'];
+      };
+    }
+    if (act === 'wish') {
+      const target = centsOf('#target');
+      if (target !== null && !(target > 0)) { draw('Le prix cible doit être un montant positif.'); return null; }
+      return async () => {
         await store.setWish(id, target);
         wish = { id_product: id, target_cents: target };
         window.dispatchEvent(new Event('wishes-changed'));
-      } else if (act === 'unwish') {
-        await store.removeWish(id);
-        wish = null;
-        window.dispatchEvent(new Event('wishes-changed'));
-      }
-      draw();
-      onChange();
-    } catch (err) {
-      draw(err.message);
+        return ['target'];
+      };
     }
+    return async () => {
+      await store.removeWish(id);
+      wish = null;
+      window.dispatchEvent(new Event('wishes-changed'));
+      return ['target'];
+    };
+  }
+
+  // Un enregistrement à la fois, dans l'ordre des appuis : plusieurs appuis rapides sur + comptent tous.
+  let queue = Promise.resolve();
+  box.addEventListener('click', (event) => {
+    const act = event.target.closest('[data-act]')?.dataset.act;
+    const save = act ? saveFor(act) : null;
+    if (!save) return undefined;
+    queue = queue.then(async () => {
+      try {
+        draw('', await save());
+        onChange();
+      } catch (err) {
+        draw(err.message);
+      }
+    });
+    return queue;
   });
   draw();
 }

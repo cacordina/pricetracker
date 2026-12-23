@@ -7,14 +7,34 @@ import { join } from 'node:path';
 import { historyFile } from '../../site/lib/model.js';
 import { mergeYears, splitByYear } from '../../site/lib/years.js';
 
-const readJson = async (file) => { try { return JSON.parse(await readFile(file, 'utf8')); } catch { return null; } };
+/**
+ * Contenu d'un fichier JSON, ou null s'il n'existe pas. Un fichier présent mais illisible est une erreur : pris pour un
+ * fichier absent, il serait réécrit avec le seul jour en cours.
+ */
+export async function readJson(file) {
+  let text;
+  try {
+    text = await readFile(file, 'utf8');
+  } catch (err) {
+    if (err.code === 'ENOENT') return null;
+    throw err;
+  }
+  try {
+    return JSON.parse(text);
+  } catch (err) {
+    throw new Error(`Fichier illisible, à reprendre d’une version précédente de la branche data : ${file} (${err.message})`);
+  }
+}
 
 /** Années présentes dans le dossier (sous-dossiers à quatre chiffres), triées. */
 export async function historyYears(dir) {
   try {
     return (await readdir(dir, { withFileTypes: true }))
       .filter((e) => e.isDirectory() && /^\d{4}$/.test(e.name)).map((e) => e.name).sort();
-  } catch { return []; }
+  } catch (err) {
+    if (err.code === 'ENOENT') return [];
+    throw err;
+  }
 }
 
 /** Historique complet d'une extension, ou null. `years` évite de relister le dossier à chaque extension. */
