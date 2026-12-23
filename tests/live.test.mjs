@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { judge, modelLook, createLiveTracker, matchQuad, lookLive, fitZone, nameOfCard, addSeen, sketch, sameImage, followLive, videoPart, createTimes, readTimes, addDelay, delayLines, LIVE_SIDES } from '../site/lib/live.js';
+import { judge, modelLook, createLiveTracker, matchQuad, lookLive, fitZone, nameOfCard, addSeen, sketch, sameImage, followLive, videoPart, createTimes, readTimes, addDelay, addMissed, clearMissed, readMissed, delayLines, LIVE_SIDES } from '../site/lib/live.js';
 import { createLiveAnalyzer, gpuWanted, wantGpu } from '../site/lib/live-analyzer.js';
 import { encodeIndex, scanHash } from '../site/lib/fingerprint.js';
 
@@ -177,15 +177,47 @@ test('suivre un live : le passage fin seul quand il est sur le processeur graphi
   });
   assert.deepEqual(sides, [1, 2, 3, 4, 5, 6, 7].map((n) => [n, LIVE_SIDES[1]]));
 });
-test('processeur graphique : seulement si on l’a demandé dans le diagnostic', async () => {
+test('processeur graphique : le choix du diagnostic, sinon Android seulement', async () => {
   const kept = {}, store = { setItem: (k, v) => { kept[k] = v; }, getItem: (k) => kept[k] ?? null, removeItem: (k) => { delete kept[k]; } };
   const asked = [], create = (_, options) => { asked.push(!!options.gpu); return { whenLive: async () => true }; };
-  const open = async () => { createLiveAnalyzer(index, { liveBase: 'x' }, { create, cores: 8, gpu: gpuWanted(store) }); await wait(1); return asked.splice(0); };
+  const open = async (agent = 'iPad') => { createLiveAnalyzer(index, { liveBase: 'x' }, { create, cores: 8, gpu: gpuWanted(store, agent) }); await wait(1); return asked.splice(0); };
   assert.deepEqual(await open(), [false, false, false]);
   wantGpu(true, store);
   assert.deepEqual(await open(), [false, true, false]); // le passage fin seulement
   wantGpu(false, store);
   assert.deepEqual(await open(), [false, false, false]);
+  assert.deepEqual(await open('Android'), [false, false, false]); // refusé
+  delete kept['carnet:live-gpu'];
+  assert.deepEqual(await open('Android'), [false, true, false]);
+});
+test('modèle hésitant : l’empreinte départage les cartes qu’il propose', () => {
+  const deep = (d1, d3, sim = 0.9) => ({ cards: [], deep: [{ id: 1, sim, distance: d1 }, { id: 3, sim: sim - 0.04, distance: d3 }] });
+  assert.equal(judge(deep(90, 112), nameOf).id, 1);
+  assert.equal(judge(deep(90, 98), nameOf), null); // trop proches
+  assert.equal(judge(deep(112, 90), nameOf), null); // pas d'accord
+  assert.equal(judge(deep(90, 112, 0.82), nameOf), null);
+  assert.equal(judge(deep(undefined, undefined), nameOf), null);
+});
+test('suivre un live : une petite carte du décor attend que la grande soit refusée par le modèle', async () => {
+  const small = [[0, 0], [10, 0], [10, 14], [0, 14]], run = async (model) => {
+    const hits = [], missed = [];
+    await watched(60, (n) => 100 + 4 * (n % 2), null, {
+      tracker: createLiveTracker(nameOf), onHit: ({ id }) => hits.push(id), onMiss: (m) => missed.push(m), missMs: 50, recognise: async () => { await wait(5); return model; },
+      look: async (part, side, onCrop) => { onCrop(part.n); return [{ ...look([3, 90]), quad: FULL }, { ...look([2, 40], [3, 80]), quad: small }]; },
+    });
+    return { hits, missed };
+  };
+  assert.deepEqual((await run([{ id: 1, sim: 0.95 }])).hits, [1]);
+  const { hits, missed } = await run([{ id: 1, sim: 0.5 }]);
+  assert.deepEqual(hits, [2]);
+  assert.ok(missed.length <= 1);
+});
+test('cartes non reconnues : les neuf dernières sont gardées', () => {
+  const kept = {}, store = { setItem: (k, v) => { kept[k] = v; }, getItem: (k) => kept[k] ?? null, removeItem: (k) => { delete kept[k]; } };
+  for (let at = 1; at <= 12; at += 1) addMissed({ at }, store);
+  assert.deepEqual(readMissed(store).map((m) => m.at), [12, 11, 10, 9, 8, 7, 6, 5, 4]);
+  clearMissed(store);
+  assert.deepEqual(readMissed(store), []);
 });
 test('suivre un live : une panne de l’analyse est signalée', async () => {
   await assert.rejects(followLive({

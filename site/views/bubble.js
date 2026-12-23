@@ -10,7 +10,7 @@ import { DATA_URL } from '../config.js';
 import { displayName, priceOf } from '../lib/model.js';
 import { formatEuro, delay } from '../lib/format.js';
 import { cardImg, esc, loadMine, loadPrefs, savePrefs } from '../lib/ui.js';
-import { SEEN_KEY, nameOfCard, createLiveTracker, followLive, addSeen, createTimes, addDelay } from '../lib/live.js';
+import { SEEN_KEY, nameOfCard, createLiveTracker, followLive, addSeen, createTimes, addDelay, addMissed, missedEntry } from '../lib/live.js';
 
 const PAUSE_MS = 150; // entre deux passages : ménage la batterie
 const REPLY_MS = 5000; // sans réponse de l'application depuis ce temps, on redemande
@@ -100,6 +100,7 @@ export async function render(root, { catalog, snapshot, store }) {
       onFresh: (fresh) => { if (shown) box.classList.toggle('old', !fresh); },
       look: (part, side, onCrop) => analyzer.live(part.rgba.slice(), part.width, part.height, side, onCrop),
       recognise: (crop) => analyzer.recognise(crop),
+      onMiss: (missed) => addMissed(missedEntry(missed, catalog)),
     });
   }
   start().catch((err) => { console.warn('Bulle :', err); say(`Reconnaissance impossible : ${err.message}`); });

@@ -4,7 +4,7 @@
 // proche essaie de s'ajuster au mieux : la bonne « colle » nettement mieux que les autres. Quand l'empreinte ne tranche pas
 // (reflet, pochette), le modèle du scanner (deep.js) regarde la plus grande carte. Mesure : scripts/measure-live.mjs.
 import { CARD_RATIO, hamming, nearest, scanHash, RECORD, SCAN_BYTES } from './fingerprint.js';
-import { quadArea, quadVariants, shrinkAround, uprightQuad, warpQuad } from './detect.js';
+import { growQuad, quadArea, quadVariants, shrinkAround, uprightQuad, warpQuad } from './detect.js';
 
 /** Grand côté de l'image donnée au détecteur : passage rapide, puis passage fin. Il voit mieux les grandes cartes à 640, les petites à 960. */
 export const LIVE_SIDES = [640, 960];
@@ -113,6 +113,15 @@ export function samePlace(a, b) {
   const [p, q] = [a, b].map(centre), [m, n] = [a, b].map((quad) => Math.sqrt(quadArea(quad)));
   return Math.hypot(p[0] - q[0], p[1] - q[1]) < Math.max(m, n) / 2 && Math.max(m, n) < 1.6 * Math.min(m, n);
 }
+/** Réponse du modèle, avec la distance de l'empreinte à chacune des cartes proposées : [{ id, sim, distance }] (voir LIVE_RULE.both). */
+export function withDistances(index, { rgba, width, height }, top) {
+  const only = new Set(top.map((c) => c.id)), full = [[0, 0], [width, 0], [width, height], [0, height]], closest = new Map();
+  for (const x of [-0.03, 0, 0.03]) for (const y of [-0.03, 0, 0.03]) {
+    const c = warpQuad(rgba, width, height, growQuad(full, x, y), WARP_W, WARP_H);
+    for (const { id, distance } of nearest(index, scanHash(c.rgba, WARP_W, WARP_H), { limit: only.size, only })) closest.set(id, Math.min(closest.get(id) ?? Infinity, distance));
+  }
+  return top.map((c) => ({ ...c, distance: closest.get(c.id) }));
+}
 /** Réponse du modèle ([{ id, sim }]) pour une carte, à conclure comme une carte regardée (voir judge). */
 export const modelLook = (deep) => ({ cards: [], deep });
 const centre = (quad) => [0, 1].map((k) => quad.reduce((t, p) => t + p[k], 0) / 4);
@@ -120,8 +129,10 @@ const centre = (quad) => [0, 1].map((k) => quad.reduce((t, p) => t + p[k], 0) / 
 /**
  * Règle d'acceptation, sur l'empreinte ajustée. `gap` : écart avec la première carte d'un autre nom.
  * - sure : une image suffit ; - likely : deux images qui se suivent ; - deep : réponse du modèle, une image suffit.
+ * - both : le modèle hésite entre des cartes d'une même série (promos au même décor), et l'empreinte, comparée à elles seules, donne
+ *   la même première, nettement devant. Mesuré en retirant 1 500 cartes du catalogue tour à tour : 5 prises pour une autre, contre 11 pour deep.
  */
-export const LIVE_RULE = { sure: { distance: 64, gap: 8 }, likely: { distance: 70, gap: 5 }, deep: { sim: 0.8, gap: 0.1 } };
+export const LIVE_RULE = { sure: { distance: 64, gap: 8 }, likely: { distance: 70, gap: 5 }, deep: { sim: 0.8, gap: 0.1 }, both: { sim: 0.85, distance: 100, gap: 12 } };
 
 /**
  * Ce que l'on conclut d'une carte regardée : { id, distance, others, level } ou null ; `level` 2 (sûre) ou 1 (à confirmer).
@@ -139,7 +150,9 @@ export function judge({ cards, deep = [] }, nameOf, rule = LIVE_RULE) {
   if (top?.sim >= rule.deep.sim) {
     const alike = deep.slice(1).filter((c) => nameOf(c.id) === nameOf(top.id));
     const other = deep.find((c) => nameOf(c.id) !== nameOf(top.id));
-    if (top.sim - (other?.sim ?? 0) >= rule.deep.gap) {
+    const nearestOther = Math.min(...deep.filter((c) => nameOf(c.id) !== nameOf(top.id)).map((c) => c.distance ?? Infinity));
+    const both = top.sim >= rule.both.sim && top.distance <= rule.both.distance && nearestOther - top.distance >= rule.both.gap;
+    if (both || top.sim - (other?.sim ?? 0) >= rule.deep.gap) {
       // pas de vraie distance : une empreinte sûre pourra corriger l'édition
       return { id: top.id, distance: rule.likely.distance, others: alike.filter((c) => top.sim - c.sim < 0.1).map((c) => c.id), level: 2 };
     }
@@ -161,6 +174,8 @@ export function createLiveTracker(nameOf, rule = LIVE_RULE) {
   return {
     /** La dernière image montrait-elle une carte reconnue (déjà annoncée ou non) ? */
     get found() { return found; },
+    /** Ce que vaut une carte regardée : 2 (sûre), 1 (à confirmer) ou 0. */
+    level: (look) => judge(look, nameOf, rule)?.level ?? 0,
     push(looks, { frame = latest + 1, model = false } = {}) {
       latest = Math.max(latest, frame);
       if (model && frame <= foundAt) return null; // l'empreinte a tranché entre-temps
@@ -222,12 +237,14 @@ export function changedShare(a, b, { x0, y0, x1, y1 } = { x0: 0, y0: 0, x1: 1, y
  * Le passage rapide regarde les images l'une après l'autre. Tant qu'il ne reconnaît rien, le passage fin et le modèle travaillent
  * en même temps que lui, chacun sur la dernière image quand il est libre ; sans carte en vue, le passage fin se repose `idleMs`.
  * `fineOnly()` : le passage fin va assez vite pour remplacer le rapide. Une image déjà vue n'est pas réanalysée. Pour ménager l'appareil, une carte reconnue qui reste en place, un écran sans carte ou
- * une carte qui résiste depuis `giveUpMs` ne sont regardés qu'après un repos de `restMs` (la moitié sans carte), sauf si l'image change (voir changedShare).
+ * une carte qui résiste depuis `giveUpMs` ne sont regardés qu'après un repos de `restMs` (moins sans carte, ou si elle résiste), sauf si l'image change (voir changedShare).
+ * La plus grande carte passe avant une petite du décor : celle-ci n'est annoncée que si le modèle n'a pas reconnu la grande.
+ * `onMiss` reçoit une carte restée `missMs` sans être reconnue : { crop, top }, son image et les propositions du modèle.
  * `onHit` reçoit chaque carte reconnue, avec `ms`, le temps passé depuis qu'une carte est à cette place à l'écran, et `tries`, le
  * nombre d'images regardées pour la reconnaître. `onFresh(false)` : la carte annoncée
  * n'est plus reconnue à l'écran depuis `lostMs` ; `onFresh(true)` : elle l'est de nouveau, ou une autre l'a remplacée. `onGrab` reçoit le temps pris par chaque capture.
  */
-export async function followLive({ grab, look, recognise = async () => [], tracker, current, onHit, onFresh = () => {}, onGrab = () => {}, pauseMs = 150, lostMs = 2500, idleMs = 400, restMs = 1500, giveUpMs = 8000, trustMs = 6000, fineOnly = () => false }) {
+export async function followLive({ grab, look, recognise = async () => [], tracker, current, onHit, onFresh = () => {}, onGrab = () => {}, pauseMs = 150, lostMs = 2500, idleMs = 400, restMs = 1500, giveUpMs = 8000, trustMs = 6000, fineOnly = () => false, onMiss = () => {}, missMs = 3000 }) {
   const [fastSide, fineSide] = LIVE_SIDES;
   let frame = 0;
   let fastSaw = null, fineSaw = null; // dernière image de chaque passage, réduite
@@ -237,6 +254,7 @@ export async function followLive({ grab, look, recognise = async () => [], track
   let appeared = null; // carte en vue, pas encore reconnue : { at, frame } de sa première image, { quad, last } de la dernière
   let quadInView = null, lookedAt = -Infinity; // carte vue par le dernier passage principal, et la fin de ce passage
   let known = null; // dernière image où une carte a été reconnue : { small, quad, at }
+  let refused = null; // dernière carte que le modèle n'a pas reconnue : { small, quad, at }
   let fresh = true, seenAt = performance.now();
   const push = (looks, image, model = false) => {
     if (!current()) return;
@@ -251,27 +269,42 @@ export async function followLive({ grab, look, recognise = async () => [], track
   const askModel = async () => {
     if (modelBusy) return;
     modelBusy = true;
-    while (waiting && current() && !tracker.found) {
+    while (waiting && current()) {
       const { crop, image } = waiting;
       waiting = null;
-      push([modelLook(await recognise(crop))], image, true);
+      if (settled(image)) continue;
+      const answer = modelLook(await recognise(crop));
+      push([answer], image, true);
+      if (tracker.level(answer)) continue;
+      refused = { small: image.small, quad: image.quad, at: performance.now() };
+      if (answer.deep.length && appeared && !appeared.missed && refused.at - appeared.at > missMs) {
+        appeared.missed = true;
+        onMiss({ crop, top: answer.deep });
+      }
     }
     waiting = null;
     modelBusy = false;
   };
   const pass = async (image, side, main = false) => {
     const part = side === fastSide ? videoPart(image.part) : { ...image.part, top: 0 };
-    const looks = await look(part, side, (crop) => {
-      if (settled(image)) return;
+    const ask = (crop) => {
+      image.crop = null;
       waiting = { crop, image };
       askModel().catch((err) => { failed = err; });
+    };
+    let looks = await look(part, side, (crop) => {
+      image.crop = crop;
+      if (!settled(image)) ask(crop);
     });
     const quad = looks[0]?.quad?.map(([x, y]) => [x, y + part.top]);
     if (appeared && quad && (!samePlace(appeared.quad, quad) || image.at - appeared.last > 1000)) appeared = null; // une autre carte
     if (main) quadInView = quad ?? null;
     if (quad) image.quad = quad;
+    const unsure = looks.length > 0 && tracker.level(looks[0]) < 2;
+    if (unsure && looks.length > 1 && !(refused && image.at - refused.at < 10000 && (!refused.quad || still(refused.small, refused.quad, image)))) looks = looks.slice(0, 1);
     push(looks, image);
-    if (quad && !tracker.found) appeared = { at: image.at, frame: image.frame, ...appeared, quad, last: image.at };
+    if (unsure && image.crop && !settled(image)) ask(image.crop); // une carte du décor était reconnue, pas celle-ci
+    if (quad && !tracker.found && !settled(image)) appeared = { at: image.at, frame: image.frame, ...appeared, quad, last: image.at };
     return looks.length > 0;
   };
   const startFine = (image) => {
@@ -290,10 +323,10 @@ export async function followLive({ grab, look, recognise = async () => [], track
   /** Rien de neuf depuis le dernier passage rapide : inutile de recommencer tout de suite. */
   const calm = (image) => {
     const { small, at } = image;
-    if (!fastSaw || at - lookedAt > (quadInView ? restMs : restMs / 2)) return false; // sans carte, une petite peut arriver sans rien changer d'autre
+    if (!fastSaw || at - lookedAt > (!quadInView ? restMs / 2 : settled(image) ? restMs : restMs / 3)) return false; // sans carte, une petite peut arriver sans rien changer d'autre
     if (!settled(image) && quadInView && !(appeared && at - appeared.at > giveUpMs)) return false; // carte à reconnaître
     if (!quadInView) return changedShare(fastSaw, small) < 0.03;
-    return still(fastSaw, quadInView, image);
+    return still(fastSaw, quadInView, image) && changedShare(fastSaw, small) < 0.15; // une autre carte peut arriver à côté
   };
   while (current()) {
     const at = performance.now();
@@ -384,4 +417,29 @@ export function delayLines(store = globalThis.localStorage) {
 export function spread(list) {
   const sorted = [...list].sort((a, b) => a - b);
   return { median: sorted[sorted.length >> 1], slow: sorted[Math.ceil(sorted.length * 0.9) - 1] };
+}
+
+const MISSED_KEY = 'carnet:live-ratees';
+/** Garde les dernières cartes restées sans réponse : { image (data:), at, near }, `near` étant la proposition du modèle. */
+export function addMissed(entry, store = globalThis.localStorage) {
+  try { store.setItem(MISSED_KEY, JSON.stringify([entry, ...readMissed(store)].slice(0, 9))); } catch { /* stockage plein ou refusé */ }
+}
+export function readMissed(store = globalThis.localStorage) {
+  try { return JSON.parse(store.getItem(MISSED_KEY)) ?? []; } catch { return []; }
+}
+export function clearMissed(store = globalThis.localStorage) {
+  try { store.removeItem(MISSED_KEY); } catch { /* stockage refusé */ }
+}
+/** Carte non reconnue → de quoi l'afficher dans le diagnostic. */
+export function missedEntry({ crop, top }, catalog) {
+  const canvas = document.createElement('canvas');
+  canvas.width = crop.width;
+  canvas.height = crop.height;
+  canvas.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(crop.rgba), crop.width, crop.height), 0, 0);
+  const small = document.createElement('canvas');
+  small.width = 126;
+  small.height = Math.round((126 * crop.height) / crop.width);
+  small.getContext('2d').drawImage(canvas, 0, 0, small.width, small.height);
+  const card = catalog.byId.get(top[0]?.id);
+  return { image: small.toDataURL('image/jpeg', 0.7), at: Date.now(), near: card ? `${card.s} ${card.n} ? ${Math.round(top[0].sim * 100)} %` : 'aucune proposition' };
 }

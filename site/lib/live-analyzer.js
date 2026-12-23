@@ -5,14 +5,16 @@ import { LIVE_SIDES } from './live.js';
 
 const GPU_KEY = 'carnet:live-gpu';
 /**
- * Essayer le processeur graphique ? Non, sauf choix fait dans le diagnostic de l'écran Live : sur le téléphone de Cac, le live
- * est devenu plus lent avec lui (22/12/2026) ; à activer pour tous une fois mesuré sur beaucoup de cartes.
+ * Essayer le processeur graphique ? Le choix fait dans le diagnostic de l'écran Live, sinon oui sur Android seulement : mesuré sur
+ * un vrai téléphone, 0,6 s pour 200 cartes (22/12/2026). Sur l'iPad de Cac, son moteur ne tient pas en mémoire.
  */
-export function gpuWanted(store = globalThis.localStorage) {
-  try { return store?.getItem(GPU_KEY) === '1'; } catch { return false; }
+export function gpuWanted(store = globalThis.localStorage, agent = globalThis.navigator?.userAgent ?? '') {
+  let choice = null;
+  try { choice = store?.getItem(GPU_KEY) ?? null; } catch { /* stockage refusé */ }
+  return choice === null ? /Android/.test(agent) : choice === '1';
 }
 export function wantGpu(on, store = globalThis.localStorage) {
-  try { if (on) store.setItem(GPU_KEY, '1'); else store.removeItem(GPU_KEY); } catch { /* stockage refusé */ }
+  try { store.setItem(GPU_KEY, on ? '1' : '0'); } catch { /* stockage refusé */ }
 }
 
 export function createLiveAnalyzer(index, { liveBase, onTime = () => {} }, { create = createAnalyzer, cores = globalThis.navigator?.hardwareConcurrency ?? 4, gpu = gpuWanted() } = {}) {
