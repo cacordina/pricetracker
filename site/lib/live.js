@@ -165,33 +165,53 @@ export function judge({ cards, deep = [] }, nameOf, rule = LIVE_RULE) {
  * Suivi d'un live, image après image : une carte est annoncée dès qu'elle est sûre, ou probable deux fois de suite. Elle ne
  * l'est plus tant qu'elle reste à l'écran, sauf si une réédition du même nom se révèle plus proche. Les analyses d'une image
  * finissent dans le désordre : `frame` est son numéro (par défaut, la suivante) ; `model` : réponse du modèle, sans avis si rien.
+ * Une carte déjà annoncée, autre que celle affichée, fait partie du décor (pile des cartes vendues, carte exposée en fond…) : elle n'est
+ * ni réannoncée ni comptée comme vue. Elle ne l'est de nouveau (autre exemplaire, carte remontrée) qu'après avoir quitté l'écran `awayMs`,
+ * et revenue là où le vendeur montre ses cartes : endroit appris, où au moins deux annonces ont eu lieu (`quad` de la carte regardée,
+ * coins dans l'image). Rien n'est supposé sur la place de la pile ni sur celle où les cartes sont montrées. `at` : moment de l'image.
+ * Par édition (identifiant) et non par nom : deux Pikachu ex différents ne se confondent pas.
  */
-export function createLiveTracker(nameOf, rule = LIVE_RULE) {
+export function createLiveTracker(nameOf, rule = LIVE_RULE, { awayMs = 10000 } = {}) {
   let maybe = null; // nom de la carte probable de l'image précédente
   let reported = null; // { id, name, distance }
   let found = false, foundAt = 0; // dernière image où une carte est reconnue
   let latest = 0;
+  let now = 0;
+  const lastSeen = new Map(); // carte déjà annoncée → dernier moment où elle a été reconnue à l'écran
+  const shownAt = []; // coins des dernières annonces
+  const showPlace = (quad) => shownAt.filter((q) => samePlace(q, quad)).length >= 2;
+  /** Carte déjà annoncée (pas celle affichée), sauf revenue après une absence là où le vendeur montre ses cartes : du décor. */
+  const decor = (s, quad) => s.id !== reported?.id && lastSeen.has(s.id) && !(now - lastSeen.get(s.id) >= awayMs && !!quad && showPlace(quad));
   return {
     /** La dernière image montrait-elle une carte reconnue (déjà annoncée ou non) ? */
     get found() { return found; },
     /** Ce que vaut une carte regardée : 2 (sûre), 1 (à confirmer) ou 0. */
     level: (look) => judge(look, nameOf, rule)?.level ?? 0,
-    push(looks, { frame = latest + 1, model = false } = {}) {
+    /** Une carte regardée est-elle du décor (déjà annoncée, restée à l'écran) ? */
+    decor: (look) => { const s = judge(look, nameOf, rule); return !!s && decor(s, look.quad); },
+    push(looks, { frame = latest + 1, model = false, at = performance.now() } = {}) {
       latest = Math.max(latest, frame);
+      now = Math.max(now, at);
       if (model && frame <= foundAt) return null; // l'empreinte a tranché entre-temps
-      const seen = looks.map((look) => judge(look, nameOf, rule)).filter(Boolean);
+      const judged = looks.map((look) => { const s = judge(look, nameOf, rule); return s && { ...s, quad: look.quad }; }).filter(Boolean);
+      const seen = judged.filter((s) => !decor(s, s.quad));
+      for (const { id } of judged) if (lastSeen.has(id)) lastSeen.set(id, Math.max(lastSeen.get(id), at));
       const hit = seen.find((s) => s.level === 2) ?? seen.find((s) => nameOf(s.id) === maybe);
       if (!model) maybe = seen[0] ? nameOf(seen[0].id) : null;
       if (!hit) { if (!model && frame > foundAt) found = false; return null; }
+      const { quad } = hit;
+      delete hit.quad;
       const name = nameOf(hit.id);
       if (frame < foundAt && reported?.name !== name) return null; // une autre carte a été reconnue depuis
       found = true;
       foundAt = Math.max(foundAt, frame);
       if (reported?.name === name && (hit.id === reported.id || hit.distance >= reported.distance - 2)) return null;
       reported = { id: hit.id, name, distance: hit.distance };
+      lastSeen.set(hit.id, at);
+      if (quad) { shownAt.unshift(quad); shownAt.length = Math.min(shownAt.length, 30); }
       return hit;
     },
-    reset() { maybe = null; reported = null; found = false; foundAt = latest; },
+    reset() { maybe = null; reported = null; found = false; foundAt = latest; lastSeen.clear(); shownAt.length = 0; },
   };
 }
 
@@ -231,6 +251,7 @@ export function changedShare(a, b, { x0, y0, x1, y1 } = { x0: 0, y0: 0, x1: 1, y
   return all ? changed / all : 1;
 }
 
+const HIDDEN_MS = 2500; // une carte cachée moins longtemps (main, bandeau) est la même carte, pour le temps compté
 /**
  * Suit un live jusqu'à ce que `current()` soit faux. `grab()` donne l'image à analyser ({ rgba, width, height }, ou null s'il n'y en a
  * pas pour l'instant) ; `look(part, side, onCrop)` y cherche les cartes (voir lookLive) ; `recognise(crop)` : réponse du modèle, [{ id, sim }].
@@ -258,7 +279,7 @@ export async function followLive({ grab, look, recognise = async () => [], track
   let fresh = true, seenAt = performance.now();
   const push = (looks, image, model = false) => {
     if (!current()) return;
-    const hit = tracker.push(looks, { frame: image.frame, model });
+    const hit = tracker.push(looks, { frame: image.frame, model, at: image.at });
     if (tracker.found) {
       seenAt = performance.now();
       known = image.quad ? { small: image.small, quad: image.quad, at: seenAt } : null;
@@ -273,7 +294,7 @@ export async function followLive({ grab, look, recognise = async () => [], track
       const { crop, image } = waiting;
       waiting = null;
       if (settled(image)) continue;
-      const answer = modelLook(await recognise(crop));
+      const answer = { ...modelLook(await recognise(crop)), quad: image.quad };
       push([answer], image, true);
       if (tracker.level(answer)) continue;
       refused = { small: image.small, quad: image.quad, at: performance.now() };
@@ -296,15 +317,18 @@ export async function followLive({ grab, look, recognise = async () => [], track
       image.crop = crop;
       if (!settled(image)) ask(crop);
     });
-    const quad = looks[0]?.quad?.map(([x, y]) => [x, y + part.top]);
-    if (appeared && quad && (!samePlace(appeared.quad, quad) || image.at - appeared.last > 1000)) appeared = null; // une autre carte
+    looks = looks.map((l) => (l.quad ? { ...l, quad: l.quad.map(([x, y]) => [x, y + part.top]) } : l)); // coins dans l'image entière
+    const quad = looks[0]?.quad;
+    // carte en attente : la plus grande qui ne soit pas du décor ; cachée un moment par la main, elle reste la même
+    const waitingQuad = looks.find((l) => !tracker.decor(l))?.quad;
+    if (appeared && waitingQuad && (!samePlace(appeared.quad, waitingQuad) || image.at - appeared.last > HIDDEN_MS)) appeared = null; // une autre carte
     if (main) quadInView = quad ?? null;
     if (quad) image.quad = quad;
     const unsure = looks.length > 0 && tracker.level(looks[0]) < 2;
     if (unsure && looks.length > 1 && !(refused && image.at - refused.at < 10000 && (!refused.quad || still(refused.small, refused.quad, image)))) looks = looks.slice(0, 1);
     push(looks, image);
     if (unsure && image.crop && !settled(image)) ask(image.crop); // une carte du décor était reconnue, pas celle-ci
-    if (quad && !tracker.found && !settled(image)) appeared = { at: image.at, frame: image.frame, ...appeared, quad, last: image.at };
+    if (waitingQuad && !tracker.found && !settled(image)) appeared = { at: image.at, frame: image.frame, ...appeared, quad: waitingQuad, last: image.at };
     return looks.length > 0;
   };
   const startFine = (image) => {
@@ -392,7 +416,7 @@ export function readTimes(store = globalThis.localStorage) {
   try { return JSON.parse(store.getItem(TIMES_KEY)); } catch { return null; }
 }
 
-const DELAYS_KEY = 'carnet:live-delais-2'; // à changer avec la détection : les temps d'avant ne se comparent plus
+const DELAYS_KEY = 'carnet:live-delais-3'; // à changer avec la détection : les temps d'avant ne se comparent plus
 /**
  * Garde le temps mis par chaque carte à s'afficher dans un vrai live, d'un live à l'autre (200 au plus), à part pour chaque
  * moteur (`gpu` : le processeur graphique servait vraiment) : de quoi les comparer sur beaucoup de cartes. Une carte jamais reconnue n'y est pas.
