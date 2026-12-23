@@ -25,7 +25,7 @@ test('suivi : sûre tout de suite, probable à la deuxième image, une seule ann
   assert.equal(t.push([look([2, 68], [3, 76])]), null);
   assert.equal(t.push([look([2, 69], [3, 76])]).id, 2);
   assert.equal(t.push([]), null);
-  assert.equal(t.push([look([3, 90]), look([1, 50], [2, 75])]).id, 1); // la deuxième carte de l'image
+  assert.equal(t.push([look([1, 90]), look([3, 50], [2, 75])]).id, 3); // la deuxième carte de l'image
 });
 test('suivi : l’édition est corrigée si une autre se révèle plus proche', () => {
   const t = createLiveTracker(nameOf);
@@ -298,6 +298,71 @@ test('suivre un live : une carte reconnue par le modèle n’est pas redemandée
   asked = 0;
   await run({ trustMs: 20 });
   assert.ok(asked >= 3, String(asked)); // vérifiée de temps en temps
+});
+const place = (x, y = 0) => [[x, y], [x + 50, y], [x + 50, y + 70], [x, y + 70]];
+const at = (quad, ...pairs) => ({ ...look(...pairs), quad });
+test('suivi : une carte déjà annoncée restée à l’écran (pile, carte exposée en fond) n’est ni réannoncée ni comptée comme vue', () => {
+  const t = createLiveTracker(nameOf, undefined, { awayMs: 1000 });
+  assert.equal(t.push([look([1, 50], [2, 80])], { at: 0 }).id, 1);
+  assert.equal(t.push([look([2, 50], [3, 80]), look([1, 50], [2, 80])], { at: 100 }).id, 2); // la suivante, la première toujours visible
+  for (let k = 2; k < 30; k++) { // la carte montrée n'est pas reconnue ; la première reste en fond : pas de va-et-vient
+    assert.equal(t.push([look([3, 90]), look([1, 50], [2, 80])], { at: k * 100 }), null);
+    assert.equal(t.found, false);
+  }
+});
+test('suivi : une carte revenue après avoir quitté l’écran, là où le vendeur montre ses cartes (autre exemplaire), est annoncée', () => {
+  const t = createLiveTracker(nameOf, undefined, { awayMs: 1000 }), shown = place(0, 300), aside = place(300, 0);
+  assert.equal(t.push([at(shown, [1, 50], [2, 80])], { at: 0 }).id, 1);
+  assert.equal(t.push([at(shown, [2, 50], [3, 80])], { at: 500 }).id, 2); // deux annonces ici : c'est là que les cartes sont montrées
+  assert.equal(t.push([at(shown, [1, 50], [2, 80])], { at: 900 }), null); // encore là il y a peu
+  for (const ms of [1500, 2000, 2500]) assert.equal(t.push([at(shown, [1, 50], [2, 80])], { at: ms }), null); // toujours vue entre-temps
+  assert.equal(t.push([at(aside, [1, 50], [2, 80])], { at: 4000 }), null); // de retour, mais ailleurs (pile, fond)
+  assert.equal(t.push([at(shown, [1, 50], [2, 80])], { at: 6000 }).id, 1); // de retour là où les cartes sont montrées
+});
+test('suivi : la carte affichée n’est jamais écartée, une autre édition du même nom non plus', () => {
+  const t = createLiveTracker(nameOf);
+  assert.equal(t.push([look([1, 50], [2, 80])]).id, 1);
+  assert.equal(t.push([look([1, 50], [2, 80])]), null);
+  assert.equal(t.found, true);
+  assert.equal(t.push([look([2, 50], [3, 80])]).id, 2);
+  assert.equal(t.push([look([11, 50], [2, 80])]).id, 11); // Mew, autre édition, jamais annoncée : pas du décor
+});
+test('suivre un live : la carte de la pile ne remet pas à zéro le temps de la carte montrée', async () => {
+  const shown = place(0, 300), pile = place(0, 0), hits = [];
+  await followLive({
+    ...video(16), pauseMs: 0, restMs: 0, tracker: createLiveTracker(nameOf), onHit: (h) => hits.push(h),
+    look: async (part, side) => {
+      await wait(10);
+      if (side !== LIVE_SIDES[0]) return [];
+      if (part.n < 3) return [at(shown, [1, 50], [2, 80])]; // première carte, annoncée puis rangée
+      // la suivante attend, la première est sur la pile ; elle est reconnue à sa huitième image
+      return [at(shown, ...(part.n < 10 ? [[3, 90]] : [[2, 50], [3, 80]])), at(pile, [1, 50], [2, 80])];
+    },
+  });
+  assert.deepEqual(hits.map((h) => h.id), [1, 2]);
+  assert.ok(hits[1].tries >= 7 && hits[1].ms >= 60, `${hits[1].tries} ${hits[1].ms}`);
+});
+test('suivi : une carte rangée, revue longtemps après sur la pile, n’est pas réannoncée ; un autre exemplaire montré l’est', () => {
+  const t = createLiveTracker(nameOf, undefined, { awayMs: 1000 }), shown = place(0, 300), pile = place(0, 0);
+  assert.equal(t.push([at(shown, [1, 50], [2, 80])], { at: 0 }).id, 1);
+  assert.equal(t.push([at(pile, [1, 50], [2, 80])], { at: 500 }), null); // rangée sur la pile
+  assert.equal(t.push([at(shown, [2, 50], [3, 80])], { at: 600 }).id, 2);
+  assert.equal(t.push([at(pile, [1, 50], [2, 80])], { at: 9000 }), null); // longtemps cachée sur la pile, puis revue au même endroit
+  assert.equal(t.push([at(shown, [1, 50], [2, 80])], { at: 20000 }).id, 1); // autre exemplaire, là où le vendeur montre ses cartes
+});
+test('suivi : un autre exemplaire montré là où le premier a été annoncé et vu en dernier est annoncé', () => {
+  const t = createLiveTracker(nameOf, undefined, { awayMs: 1000 }), shown = place(0, 300);
+  assert.equal(t.push([at(shown, [1, 50], [2, 80])], { at: 0 }).id, 1); // vendue, emportée sans être revue
+  assert.equal(t.push([at(shown, [2, 50], [3, 80])], { at: 500 }).id, 2);
+  assert.equal(t.push([at(shown, [1, 50], [2, 80])], { at: 9000 }).id, 1);
+});
+test('suivi : une carte annoncée ailleurs (pendant qu’on la range) est réannoncée quand un autre exemplaire est montré', () => {
+  const t = createLiveTracker(nameOf, undefined, { awayMs: 1000 }), shown = place(0, 300), pile = place(0, 0);
+  assert.equal(t.push([at(pile, [1, 50], [2, 80])], { at: 0 }).id, 1); // annoncée sur la pile
+  assert.equal(t.push([at(shown, [1, 50], [2, 80])], { at: 300 }), null); // déplacée devant (carte affichée)
+  assert.equal(t.push([at(shown, [2, 50], [3, 80])], { at: 600 }).id, 2); // la suivante prend sa place
+  assert.equal(t.push([at(shown, [3, 50], [2, 80])], { at: 3000 }).id, 3);
+  assert.equal(t.push([at(shown, [1, 50], [2, 80])], { at: 9000 }).id, 1);
 });
 test('suivre un live : écran figé avant que le modèle soit chargé, la carte est regardée de nouveau', async () => {
   let ready = false;
