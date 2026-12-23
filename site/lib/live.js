@@ -257,7 +257,7 @@ const HIDDEN_MS = 2500; // une carte cachée moins longtemps (main, bandeau) est
  * pas pour l'instant) ; `look(part, side, onCrop)` y cherche les cartes (voir lookLive) ; `recognise(crop)` : réponse du modèle, [{ id, sim }].
  * Le passage rapide regarde les images l'une après l'autre. Tant qu'il ne reconnaît rien, le passage fin et le modèle travaillent
  * en même temps que lui, chacun sur la dernière image quand il est libre ; sans carte en vue, le passage fin se repose `idleMs`.
- * `fineOnly()` : le passage fin va assez vite pour remplacer le rapide. Une image déjà vue n'est pas réanalysée. Pour ménager l'appareil, une carte reconnue qui reste en place, un écran sans carte ou
+ * `fineOnly()` : le passage fin va assez vite pour remplacer le rapide. Une image déjà vue n'est pas réanalysée, sauf après `againMs` si sa carte n'est pas reconnue. Pour ménager l'appareil, une carte reconnue qui reste en place, un écran sans carte ou
  * une carte qui résiste depuis `giveUpMs` ne sont regardés qu'après un repos de `restMs` (moins sans carte, ou si elle résiste), sauf si l'image change (voir changedShare).
  * La plus grande carte passe avant une petite du décor : celle-ci n'est annoncée que si le modèle n'a pas reconnu la grande.
  * `onMiss` reçoit une carte restée `missMs` sans être reconnue : { crop, top }, son image et les propositions du modèle.
@@ -265,7 +265,7 @@ const HIDDEN_MS = 2500; // une carte cachée moins longtemps (main, bandeau) est
  * nombre d'images regardées pour la reconnaître. `onFresh(false)` : la carte annoncée
  * n'est plus reconnue à l'écran depuis `lostMs` ; `onFresh(true)` : elle l'est de nouveau, ou une autre l'a remplacée. `onGrab` reçoit le temps pris par chaque capture.
  */
-export async function followLive({ grab, look, recognise = async () => [], tracker, current, onHit, onFresh = () => {}, onGrab = () => {}, pauseMs = 150, lostMs = 2500, idleMs = 400, restMs = 1500, giveUpMs = 8000, trustMs = 6000, fineOnly = () => false, onMiss = () => {}, missMs = 3000 }) {
+export async function followLive({ grab, look, recognise = async () => [], tracker, current, onHit, onFresh = () => {}, onGrab = () => {}, pauseMs = 150, lostMs = 2500, idleMs = 400, restMs = 1500, giveUpMs = 8000, trustMs = 6000, fineOnly = () => false, onMiss = () => {}, missMs = 3000, againMs = 4000 }) {
   const [fastSide, fineSide] = LIVE_SIDES;
   let frame = 0;
   let fastSaw = null, fineSaw = null; // dernière image de chaque passage, réduite
@@ -364,7 +364,8 @@ export async function followLive({ grab, look, recognise = async () => [], track
       if (!settled(image)) known = null; // la carte n'y est plus, ou il est temps de la vérifier
       else if (!tracker.found) seenAt = performance.now();
       if (!settled(image) && !rest) startFine(image);
-      if (!rest && (!fastSaw || !sameImage(fastSaw, image.small))) {
+      const again = quadInView && !settled(image) && at - lookedAt > againMs; // le modèle n'était peut-être pas encore chargé
+      if (!rest && (!fastSaw || again || !sameImage(fastSaw, image.small))) {
         fastSaw = image.small;
         analysed = true;
         if (await pass(image, fineOnly() ? fineSide : fastSide, true)) cardInView = true;

@@ -364,3 +364,13 @@ test('suivi : une carte annoncée ailleurs (pendant qu’on la range) est réann
   assert.equal(t.push([at(shown, [3, 50], [2, 80])], { at: 3000 }).id, 3);
   assert.equal(t.push([at(shown, [1, 50], [2, 80])], { at: 9000 }).id, 1);
 });
+test('suivre un live : écran figé avant que le modèle soit chargé, la carte est regardée de nouveau', async () => {
+  let ready = false;
+  const hits = [];
+  setTimeout(() => { ready = true; }, 60);
+  await watched(60, () => 100, null, {
+    againMs: 50, onHit: ({ id }) => hits.push(id), recognise: async () => (ready ? [{ id: 1, sim: 0.95 }] : []),
+    look: async (part, side, onCrop) => { onCrop(part.n); return [{ ...look([3, 90]), quad: FULL }]; },
+  });
+  assert.deepEqual(hits, [1]);
+});
