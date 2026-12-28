@@ -23,15 +23,19 @@ export function cardmarketUrl(idProduct, filters = {}) {
   return `https://www.cardmarket.com/fr/Pokemon/Products?${params}`;
 }
 
+/** Numéro écrit comme sur la carte, donc comme dans les annonces : « 077/071 », et non « 077/71 ». */
+function printedNumber(card, sets) {
+  const official = sets[card.s]?.official;
+  return official && /^\d+$/.test(card.n) ? `${card.n}/${String(official).padStart(card.n.length, '0')}` : card.n;
+}
+
 /**
  * Recherche eBay limitée aux ventes conclues (annonces terminées et vendues), triée des plus récentes.
  * eBay n'offre pas d'API publique pour ces ventes : on ouvre sa page de résultats.
  */
 export function ebaySoldUrl(card, sets = {}) {
   const name = englishName(card);
-  const official = sets[card.s]?.official;
-  const number = official && /^\d+$/.test(card.n) ? `${card.n}/${official}` : card.n;
-  const query = ['pokemon', name, number, 'japanese'].filter(Boolean).join(' ');
+  const query = ['pokemon', name, printedNumber(card, sets), 'japanese'].filter(Boolean).join(' ');
   const params = new URLSearchParams({ _nkw: query, LH_Sold: 1, LH_Complete: 1, _sop: 13 });
   return `https://www.ebay.fr/sch/i.html?${params}`;
 }
@@ -42,8 +46,6 @@ export function ebaySoldUrl(card, sets = {}) {
  */
 export function vintedUrl(card, sets = {}) {
   const name = card.fr ?? englishName(card);
-  const official = sets[card.s]?.official;
-  const number = official && /^\d+$/.test(card.n) ? `${card.n}/${official}` : card.n;
-  const params = new URLSearchParams({ search_text: ['pokemon', name, number].filter(Boolean).join(' '), order: 'newest_first' });
+  const params = new URLSearchParams({ search_text: ['pokemon', name, printedNumber(card, sets)].filter(Boolean).join(' '), order: 'newest_first' });
   return `https://www.vinted.fr/catalog?${params}`;
 }

@@ -88,6 +88,12 @@ test('imageUrl et cardmarketUrl', () => {
   assert.equal(m.cardmarketUrl(803325), 'https://www.cardmarket.com/fr/Pokemon/Products?idProduct=803325');
   assert.equal(m.cardmarketUrl(803325, { language: 7, sellerCountry: 12 }), 'https://www.cardmarket.com/fr/Pokemon/Products?idProduct=803325&language=7&sellerCountry=12');
 });
+test('eBay et Vinted : numéro écrit comme sur la carte, total complété par des zéros', () => {
+  const card = { id: 1, s: 'SV5K', n: '077', ja: 'ジーランス', en: 'Relicanth [Razor Fin]' }, sets = { SV5K: { official: 71 } };
+  assert.equal(new URL(m.ebaySoldUrl(card, sets)).searchParams.get('_nkw'), 'pokemon Relicanth 077/071 japanese');
+  assert.equal(new URL(m.vintedUrl(card, sets)).searchParams.get('search_text'), 'pokemon Relicanth 077/071');
+  assert.match(new URL(m.ebaySoldUrl({ ...card, n: 'SV-P 12' }, sets)).searchParams.get('_nkw'), / SV-P 12 /);
+});
 test('ebaySoldUrl : ventes conclues, numéro sur le total officiel', () => {
   const url = new URL(m.ebaySoldUrl(catalog.cards[0], { SV8a: { official: 187 } }));
   assert.equal(url.origin + url.pathname, 'https://www.ebay.fr/sch/i.html');
