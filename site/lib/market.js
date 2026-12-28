@@ -1,29 +1,62 @@
 // Marché et recherche : cartes qui montent, baissent, bonnes affaires, écart avec TCGplayer (États-Unis).
-import { COL, priceOf, normalizeText, round1 } from './model.js';
+import { COL, priceOf, normalizeText, englishName, round1 } from './model.js';
 
-const haystacks = new WeakMap();
+const indexed = new WeakMap(); // carte → ses textes préparés pour la recherche
+
+/** Texte de recherche : sans accents ni casse, avec une seule sorte d'apostrophe (les téléphones écrivent « ’ »). */
+const searchText = (text) => normalizeText(text).replace(/[’‘`]/g, "'");
+/** Mots entiers d'un nom ; le japonais n'a pas d'espaces, un changement d'écriture y fait office de limite (« ミュウex »). */
+const wholeWords = (text) => text.match(/[\p{sc=Katakana}ー\p{M}]+|[\p{sc=Hiragana}\p{M}]+|\p{sc=Han}+|[\p{sc=Latin}']+|\p{N}+/gu) ?? [];
+const bare = (number) => number.replace(/^0+(?=\d)/, '');
+
+function indexCard(card, set) {
+  const code = searchText(card.s), number = searchText(card.n);
+  const name = searchText(`${card.ja} ${card.fr ?? ''} ${englishName(card)}`);
+  return {
+    code, number: bare(number), name, words: new Set(wholeWords(name)),
+    // dénominateur imprimé sur la carte : total officiel de l'extension, ou son code pour une promo (« 012/SV-P »)
+    totals: set?.official ? [String(set.official), String(set.official).padStart(3, '0'), code] : [code],
+    all: `${name} ${searchText(`${card.en ?? ''} ${set?.name ?? ''} ${set?.en ?? ''}`)} ${code} ${number} ${code}${number}`,
+  };
+}
+
+/** Qualité d'un mot cherché pour une carte : 2 = mot entier, numéro ou extension ; 1 = partie du nom ; 0 = ailleurs ; -1 = absent. */
+function matchWord(word, card) {
+  if (word.printed) {
+    const [number, total] = word.printed;
+    return number === card.number && card.totals.some((t) => t.startsWith(total)) ? 2 : -1;
+  }
+  if (!card.all.includes(word.text)) return -1;
+  if (word.text === card.code || bare(word.text) === card.number) return 2;
+  if (!card.name.includes(word.text)) return 0;
+  return word.parts.length && word.parts.every((part) => card.words.has(part)) ? 2 : 1;
+}
 
 /**
- * Recherche par nom japonais ou anglais, extension, numéro ; tous les mots doivent être présents.
+ * Recherche par nom japonais, français ou anglais, extension, numéro (« 77 » ou « 077/071 », comme sur la carte) ; tous
+ * les mots doivent être présents. Les cartes qui portent les mots entiers passent d'abord : « mew » donne Mew avant Mewtwo.
  * `rarities` : raretés classées acceptées (null = toutes) ; `keep(card)` : filtre de plus (possédées…).
  */
 export function searchCards(catalog, query, limit = 60, { rarities = null, keep = null } = {}) {
-  const words = normalizeText(query).split(/\s+/).filter(Boolean);
+  const words = searchText(query).split(/\s+/).filter(Boolean).map((text) => {
+    const printed = /^(\d+)\/(.*)$/.exec(text);
+    return { text, parts: wholeWords(text), printed: printed && [bare(printed[1]), printed[2]] };
+  });
   if (!words.length) return [];
   const out = [];
   for (const card of catalog.cards) {
     if (rarities && !rarities.includes(card.r)) continue;
-    let hay = haystacks.get(card);
-    if (!hay) {
-      hay = normalizeText(`${card.ja} ${card.fr ?? ''} ${card.en ?? ''} ${card.s} ${card.n} ${catalog.sets[card.s]?.name ?? ''}`);
-      haystacks.set(card, hay);
+    let index = indexed.get(card);
+    if (!index) indexed.set(card, index = indexCard(card, catalog.sets[card.s]));
+    let score = 0;
+    for (const word of words) {
+      const quality = matchWord(word, index);
+      if (quality < 0) { score = -1; break; }
+      score += quality;
     }
-    if (words.every((w) => hay.includes(w)) && (!keep || keep(card))) {
-      out.push(card);
-      if (out.length >= limit) break;
-    }
+    if (score >= 0 && (!keep || keep(card))) out.push({ card, score });
   }
-  return out;
+  return out.sort((a, b) => b.score - a.score).slice(0, limit).map((x) => x.card); // à égalité : ordre du catalogue
 }
 
 /** Prix connu et dans la tranche [min, max] (max null : pas de plafond). */
