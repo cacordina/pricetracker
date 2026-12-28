@@ -334,3 +334,37 @@ export function pileTotal(pile, priceOfId) {
   }
   return { count, cents, unpriced };
 }
+
+/** Quantités enregistrées en ce moment : la collection a pu changer depuis l'ouverture du scanner (ajout rapide, autre appareil). */
+export const ownedNow = async (store) => new Map((await store.listHoldings()).map((h) => [h.id_product, h.qty]));
+
+/**
+ * Ajoute à la collection les cartes présentes dans la pile à l'appel, dans l'ordre où elles ont été prises. La caméra tourne
+ * pendant ce temps : une carte prise entre-temps reste dans la pile. En cas d'échec, ce qui n'est pas enregistré y reste aussi.
+ * `onSaved(id, quantité possédée)` suit chaque enregistrement. Renvoie { saved: [{ id, qty }], error }.
+ */
+export async function savePileTo(pile, store, onSaved = () => {}) {
+  const saved = [];
+  let entry = null;
+  try {
+    const entries = [...pile].reverse();
+    const owned = await ownedNow(store);
+    for (entry of entries) {
+      const at = pile.indexOf(entry);
+      if (at < 0) continue; // retirée de la pile entre-temps
+      pile.splice(at, 1); // sortie avant l'envoi : la même carte reprise pendant ce temps forme une nouvelle entrée
+      const { id, qty } = entry, next = (owned.get(id) ?? 0) + qty;
+      await store.setHolding(id, next);
+      owned.set(id, next);
+      saved.push({ id, qty });
+      onSaved(id, next);
+    }
+    return { saved, error: null };
+  } catch (error) {
+    if (entry && !pile.includes(entry)) {
+      const twin = pile.find((e) => e.id === entry.id);
+      if (twin) twin.qty += entry.qty; else pile.push(entry);
+    }
+    return { saved, error };
+  }
+}
