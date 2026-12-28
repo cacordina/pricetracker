@@ -47,7 +47,11 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 24
-      - run: node --test
+      # Avant l'ingestion, seulement les tests des scripts de données : une erreur dans un écran du site ne doit pas
+      # faire perdre les prix du jour. Tous les tests passent plus bas, avant de publier le site.
+      - name: Tests des scripts de données
+        if: github.event_name != 'push'
+        run: node --test $(grep -l "/scripts/" tests/*.test.mjs)
 
       - name: Ajouter les prix du jour
         if: github.event_name != 'push'
@@ -91,6 +95,9 @@ jobs:
         run: node scripts/notify.mjs --data data
 
       # Un passage planifié sans rien de nouveau ne republie pas le site (les autres déclenchements le republient).
+      - name: Tous les tests, avant de publier le site
+        if: github.event_name != 'schedule' || steps.save.outputs.changed == 'true'
+        run: node --test
       - name: Assembler le site
         id: assemble
         if: github.event_name != 'schedule' || steps.save.outputs.changed == 'true'

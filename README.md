@@ -64,7 +64,7 @@ Valeurs acceptées : `AR`, `SAR`, `promo`, `secret`, `regular`. Les promos (rare
 node --test
 ```
 
-Sur GitHub, ces tests tournent à chaque pull request et sur `main` (*Tests unitaires*).
+Sur GitHub, ces tests tournent à chaque pull request et sur `main` (*Tests unitaires*). La mise à jour quotidienne passe d’abord les tests des scripts de données, puis tous les tests avant de publier le site : une erreur d’écran ne fait pas perdre les prix du jour.
 
 ```bash
 node scripts/build-catalog.mjs --out data --only SV8a,M2
