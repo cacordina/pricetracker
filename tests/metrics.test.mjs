@@ -169,6 +169,22 @@ test('collection : courbe de valeur sur plusieurs extensions, dernier prix connu
   assert.deepEqual(m.collectionSeries([{ id_product: 999999, qty: 1 }], histories).values, [null, null, null]);
 });
 
+test('collection : la variation compare chaque carte à son propre prix de départ', () => {
+  const histories = {
+    A: { dates: ['2026-11-01', '2026-11-20', '2026-12-10'], cards: { 1: { p: [90, 100, 110] }, 2: { p: [50, null, 60] } } },
+    B: { dates: ['2026-12-01', '2026-12-10'], cards: { 3: { p: [null, 1000] }, 4: { p: [200, 150] } } }, // sortie pendant la période
+  };
+  const change = (ids, range) => m.collectionChange(ids.map((id) => ({ id_product: id, qty: 1 })), histories, range);
+  assert.deepEqual(change([1], '30'), { deltaCents: 10, pct: 10 });
+  assert.deepEqual(change([1, 3], '30'), { deltaCents: 10, pct: 0.9 }); // un premier prix n'est pas une hausse
+  assert.deepEqual(change([1, 4], '30'), { deltaCents: -40, pct: -13.3 });
+  assert.deepEqual(change([2], '30'), { deltaCents: 10, pct: 20 }); // sans prix ce jour-là : le dernier connu
+  assert.deepEqual(change([1], 'all'), { deltaCents: 20, pct: 22.2 });
+  assert.deepEqual(m.collectionChange([{ id_product: 1, qty: 3 }], histories, '30'), { deltaCents: 30, pct: 10 });
+  assert.equal(change([3], '30'), null); // un seul relevé
+  assert.equal(change([999], '30'), null);
+  assert.equal(m.collectionChange([], {}, '30'), null);
+});
 test('collection : avec les dates d’achat, une carte compte à partir de son achat', () => {
   const histories = { SV8a: { dates: ['2026-11-08', '2026-11-09', '2026-11-10'], cards: { 803325: { p: [100, 110, 120] }, 803303: { p: [10, 10, 12] } } } };
   const holdings = [{ id_product: 803325, qty: 2, bought_on: '2026-11-09' }, { id_product: 803303, qty: 1, bought_on: null }];
@@ -234,11 +250,6 @@ test('sliceRange : garde les N derniers jours calendaires', () => {
   assert.equal(m.sliceRange(dates, '90'), 0);
   assert.equal(m.sliceRange(dates, 'all'), 0);
   assert.equal(m.sliceRange([], '7'), 0);
-});
-test('rangeChange : variation entre le premier et le dernier point non nuls', () => {
-  assert.deepEqual(m.rangeChange([null, 200, 210, null, 230]), { deltaCents: 30, pct: 15.0 });
-  assert.equal(m.rangeChange([null, 200]), null);
-  assert.equal(m.rangeChange([]), null);
 });
 
 test('image : TCGdex d’abord, sinon image de secours TCGplayer', () => {

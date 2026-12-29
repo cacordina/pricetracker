@@ -2,8 +2,7 @@
 import { loadHistories } from '../lib/data.js';
 import { COL, priceOf } from '../lib/model.js';
 import { formatEuro, formatPct } from '../lib/format.js';
-import { rangeChange, sliceRange } from '../lib/series.js';
-import { completion, collectionValue, collectionSeries, collectionGain, paidSeries } from '../lib/collection.js';
+import { completion, collectionValue, collectionSeries, collectionChange, collectionGain, paidSeries } from '../lib/collection.js';
 import { cardImg, chips, onChip, esc, RANGES, loadPrefs, savePrefs, storeProblem } from '../lib/ui.js';
 import { renderPriceChart } from '../lib/chart.js';
 import { staleBanner, wireStale } from '../lib/migrate.js';
@@ -54,10 +53,8 @@ export async function render(root, { catalog, snapshot, store, refresh }) {
     // La courbe suit les achats (une carte compte à partir de sa date d'achat) ;
     // la variation affichée ne regarde que l'évolution des prix des cartes possédées.
     const series = collectionSeries(known, histories, { fromPurchase: true });
-    const prices = collectionSeries(known, histories);
     const paid = paidSeries(series.dates, known);
-    const from = sliceRange(prices.dates, prefs.range);
-    const change = rangeChange(prices.values.slice(from));
+    const change = collectionChange(known, histories, prefs.range);
     const SORT_KEY = {
       value: (i) => (priceOf(i.row) ?? -1) * i.qty,
       change: (i) => i.row?.[COL.d7] ?? -Infinity,

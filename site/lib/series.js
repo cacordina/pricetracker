@@ -1,4 +1,4 @@
-// Courbes : période affichée, variation sur la période, recalage d'une série sur d'autres dates.
+// Courbes : période affichée, recalage d'une série sur d'autres dates.
 import { round1 } from './model.js';
 
 /**
@@ -24,14 +24,6 @@ export function sliceRange(dates, range) {
   const from = new Date(Date.parse(`${dates.at(-1)}T00:00:00Z`) - Number(range) * 86400000).toISOString().slice(0, 10);
   const i = dates.findIndex((d) => d >= from);
   return i < 0 ? 0 : i;
-}
-
-/** Variation entre le premier et le dernier point non nuls d'une série. */
-export function rangeChange(values) {
-  const known = values.filter((v) => v !== null && v !== undefined);
-  if (known.length < 2 || !known[0]) return null;
-  const deltaCents = known.at(-1) - known[0];
-  return { deltaCents, pct: round1((deltaCents / known[0]) * 100) };
 }
 
 /**

@@ -1,5 +1,6 @@
 // Collection et envies : valeur, courbe, plus-value, statut des envies, complétion.
 import { COL, priceOf, round1 } from './model.js';
+import { sliceRange } from './series.js';
 
 /** Valeur actuelle de la collection. `unpriced` = lignes sans prix (ou carte inconnue). */
 export function collectionValue(holdings, snapshot) {
@@ -41,6 +42,33 @@ export function collectionSeries(holdings, histories, { fromPurchase = false } =
     });
   }
   return { dates, values };
+}
+
+/**
+ * Évolution des prix des cartes possédées sur une période ("7" | "30" | "90" | "all"), ou null sans deux relevés à comparer.
+ * Chaque carte est comparée à son propre prix de départ : le dernier connu au début de la période, sinon son premier
+ * prix. Une carte sortie depuis n'est donc pas comptée comme une hausse, ce que ferait la différence de deux totaux.
+ */
+export function collectionChange(holdings, histories, range) {
+  const all = Object.values(histories);
+  const dates = [...new Set(all.flatMap((h) => h.dates))].sort();
+  const start = dates[sliceRange(dates, range)];
+  let before = 0, now = 0, compared = false;
+  for (const { id_product: id, qty } of holdings) {
+    const history = all.find((h) => h.cards[id]);
+    const prices = history?.cards[id].p ?? [];
+    let first = null, last = null;
+    prices.forEach((price, i) => {
+      if (price === null || price === undefined) return;
+      if (first === null || history.dates[i] <= start) first = price;
+      else compared = true;
+      last = price;
+    });
+    if (first === null) continue;
+    before += first * qty;
+    now += last * qty;
+  }
+  return compared && before ? { deltaCents: now - before, pct: round1(((now - before) / before) * 100) } : null;
 }
 
 /**
