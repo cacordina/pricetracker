@@ -122,6 +122,30 @@ await check('toutes les AR : extensions repliables', async () => {
   expect(await groups.first().locator('.tile').first().isVisible(), 'cartes invisibles après dépliage');
 });
 await check('fiche carte', async () => { await go(`#/carte/${someCard.id}`); expect(await page.locator('.card-head .big, .card-head p').count() > 0, 'pas de prix'); });
+await check('fiche carte : prix affiché sans attendre la courbe ni TCGplayer', async () => {
+  let release;
+  const held = new Promise((resolve) => { release = resolve; });
+  const slow = /\/data\/(us\/|history\/)/;
+  const us = JSON.parse(await readFile(join(siteDir, 'data/us/snapshot.json'), 'utf8').catch(() => 'null'));
+  const card = catalog.cards.find((c) => c.r === 'AR' && us?.cards[c.id]) ?? someCard;
+  await page.route(slow, async (route) => { await held; await route.continue().catch(() => {}); });
+  try {
+    await page.goto('about:blank');
+    await page.goto(`${base}#/carte/${card.id}`);
+    await page.locator('.card-head .info').waitFor({ timeout: 5000 });
+    await page.locator('#mine .box').first().waitFor({ timeout: 5000 });
+    expect(await page.locator('#chart canvas').count() === 0, 'courbe dessinée sans historique');
+    const top = async () => (await page.locator('[data-group=range]').boundingBox()).y;
+    const before = await top();
+    release();
+    await page.locator('#chart canvas').waitFor({ timeout: 5000 });
+    if (us) expect(/\$/.test(await page.locator('#us b').innerText()), 'prix TCGplayer absent');
+    expect(Math.abs(await top() - before) < 40, `la page saute de ${await top() - before} px`);
+  } finally {
+    release();
+    await page.unroute(slow);
+  }
+});
 await check('collection', async () => { await go('#/collection'); expect(await page.locator('.grid .tile').count() === 3, 'les 3 cartes possédées'); });
 await check('collection : les cartes s’affichent sans attendre les historiques, puis la courbe', async () => {
   let release;

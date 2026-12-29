@@ -29,20 +29,9 @@ export async function render(root, { catalog, snapshot, store, param }) {
   const row = snapshot.cards[id];
   const set = catalog.sets[card.s];
   const prefs = loadPrefs('card', { range: '30' });
-  const [history, us, usHistory] = await Promise.all([
-    loadHistory(card.s).catch(() => null), loadUsSnapshot(), loadUsHistory(card.s),
-  ]);
-  const series = history?.cards?.[id];
   const price = priceOf(row);
   const priced = price !== null;
   const source = priceSource(row);
-  // TCGplayer : prix en dollars, convertis au taux BCE du jour du relevé.
-  const usd = us?.cards?.[id] ?? null;
-  const usEur = usdToEur(usd, us?.rate);
-  const usSeries = usHistory?.cards?.[id]
-    ? alignTo(history?.dates ?? [], usHistory.dates, usHistory.cards[id].map((v, i) => usdToEur(v, usHistory.rates?.[i] ?? us?.rate)))
-    : null;
-
   const nav = neighbours(id);
   const arrival = takeArrival();
   if (arrival) root.classList.add(`arrive-${arrival}`);
@@ -70,10 +59,10 @@ export async function render(root, { catalog, snapshot, store, param }) {
       </div>
     </div>
     <div id="mine"></div>
-    ${usBlock()}
+    <div id="us">${usBox('…')}</div>
     <div class="chart" id="chart"></div>
     <div class="muted readout" style="min-height:1.4em"></div>
-    <div class="legend"><span><i></i>moyenne 7 j</span><span><i class="dash"></i>plus bas en vente</span>${usSeries?.some((v) => v !== null) ? '<span><i class="us"></i>TCGplayer (€)</span>' : ''}</div>
+    <div class="legend"><span><i></i>moyenne 7 j</span><span><i class="dash"></i>plus bas en vente</span><span id="us-legend" hidden><i class="us"></i>TCGplayer (€)</span></div>
     ${chips('range', RANGES, prefs.range)}
     <div class="muted">Prix suivi : moyenne des ventes Cardmarket sur 7 jours (états Excellent ou mieux). Le plus bas en vente peut être un exemplaire abîmé ; la tendance Cardmarket est donnée pour information.</div>
     <a class="btn" href="${esc(cardmarketUrl(id, CARDMARKET_FILTERS))}" target="_blank" rel="noopener">Voir sur Cardmarket ↗</a>
@@ -84,28 +73,48 @@ export async function render(root, { catalog, snapshot, store, param }) {
     </div>`;
 
   const chartEl = root.querySelector('#chart');
-  const drawChart = () => renderPriceChart(chartEl, {
-    dates: history?.dates ?? [],
-    series: [
-      { label: 'Moy. 7 j', values: series?.p ?? [] },
-      { label: 'Plus bas', values: series?.l ?? [], dash: true },
-      ...(usSeries ? [{ label: 'TCGplayer', values: usSeries, color: 'var(--us)' }] : []),
-    ],
-  }, prefs.range, { empty: priced ? 'La courbe de la moyenne des ventes 7 j apparaîtra avec les prochains relevés.' : undefined });
+  let loaded = null; // historiques et prix TCGplayer : la carte et son prix s'affichent sans les attendre
+  function drawChart() {
+    if (!loaded) { chartEl.innerHTML = '<p class="state" style="height:150px;margin:0">Chargement de la courbe…</p>'; return; }
+    const { history, usSeries } = loaded, series = history?.cards?.[id];
+    renderPriceChart(chartEl, {
+      dates: history?.dates ?? [],
+      series: [
+        { label: 'Moy. 7 j', values: series?.p ?? [] },
+        { label: 'Plus bas', values: series?.l ?? [], dash: true },
+        ...(usSeries ? [{ label: 'TCGplayer', values: usSeries, color: 'var(--us)' }] : []),
+      ],
+    }, prefs.range, { empty: priced ? 'La courbe de la moyenne des ventes 7 j apparaîtra avec les prochains relevés.' : undefined });
+  }
   root._draw = drawChart;
+  drawChart();
+  const usLoading = loadUsSnapshot();
+  usLoading.then((us) => { root.querySelector('#us').innerHTML = usBlock(us); });
+  Promise.all([loadHistory(card.s).catch(() => null), usLoading, loadUsHistory(card.s)]).then(([history, us, usHistory]) => {
+    // TCGplayer : prix en dollars, convertis au taux BCE du jour du relevé.
+    const usSeries = usHistory?.cards?.[id]
+      ? alignTo(history?.dates ?? [], usHistory.dates, usHistory.cards[id].map((v, i) => usdToEur(v, usHistory.rates?.[i] ?? us?.rate)))
+      : null;
+    loaded = { history, usSeries };
+    root.querySelector('#us-legend').hidden = !usSeries?.some((v) => v !== null);
+    drawChart();
+  });
 
-  function usBlock() {
+  function usBox(dollars, euros = '', compared = '', note = '&nbsp;') {
+    return `<div class="box us">
+      <div class="line"><span>TCGplayer <span class="muted">États-Unis</span></span><b>${dollars}</b></div>
+      <div class="line" style="margin-top:2px"><span class="muted">${euros || '&nbsp;'}</span><span class="muted">${compared}</span></div>
+      <div class="muted" style="font-size:12px;margin-top:6px">${note}</div>
+    </div>`;
+  }
+  function usBlock(us) {
     if (!us) return ''; // prix TCGplayer pas encore publiés
+    const usd = us.cards?.[id] ?? null, usEur = usdToEur(usd, us.rate);
     if (usd === null) return '<p class="muted" style="margin-top:12px">Pas de prix de marché TCGplayer (États-Unis) pour cette carte.</p>';
     const gap = priced ? usGap(price, usEur) : null;
-    return `<div class="box us">
-      <div class="line"><span>TCGplayer <span class="muted">États-Unis</span></span><b>${formatUsd(usd)}</b></div>
-      <div class="line" style="margin-top:2px">
-        <span class="muted">${usEur !== null ? `≈ ${formatEuro(usEur)}` : ''}</span>
-        <span class="muted">${gap === null ? '' : gap ? `${formatPct(gap)} par rapport à Cardmarket` : 'même prix que Cardmarket'}</span>
-      </div>
-      <div class="muted" style="font-size:12px;margin-top:6px">Prix de marché (ventes récentes), relevé du ${esc(frDate(us.date))}${us.rate ? ` · 1 $ = ${us.rate.toFixed(4).replace('.', ',')} € (BCE)` : ''}</div>
-    </div>`;
+    return usBox(formatUsd(usd), usEur !== null ? `≈ ${formatEuro(usEur)}` : '',
+      gap === null ? '' : gap ? `${formatPct(gap)} par rapport à Cardmarket` : 'même prix que Cardmarket',
+      `Prix de marché (ventes récentes), relevé du ${esc(frDate(us.date))}${us.rate ? ` · 1 $ = ${us.rate.toFixed(4).replace('.', ',')} € (BCE)` : ''}`);
   }
 
   onChip(root, (group, value) => {
