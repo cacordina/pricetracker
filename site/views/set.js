@@ -3,8 +3,9 @@
 import { formatEuro } from '../lib/format.js';
 import { setsOverview, setCards, seriesOf, SERIES } from '../lib/sets.js';
 import { setImg, chips, onChip, esc, loadPrefs, savePrefs } from '../lib/ui.js';
-import { filterPanel, trackPanel, cardTile, wireAdding, MODES } from '../lib/cardgrid.js';
+import { filterPanel, trackPanel, cardTile, wireAdding, readOwned, MODES } from '../lib/cardgrid.js';
 import { frDate } from '../lib/chart.js';
+import { patchHtml } from '../lib/patch.js';
 
 const RARITY = [{ value: 'all', label: 'Toutes', quiet: true }, { value: 'AR', label: 'AR' }, { value: 'SAR', label: 'SAR' }, { value: 'secret', label: 'Secrètes' }, { value: 'promo', label: 'Promos' }];
 const SHOW = [{ value: 'all', label: 'Possédées ou non', quiet: true }, { value: 'missing', label: 'Manquantes' }, { value: 'owned', label: 'Possédées' }];
@@ -30,9 +31,9 @@ export async function render(root, { catalog, snapshot, store, param }) {
     root.innerHTML = `<p class="state">Extension inconnue (${esc(setId)}).</p><a class="btn sec" href="#/extensions">Toutes les extensions</a>`;
     return;
   }
-  let owned = new Map();
+  const owned = new Map();
   let connected = true;
-  try { owned = new Map((await store.listHoldings()).map((h) => [h.id_product, h.qty])); } catch { connected = false; }
+  try { await readOwned(owned, store); } catch { connected = false; }
 
   // Les raretés proposées sont celles qui existent dans cette extension.
   const present = new Set(catalog.cards.filter((c) => c.s === setId).map((c) => c.r));
@@ -54,8 +55,8 @@ export async function render(root, { catalog, snapshot, store, param }) {
       ...(connected ? [{ key: 'show', label: 'Afficher', options: SHOW, value: prefs.show }] : []),
       { key: 'sort', label: 'Trier', options: SORT, value: prefs.sort },
     ];
-    root.innerHTML = `
-      <div class="set-head">
+    patchHtml(root, `
+      <div class="set-head" data-keep="${esc(setId)}">
         ${setImg(set, info.top, catalog.sets, 'high')}
         <div>
           <h1 style="margin:0">${esc(setId)}</h1>
@@ -71,9 +72,9 @@ export async function render(root, { catalog, snapshot, store, param }) {
       ${filterPanel(filters, { open: panel.open })}
       ${message ? `<p class="error">${esc(message)}</p>` : ''}
       ${items.length
-        ? `<div class="grid" style="margin-top:12px">${items.map((item) => cardTile(item, { sets: catalog.sets, mode: prefs.mode, connected })).join('')}</div>`
+        ? `<div class="grid" data-key="grid" style="margin-top:12px">${items.map((item) => cardTile(item, { sets: catalog.sets, mode: prefs.mode, connected })).join('')}</div>`
         : '<p class="state">Aucune carte avec ces filtres.</p>'}
-      <p class="muted" style="margin-top:10px">Valeur de l’extension complète : un exemplaire de chaque carte cotée, au prix suivi (moyenne des ventes 7 j).</p>`;
+      <p class="muted" style="margin-top:10px">Valeur de l’extension complète : un exemplaire de chaque carte cotée, au prix suivi (moyenne des ventes 7 j).</p>`);
     root.querySelector('#setpick').onchange = (event) => { location.hash = `#/extension/${encodeURIComponent(event.target.value)}`; };
   }
 
@@ -87,6 +88,7 @@ export async function render(root, { catalog, snapshot, store, param }) {
   if (connected) wireAdding(root, { owned, store, redraw: draw });
   if (prefs.mode === 'add') rememberForAdding(setId);
   draw();
+  root._refresh = async () => { if (connected) await readOwned(owned, store); draw(); };
 }
 
 /** « Ajouter des cartes » (collection, accueil) rouvre la dernière extension utilisée en mode ajout. */

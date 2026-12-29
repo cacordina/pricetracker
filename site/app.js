@@ -77,7 +77,10 @@ wireLongPress(view, async (id) => {
     onClose: (changed) => {
       if (!changed) return;
       window.dispatchEvent(new Event('wishes-changed'));
-      if (!/^#\/(scan|live)/.test(location.hash)) render();
+      if (/^#\/(scan|live)/.test(location.hash)) return;
+      // Extension et album se mettent à jour sur place, sans recréer les images ; les autres écrans sont redessinés.
+      const refresh = view.firstElementChild?._refresh;
+      if (refresh) refresh().catch(render); else render();
     },
   });
 });

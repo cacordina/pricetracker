@@ -39,19 +39,27 @@ export const MODES = [{ value: 'browse', label: 'Parcourir' }, { value: 'add', l
  * − et + règlent la quantité. `connected` : affiche l'état possédé (coche dorée).
  */
 /** Image d'une vignette, avec la pastille de rareté (AR, SAR, Secrète, Promo) dans le coin. */
-export const tileArt = (card, sets) => `<span class="art">${cardImg(card, sets)}${rarityTag(card).trim()}</span>`;
+export const tileArt = (card, sets) => `<span class="art" data-keep="${card.id}">${cardImg(card, sets)}${rarityTag(card).trim()}</span>`;
 
 export function cardTile({ card, qty, price }, { sets, mode = 'browse', connected = false, showSet = false }) {
   const caption = `<div class="muted">${showSet ? `${esc(card.s)} ` : ''}${esc(card.n)} · ${formatEuro(price)}</div>`;
   const badge = qty > 1 ? `<span class="qty">×${qty}</span>` : '';
   if (mode === 'add') {
-    return `<div class="tile pick${qty ? ' owned' : ''}" data-id="${card.id}" role="button" tabindex="0" aria-pressed="${qty > 0}" aria-label="${esc(displayName(card))} ${esc(card.n)}${qty ? `, ${qty} possédée${qty > 1 ? 's' : ''}` : ', toucher pour ajouter'}">
+    // Même élément (<a>) dans les deux modes : passer de l'un à l'autre garde l'image en place (voir patch.js).
+    return `<a class="tile pick${qty ? ' owned' : ''}" data-key="${card.id}" data-id="${card.id}" role="button" tabindex="0" aria-pressed="${qty > 0}" aria-label="${esc(displayName(card))} ${esc(card.n)}${qty ? `, ${qty} possédée${qty > 1 ? 's' : ''}` : ', toucher pour ajouter'}">
       ${tileArt(card, sets)}${badge}${caption}
       ${qty ? `<div class="stepper"><button type="button" data-step="-1" aria-label="Retirer un exemplaire">−</button><b>${qty}</b><button type="button" data-step="1" aria-label="Ajouter un exemplaire">+</button></div>` : ''}
-    </div>`;
+    </a>`;
   }
-  return `<a class="tile${connected ? ` pick${qty ? ' owned' : ''}` : ''}" href="#/carte/${card.id}" title="${esc(displayName(card))}">
+  return `<a class="tile${connected ? ` pick${qty ? ' owned' : ''}` : ''}" data-key="${card.id}" href="#/carte/${card.id}" title="${esc(displayName(card))}">
     ${tileArt(card, sets)}${badge}${caption}</a>`;
+}
+
+/** Remplit `owned` (Map idProduct → quantité) avec la collection enregistrée en ce moment. */
+export async function readOwned(owned, store) {
+  const holdings = await store.listHoldings();
+  owned.clear();
+  for (const h of holdings) owned.set(h.id_product, h.qty);
 }
 
 /**
