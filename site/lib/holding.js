@@ -87,9 +87,10 @@ export async function renderMine(box, id, store, trend, { onChange = () => {} } 
       return async () => {
         const next = Math.max(0, qty + (act === 'plus' ? 1 : -1)); // lue ici : les appuis précédents sont déjà enregistrés
         if (next === qty) return [];
-        await store.setHolding(id, next);
+        const back = await store.setHolding(id, next);
         qty = next;
         if (!next) { paid = null; bought = null; } // la ligne est supprimée avec ses infos d’achat
+        else if (back) { paid = back.paid_cents; bought = back.bought_on; } // remise juste après : l’achat revient avec elle
         return [];
       };
     }
