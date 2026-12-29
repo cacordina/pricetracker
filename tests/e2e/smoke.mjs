@@ -352,6 +352,48 @@ await check('apparence : mode jour, gardé au rechargement, puis retour au régl
   expect(await theme() === device, 'le réglage « Auto » ne suit pas l’appareil');
 });
 
+await check('live et bulle : une carte ajoutée pendant le live devient « possédée »', async () => {
+  const visitor = await browser.newContext({ viewport: { width: 400, height: 860 }, serviceWorkers: 'block' });
+  await visitor.route(/^https?:\/\/(?!127\.0\.0\.1)/, (route) => route.abort());
+  await visitor.route('**/lib/store.js', (route) => route.fulfill({ path: fakeStore, contentType: 'text/javascript' }));
+  // La reconnaissance est remplacée : `__show(id)` montre une carte à la bulle, `__card` est celle trouvée dans une capture.
+  await visitor.route(/\/lib\/live\.js$/, (route) => route.fulfill({ contentType: 'text/javascript', body: `export * from './live.js?real';
+    export const createLiveTracker = () => ({ reset() {}, push: () => ({ id: window.__card, others: [] }) });
+    export const followLive = ({ onHit }) => { window.__show = (id) => onHit({ id, others: [], ms: 500, tries: 1 }); return new Promise(() => {}); };` }));
+  await visitor.route(/\/lib\/live-analyzer\.js$/, (route) => route.fulfill({ contentType: 'text/javascript', body: `export * from './live-analyzer.js?real';
+    export const acquireLiveAnalyzer = () => ({ liveReady: true, deepReady: true, fineOnly: false, whenLive: async () => true, whenDeep: async () => true, live: async () => [], recognise: async () => [] });
+    export const releaseLiveAnalyzer = () => {};` }));
+  await visitor.addInitScript(() => { const now = performance.now.bind(performance); window.__later = 0; performance.now = () => now() + window.__later; });
+  const tab = await visitor.newPage(), problems = [];
+  tab.on('pageerror', (err) => problems.push(err.message));
+  const [first, second] = catalog.cards.filter((c) => c.r === 'AR').slice(10, 12).map((c) => c.id);
+  const add = () => tab.evaluate((id) => { window.__store.holdings.set(id, { id_product: id, qty: 2 }); window.__later += 61000; }, first);
+
+  await tab.goto(`${base}#/bulle`);
+  await tab.waitForFunction(() => document.title === 'carnet-bulle-prete');
+  await tab.evaluate(() => { const { port1 } = new MessageChannel(); window.postMessage('carnet', '*', [port1]); });
+  await tab.waitForFunction(() => window.__show);
+  await tab.evaluate((id) => window.__show(id), first);
+  expect(await tab.locator('.own').innerText() === 'Pas possédée', 'bulle : carte pas encore ajoutée');
+  await add();
+  await tab.evaluate((id) => window.__show(id), second);
+  await tab.evaluate((id) => window.__show(id), first);
+  await tab.locator('.own.yes', { hasText: 'Possédée ×2' }).waitFor({ timeout: 5000 });
+
+  await tab.goto('about:blank');
+  await tab.goto(`${base}#/live`);
+  await tab.locator('#file').waitFor({ state: 'attached' });
+  await tab.evaluate((id) => { window.__card = id; }, first);
+  await tab.setInputFiles('#file', join(siteDir, 'icons/icon-512.png'));
+  await tab.locator('#own', { hasText: 'Vous ne l’avez pas' }).waitFor({ timeout: 5000 });
+  await add();
+  await tab.setInputFiles('#file', []); await tab.setInputFiles('#file', join(siteDir, 'icons/icon-512.png'));
+  await tab.locator('#own', { hasText: 'Vous l’avez ×2' }).waitFor({ timeout: 5000 });
+  expect(await tab.locator('#seen .mine.own').count() === 1, 'live : pastille « possédée » absente de la liste');
+  expect(!problems.length, `erreur JavaScript : ${problems.join(' | ')}`);
+  await visitor.close();
+});
+
 await check('bulle : une nouvelle version du site la recharge toute seule', async () => {
   const visitor = await browser.newContext(); // avec le service worker
   await visitor.route(/^https?:\/\/(?!127\.0\.0\.1)/, (route) => route.abort());
