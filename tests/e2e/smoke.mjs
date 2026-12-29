@@ -121,6 +121,18 @@ await check('toutes les AR : extensions repliables', async () => {
 await check('fiche carte', async () => { await go(`#/carte/${someCard.id}`); expect(await page.locator('.card-head .big, .card-head p').count() > 0, 'pas de prix'); });
 await check('collection', async () => { await go('#/collection'); expect(await page.locator('.grid .tile').count() === 3, 'les 3 cartes possédées'); });
 await check('envies', async () => { await go('#/envies'); expect(await page.locator('#view .row').count() === 1, 'l’envie'); });
+await check('envies : dit quand l’envoi des notifications n’est pas réglé', async () => {
+  const warning = page.locator('#alerts .error', { hasText: 'Aucune notification n’est envoyée' });
+  await go('#/envies');
+  await page.locator('#alerts .box').waitFor();
+  expect(await warning.count() === 0, 'avertissement alors que l’envoi est réglé');
+  const config = await readFile(join(siteDir, 'config.js'), 'utf8');
+  await page.route('**/config.js', (route) => route.fulfill({ contentType: 'text/javascript', body: config.replace('ALERTS_READY = true', 'ALERTS_READY = false') }));
+  await page.reload();
+  await warning.waitFor({ timeout: 8000 });
+  await page.unroute('**/config.js');
+  await page.reload();
+});
 await check('live : capture d’écran affichée avec son cadre, réduit par le coin', async () => {
   await go('#/live');
   await page.setInputFiles('#file', join(siteDir, 'icons/icon-512.png'));

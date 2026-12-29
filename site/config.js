@@ -14,3 +14,7 @@ export const CARDMARKET_FILTERS = { language: 7, sellerCountry: 12 };
 
 // Clé publique des notifications (VAPID). La clé privée correspondante est le secret GitHub VAPID_PRIVATE_KEY.
 export const VAPID_PUBLIC_KEY = 'BNvhCX4QzboupHDHlLXxWuk3RukrlEW6fUaWLZe3Zkw-VpX9oQV5aZ0ktIG1oeYWcFUElcTq-w83yfQ_zLt5cl8';
+
+// false quand l'envoi des notifications n'est pas réglé (secrets GitHub absents) : écrit par scripts/assemble-site.mjs à la
+// publication, pour que le site ne promette pas des alertes qui n'arriveront pas.
+export const ALERTS_READY = true;

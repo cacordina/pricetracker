@@ -43,10 +43,18 @@ async function copyHistories(src, dst, setIds) {
   }
 }
 
-export async function assembleSite(dataDir, outDir) {
+const READY_LINE = 'export const ALERTS_READY = true;';
+
+/** `alertsReady` : l'envoi des notifications est réglé (voir ALERTS_READY, site/config.js). */
+export async function assembleSite(dataDir, outDir, { alertsReady = true } = {}) {
   const site = fileURLToPath(new URL('../site', import.meta.url));
   await rm(outDir, { recursive: true, force: true });
   await cp(site, outDir, { recursive: true, filter: (src) => !src.startsWith(join(site, 'data')) }); // site/data : lien local éventuel
+  if (!alertsReady) {
+    const file = join(outDir, 'config.js'), config = await readFile(file, 'utf8');
+    if (!config.includes(READY_LINE)) throw new Error('ALERTS_READY introuvable dans site/config.js');
+    await writeFile(file, config.replace(READY_LINE, READY_LINE.replace('true', 'false')));
+  }
   await mkdir(join(outDir, 'data'), { recursive: true });
   const catalog = JSON.parse(await readFile(join(dataDir, 'catalog.json'), 'utf8'));
   await writeFile(join(outDir, 'data', 'catalog.json'), JSON.stringify(slimCatalog(catalog)));
@@ -71,6 +79,6 @@ export async function assembleSite(dataDir, outDir) {
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const [dataDir, outDir] = process.argv.slice(2);
   if (!dataDir || !outDir) { console.error('Usage : node scripts/assemble-site.mjs <données> <sortie>'); process.exit(1); }
-  const { version, files } = await assembleSite(dataDir, outDir);
+  const { version, files } = await assembleSite(dataDir, outDir, { alertsReady: process.env.ALERTS_READY !== 'false' });
   console.log(`Site assemblé dans ${outDir} : version ${version}, ${files.length} fichiers gardés hors connexion`);
 }
