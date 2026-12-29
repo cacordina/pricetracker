@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Test des écrans : chaque écran du site s'ouvre sans erreur sur des données réelles, et les parcours sensibles
 // (ajout de cartes, bouton retour, retour au même endroit d'une liste) fonctionnent.
-// Usage : node tests/e2e/smoke.mjs <dossier du site assemblé, avec data/>
+// Usage : node tests/e2e/smoke.mjs <dossier du site assemblé, avec data/> [texte : seuls les essais dont le nom le contient]
 // Demande Playwright et Chromium ; aucun accès extérieur (Supabase est remplacé par tests/e2e/fake-store.js).
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
@@ -40,8 +40,11 @@ const page = await context.newPage();
 const errors = [];
 page.on('pageerror', (err) => errors.push(err.message));
 
+if (process.argv[3]) await page.goto(base);
+
 const failures = [];
 async function check(label, fn) {
+  if (process.argv[3] && !label.includes(process.argv[3])) return;
   errors.length = 0;
   try {
     await fn();
@@ -425,6 +428,98 @@ await check('live et bulle : une carte ajoutée pendant le live devient « poss�
   expect(await tab.locator('#seen .mine.own').count() === 1, 'live : pastille « possédée » absente de la liste');
   expect(!problems.length, `erreur JavaScript : ${problems.join(' | ')}`);
   await visitor.close();
+});
+
+// Caméra factice (une couleur par carte) et reconnaissance remplacée : la carte trouvée est celle de la couleur filmée.
+async function scannerPage() {
+  const visitor = await browser.newContext({ viewport: { width: 400, height: 860 }, serviceWorkers: 'block' });
+  await visitor.route(/^https?:\/\/(?!127\.0\.0\.1)/, (route) => route.abort());
+  await visitor.route('**/lib/store.js', (route) => route.fulfill({ path: fakeStore, contentType: 'text/javascript' }));
+  await visitor.route('**/data/fingerprints.bin', (route) => route.fulfill({ body: Buffer.alloc(42) }));
+  await visitor.route(/\/lib\/analyzer\.js$/, (route) => route.fulfill({ contentType: 'text/javascript', body: `
+    const look = async (rgba, width, height) => {
+      const at = (Math.floor(height / 2) * width + Math.floor(width / 2)) * 4;
+      const k = rgba[at] > 128 ? 0 : rgba[at + 2] > 128 ? 1 : -1; // rouge : 1re carte, bleu : 2e, noir : rien
+      const top = k < 0 ? [] : [{ id: window.__ids[k], distance: 20 }, ...window.__ids.slice(2).map((id) => ({ id, distance: 130 }))];
+      return { hash: new Uint8Array(38).fill([0, 255, 0x55][k < 0 ? 2 : k]), top, pose: { turn: 0, tilt: 0 }, glare: 0, width, height, contour: null, seen: null };
+    };
+    export const acquireAnalyzer = () => ({ threaded: true, bitmaps: false, deepReady: false, look, photo: look, reset() {} });
+    export const releaseAnalyzer = () => {};` }));
+  const ids = catalog.cards.filter((c) => c.r === 'AR').slice(20, 28).map((c) => c.id);
+  await visitor.addInitScript((ids) => {
+    window.__ids = ids;
+    window.__scene = 'black';
+    window.__cameras = 0;
+    navigator.mediaDevices.getUserMedia = async () => {
+      window.__cameras += 1;
+      const canvas = Object.assign(document.createElement('canvas'), { width: 630, height: 880 });
+      const ctx = canvas.getContext('2d');
+      const stream = canvas.captureStream(30);
+      let n = 0;
+      const timer = setInterval(() => { ctx.fillStyle = window.__scene; ctx.fillRect(0, 0, 630, 880); ctx.fillStyle = n++ % 2 ? '#111' : '#222'; ctx.fillRect(0, 0, 4, 4); }, 33);
+      window.__cut = () => { clearInterval(timer); for (const t of stream.getTracks()) { t.stop(); t.dispatchEvent(new Event('ended')); } }; // caméra reprise par le téléphone
+      window.__freeze = () => clearInterval(timer); // plus d'image, sans que la page soit prévenue
+      return stream;
+    };
+    // Lecture du numéro : lente ; `__reading` est la lecture en cours, dont l'essai peut choisir le texte.
+    window.Tesseract = { createWorker: async () => ({ setParameters: async () => {}, recognize: async () => { const mine = window.__reading = { text: '' }; await new Promise((r) => setTimeout(r, 1500)); if (window.__reading === mine) window.__reading = null; return { data: { text: mine.text } }; } }) };
+  }, ids);
+  const tab = await visitor.newPage(), problems = [];
+  tab.on('pageerror', (err) => problems.push(err.message));
+  await tab.goto(`${base}#/scan`);
+  await tab.locator('#pill', { hasText: 'Recherche d’une carte' }).waitFor({ timeout: 5000 });
+  const scene = (color) => tab.evaluate((c) => { window.__scene = c; }, color);
+  const shown = (k, timeout = 6000) => tab.locator(`#result a.row[href="#/carte/${ids[k]}"]`).waitFor({ timeout });
+  const again = () => tab.click('[data-act=again]');
+  const done = async () => { expect(!problems.length, `erreur JavaScript : ${problems.join(' | ')}`); await visitor.close(); };
+  return { tab, ids, scene, shown, again, done };
+}
+
+await check('scan unitaire : la carte déjà affichée, restée devant la caméra, ne bloque pas la suivante', async () => {
+  const { tab, scene, shown, again, done } = await scannerPage();
+  await scene('red'); await shown(0);
+  await again(); await tab.waitForTimeout(2500);
+  expect(await tab.locator('[data-act=again]').count() === 0, 'la même carte est reprise aussitôt');
+  await scene('blue'); await shown(1);
+  await scene('black'); await tab.click('#frame'); await tab.waitForTimeout(2500); // l'image figée se touche aussi
+  await scene('blue'); await shown(1); // carte retirée puis représentée : reconnue de nouveau
+  await done();
+});
+
+await check('scan unitaire : une lecture commencée sur la carte précédente ne la ramène pas', async () => {
+  const { tab, ids, scene, shown, again, done } = await scannerPage();
+  const card = catalog.cards.find((c) => c.id === ids[0]);
+  await tab.waitForFunction(() => window.__reading);
+  await tab.waitForFunction(() => !window.__reading, null, { polling: 20 });
+  await tab.waitForFunction(() => window.__reading, null, { polling: 20 }); // une lecture vient de commencer
+  await tab.evaluate((text) => { window.__reading.text = text; }, `${card.s} ${card.n}/${catalog.sets[card.s].official}`);
+  await scene('red'); await shown(0);
+  await scene('black'); await again(); await tab.waitForTimeout(3000);
+  expect(await tab.locator('[data-act=again]').count() === 0, 'la carte précédente est revenue');
+  await done();
+});
+
+for (const [what, how] of [['coupée', '__cut'], ['figée', '__freeze']]) {
+  await check(`scan unitaire : caméra ${what} pendant l’affichage d’une carte, relancée pour la suivante`, async () => {
+    const { tab, scene, shown, again, done } = await scannerPage();
+    await scene('red'); await shown(0);
+    await tab.evaluate((how) => window[how](), how);
+    await scene('blue'); await again(); await shown(1, 10000);
+    expect(await tab.evaluate(() => window.__cameras) === 2, 'caméra non relancée une seule fois');
+    await done();
+  });
+}
+
+await check('scan unitaire : photo choisie alors qu’une carte est affichée', async () => {
+  const { tab, scene, shown, done } = await scannerPage();
+  await scene('red'); await shown(0);
+  const photo = (color) => tab.evaluate((color) => { const c = Object.assign(document.createElement('canvas'), { width: 63, height: 88 }); const x = c.getContext('2d'); x.fillStyle = color; x.fillRect(0, 0, 63, 88); return c.toDataURL().split(',')[1]; }, color)
+    .then((data) => tab.setInputFiles('#file', { name: 'carte.png', mimeType: 'image/png', buffer: Buffer.from(data, 'base64') }));
+  await photo('blue'); await shown(1);
+  await scene('black'); await photo('black');
+  await tab.locator('.banner', { hasText: 'Photo non reconnue' }).waitFor({ timeout: 8000 });
+  await scene('red'); await shown(0); // la caméra a repris
+  await done();
 });
 
 await check('bulle : une nouvelle version du site la recharge toute seule', async () => {
