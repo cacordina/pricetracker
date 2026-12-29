@@ -3,7 +3,8 @@
 import { priceOf } from '../lib/model.js';
 import { album, albumByPrice } from '../lib/sets.js';
 import { chips, onChip, esc, loadPrefs, savePrefs } from '../lib/ui.js';
-import { filterPanel, trackPanel, cardTile, wireAdding, MODES } from '../lib/cardgrid.js';
+import { filterPanel, trackPanel, cardTile, wireAdding, readOwned, MODES } from '../lib/cardgrid.js';
+import { patchHtml } from '../lib/patch.js';
 
 const RARITIES = [{ value: 'AR', label: 'AR' }, { value: 'SAR', label: 'SAR' }];
 const SHOW = [{ value: 'all', label: 'Possédées ou non', quiet: true }, { value: 'missing', label: 'Manquantes' }, { value: 'owned', label: 'Possédées' }];
@@ -17,9 +18,9 @@ let shownByPrice = PAGE;
 
 export async function render(root, { catalog, snapshot, store, param }) {
   // L'album reste consultable sans connexion : on n'affiche alors simplement pas ce qui est possédé.
-  let owned = new Map();
+  const owned = new Map();
   let connected = true;
-  try { owned = new Map((await store.listHoldings()).map((h) => [h.id_product, h.qty])); } catch { connected = false; }
+  try { await readOwned(owned, store); } catch { connected = false; }
   const prefs = loadPrefs('album', { rarities: ['AR'], show: 'all', sort: 'set', mode: 'browse' });
   if (!connected) { prefs.show = 'all'; prefs.mode = 'browse'; }
   // Arrivée sur une extension précise (depuis la complétion) : il faut les extensions, quel que soit le tri choisi.
@@ -52,14 +53,14 @@ export async function render(root, { catalog, snapshot, store, param }) {
       ...(connected ? [{ key: 'show', label: 'Afficher', options: SHOW, value: prefs.show }] : []),
       { key: 'sort', label: 'Trier', options: SORT, value: sort },
     ];
-    root.innerHTML = `
+    patchHtml(root, `
       <h1>Toutes les ${esc(prefs.rarities.join(' + '))}</h1>
       <div class="muted">${total} cartes dans ${full.length} extensions${connected ? ` · ${have} possédées (${total ? Math.round((have / total) * 100) : 0} %)` : ' · connectez-vous pour voir celles que vous possédez'}</div>
       ${connected ? `<div class="modes">${chips('mode', MODES, prefs.mode)}</div>` : ''}
       ${prefs.mode === 'add' ? '<div class="muted">Touchez une carte pour l’ajouter ; − et + règlent la quantité. Enregistrement immédiat.</div>' : ''}
       ${filterPanel(filters, { open: panel.open })}
       ${message ? `<p class="error">${esc(message)}</p>` : ''}
-      ${sort === 'set' ? bySet(holdings) : byPrice(holdings)}`;
+      ${sort === 'set' ? bySet(holdings) : byPrice(holdings)}`);
   }
 
   const tile = (item, showSet = false) => cardTile(item, { sets: catalog.sets, mode: prefs.mode, connected, showSet });
@@ -69,7 +70,7 @@ export async function render(root, { catalog, snapshot, store, param }) {
     if (!groups.length) return '<p class="state">Aucune carte avec ces filtres.</p>';
     // Une extension par bloc repliable : la liste dépliée entière ferait plus de 40 écrans de haut.
     return `<p style="text-align:right;margin:8px 0 0"><button type="button" class="link" id="toggle-all">${openSets.size ? 'Tout replier' : 'Tout déplier'}</button></p>`
-      + groups.map((group) => `<details class="setgroup" id="set-${esc(group.set)}" data-set="${esc(group.set)}"${openSets.has(group.set) ? ' open' : ''}>
+      + groups.map((group) => `<details class="setgroup" data-key="${esc(group.set)}" id="set-${esc(group.set)}" data-set="${esc(group.set)}"${openSets.has(group.set) ? ' open' : ''}>
       <summary><span class="one"><b>${esc(group.set)}</b> <span class="muted">${esc(catalog.sets[group.set]?.en ?? group.name)}</span></span>
         <span class="muted">${connected ? `${group.owned}/${group.total}${group.owned === group.total ? ' ✓' : ''}` : group.total}</span></summary>
       <div class="grid">${group.cards.map(({ card, qty }) => tile({ card, qty, price: priceOf(snapshot.cards[card.id]) })).join('')}</div>
@@ -81,7 +82,7 @@ export async function render(root, { catalog, snapshot, store, param }) {
     const list = albumByPrice(catalog, holdings, snapshot, { rarities: prefs.rarities, show: prefs.show, dir: sort });
     if (!list.length) return '<p class="state">Aucune carte avec ces filtres.</p>';
     const rest = list.length - shownByPrice;
-    return `<div class="grid" style="margin-top:12px">${list.slice(0, shownByPrice).map(({ card, qty, trend }) => tile({ card, qty, price: trend }, true)).join('')}</div>
+    return `<div class="grid" data-key="grid" style="margin-top:12px">${list.slice(0, shownByPrice).map(({ card, qty, trend }) => tile({ card, qty, price: trend }, true)).join('')}</div>
       ${rest > 0 ? `<button type="button" class="btn sec" id="more">Afficher ${Math.min(PAGE, rest)} de plus <span class="muted">(${rest} restantes)</span></button>` : ''}`;
   }
 
@@ -101,6 +102,7 @@ export async function render(root, { catalog, snapshot, store, param }) {
   });
   if (connected) wireAdding(root, { owned, store, redraw: draw });
   root._target = param;
+  root._refresh = async () => { if (connected) await readOwned(owned, store); draw(); };
   draw();
 }
 

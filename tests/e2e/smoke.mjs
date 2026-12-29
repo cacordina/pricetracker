@@ -147,6 +147,53 @@ await check('ajouter des cartes : page d’extension en mode ajout, ajout en un 
   await page.click('[data-group=mode] [data-value=browse]'); // remettre le mode Parcourir pour la suite
 });
 
+await check('ajout à la collection : les images déjà affichées restent en place', async () => {
+  // Une image retirée puis remise, ou recréée, disparaît un instant à l'écran : aucune ne doit bouger.
+  const watch = () => page.evaluate(() => {
+    window.__moved = 0;
+    window.__watch?.disconnect();
+    window.__watch = new MutationObserver((records) => {
+      for (const r of records) for (const n of [...r.removedNodes, ...r.addedNodes]) if (n.nodeType === 1 && (n.matches('img, .noimg') || n.querySelector('img, .noimg'))) window.__moved += 1;
+    });
+    window.__watch.observe(document.querySelector('#view'), { childList: true, subtree: true });
+  });
+  const still = async (what) => { await page.waitForTimeout(300); const n = await page.evaluate(() => window.__moved); expect(n === 0, `${what} : ${n} images recréées ou déplacées`); };
+  const open = async (hash) => { await go(hash); await page.waitForTimeout(1000); await watch(); }; // images introuvables ici : replis déjà posés
+  await open(`#/extension/${encodeURIComponent(someSet)}`);
+  await page.click('[data-group=mode] [data-value=add]'); await still('passage en mode ajout');
+  const id = await page.locator('.grid .tile.pick:not(.owned)').first().getAttribute('data-id');
+  const tile = page.locator(`.grid .tile[data-id="${id}"]`);
+  const qty = () => page.evaluate((id) => window.__store.holdings.get(Number(id))?.qty ?? 0, id);
+  await tile.click(); await still('ajout');
+  expect(await qty() === 1 && await tile.locator('.stepper').count() === 1, 'carte non ajoutée');
+  await tile.locator('[data-step="1"]').click(); await still('+');
+  expect(await qty() === 2 && await tile.locator('.stepper b').innerText() === '2', 'quantité après +');
+  await tile.locator('[data-step="-1"]').click(); await tile.locator('[data-step="-1"]').click(); await still('−');
+  expect(await qty() === 0 && await tile.locator('.stepper').count() === 0, 'carte non retirée');
+  await tile.click({ button: 'right' }); await page.click('dialog.sheet [data-act=plus]'); await page.waitForTimeout(200);
+  await page.click('dialog.sheet button.btn[data-close]'); await still('ajout rapide');
+  expect(await tile.locator('.stepper b').innerText() === '1', 'quantité après l’ajout rapide');
+  await tile.locator('[data-step="-1"]').click(); await page.waitForTimeout(200);
+  // Filtre « Manquantes » : seule la carte ajoutée quitte la grille.
+  await page.click('details.filters summary'); await page.click('[data-group=show] [data-value=missing]'); await page.waitForTimeout(200);
+  const count = await page.locator('.grid .tile').count();
+  await watch(); await tile.click(); await page.waitForTimeout(300);
+  expect(await page.locator('.grid .tile').count() === count - 1 && await tile.count() === 0, 'la carte ajoutée reste dans les manquantes');
+  expect(await page.evaluate(() => window.__moved) === 1, 'les autres cartes ont été recréées');
+  await page.evaluate((id) => window.__store.holdings.delete(Number(id)), id);
+  await page.click('[data-group=show] [data-value=all]');
+  await page.click('[data-group=mode] [data-value=browse]');
+  // Album : même grille.
+  await go('#/album'); await page.click('[data-group=mode] [data-value=add]');
+  if (await page.locator('details.setgroup[open]').count() === 0) await page.locator('details.setgroup summary').first().click();
+  await page.waitForTimeout(1000); await watch();
+  const other = await page.locator('details.setgroup[open] .tile.pick:not(.owned)').first().getAttribute('data-id');
+  await page.click(`.tile[data-id="${other}"]`); await still('ajout dans l’album');
+  expect(await page.locator(`.tile[data-id="${other}"].owned`).count() === 1, 'carte non ajoutée dans l’album');
+  await page.evaluate((id) => { window.__watch.disconnect(); window.__store.holdings.delete(Number(id)); }, other);
+  await page.click('[data-group=mode] [data-value=browse]');
+});
+
 await check('retour arrière au même endroit de la liste, puis bouton retour', async () => {
   await go('#/accueil'); await page.click('.quick a[href="#/extensions"]'); await page.waitForTimeout(800);
   await page.click('#list .row >> nth=0'); await page.waitForTimeout(1200);
