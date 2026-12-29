@@ -19,9 +19,13 @@ const ready = fetch('./data/catalog.json').then((r) => r.json()).then((catalog) 
 window.__store = { holdings, wishes };
 
 export const listHoldings = async () => { await ready; return [...holdings.values()].map((h) => ({ ...h })); };
+const removed = new Map();
 export async function setHolding(id, qty) {
-  if (qty <= 0) holdings.delete(id);
-  else holdings.set(id, { paid_cents: null, bought_on: null, ...holdings.get(id), id_product: id, qty });
+  if (qty <= 0) { removed.set(id, holdings.get(id)); holdings.delete(id); return null; }
+  const back = removed.get(id);
+  removed.delete(id);
+  holdings.set(id, { paid_cents: null, bought_on: null, ...back, ...holdings.get(id), id_product: id, qty });
+  return back ? { paid_cents: back.paid_cents, bought_on: back.bought_on } : null;
 }
 export async function setPurchase(id, { paidCents, boughtOn }) { Object.assign(holdings.get(id), { paid_cents: paidCents, bought_on: boughtOn }); }
 export const listWishes = async () => { await ready; return [...wishes.values()].map((w) => ({ ...w })); };

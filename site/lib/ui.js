@@ -77,6 +77,32 @@ export async function loadMine(store) {
   }
 }
 
+/**
+ * La même chose pour un écran qui reste ouvert longtemps (live, bulle) : `refresh()`, appelé à chaque carte montrée, relit la
+ * collection si la dernière lecture a plus de `maxAgeMs`, et `onChange` est appelé si elle a changé. Une lecture qui échoue
+ * garde ce qui était connu. `edited()` : `value` vient d'être modifié sur place, une lecture partie avant est ignorée.
+ */
+export async function followMine(store, onChange, { maxAgeMs = 60000, now = () => performance.now() } = {}) {
+  const print = (mine) => mine && JSON.stringify([[...mine.owned], [...mine.wished]]);
+  let readAt = now(), reading = false, edits = 0;
+  const mine = {
+    value: await loadMine(store),
+    edited() { edits += 1; },
+    async refresh() {
+      if (reading || now() - readAt < maxAgeMs) return;
+      reading = true;
+      const before = edits;
+      const next = await loadMine(store);
+      reading = false;
+      readAt = now();
+      if (!next || edits !== before || print(next) === print(mine.value)) return;
+      mine.value = next;
+      onChange();
+    },
+  };
+  return mine;
+}
+
 /** Filtre « possédées ou non » : choix proposés, et filtre correspondant (null : pas de filtre). */
 export const OWN_CHIPS = [{ value: 'all', label: 'Possédées ou non', quiet: true }, { value: 'owned', label: 'Possédées' }, { value: 'missing', label: 'Non possédées' }];
 export function ownFilter(mine, value) {

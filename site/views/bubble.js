@@ -12,7 +12,7 @@ import { formatEuro, formatUsd, delay } from '../lib/format.js';
 import { usdToEur } from '../lib/market.js';
 import { alignTo } from '../lib/series.js';
 import { sparkline } from '../lib/spark.js';
-import { cardImg, esc, loadMine, loadPrefs, pctSpan, savePrefs } from '../lib/ui.js';
+import { cardImg, esc, followMine, loadPrefs, pctSpan, savePrefs } from '../lib/ui.js';
 import { SEEN_KEY, nameOfCard, createLiveTracker, followLive, addSeen, createTimes, addDelay, addMissed, missedEntry } from '../lib/live.js';
 
 const PAUSE_MS = 150; // entre deux passages : ménage la batterie
@@ -55,14 +55,14 @@ export async function render(root, { catalog, snapshot, store }) {
   let shown = null; // carte affichée
   window.addEventListener('hashchange', () => { stop(); document.body.classList.remove('in-bubble'); }, { once: true });
 
-  const mine = await loadMine(store);
+  const mine = await followMine(store, () => { drawOwn(); drawStar(); });
   // Étoile : ajoute la carte affichée aux envies, sans prix cible. Un second appui n'annule que cet ajout ; une envie d'avant, qui a
   // peut-être un prix cible, s'ouvre dans l'application.
   const added = new Set();
   let pressed = null; // carte affichée au début de l'appui : une autre peut arriver avant qu'il finisse
   function drawStar() {
-    const wished = !!mine?.wished.has(shown);
-    star.hidden = !mine || !shown;
+    const wished = !!mine.value?.wished.has(shown);
+    star.hidden = !mine.value || !shown;
     star.textContent = wished ? '★' : '☆';
     star.setAttribute('aria-label', wished ? 'Dans mes envies' : 'Ajouter à mes envies');
   }
@@ -70,20 +70,22 @@ export async function render(root, { catalog, snapshot, store }) {
   star.addEventListener('click', async () => {
     const id = pressed ?? shown;
     pressed = null;
-    if (mine.wished.has(id) && !added.has(id)) { port?.postMessage(JSON.stringify({ t: 'open', id })); return; }
+    if (mine.value.wished.has(id) && !added.has(id)) { port?.postMessage(JSON.stringify({ t: 'open', id })); return; }
     star.disabled = true;
     try {
       if (added.has(id)) {
         await store.removeWish(id);
         added.delete(id);
-        mine.wished.delete(id);
+        mine.value.wished.delete(id);
+        mine.edited();
       } else {
         // ajoutée ailleurs depuis l'ouverture de la bulle : son prix cible est gardé
         if (!(await store.listWishes()).some((w) => w.id_product === id)) {
           await store.setWish(id, null);
           added.add(id);
         }
-        mine.wished.add(id);
+        mine.value.wished.add(id);
+        mine.edited();
         navigator.vibrate?.(40);
       }
     } catch (err) {
@@ -109,6 +111,13 @@ export async function render(root, { catalog, snapshot, store }) {
     const d30 = snapshot.cards[card.id]?.[COL.d30];
     box.querySelector('#curve').innerHTML = curve ? `${curve}<span>30 j ${known(d30) ? pctSpan(d30) : ''}</span>` : '';
   }
+  /** Possédée ou non : peut changer pendant le live, la carte vient peut-être d'être ajoutée. */
+  function drawOwn() {
+    const own = box.querySelector('.own'), qty = mine.value?.owned.get(shown) ?? 0;
+    if (!own) return;
+    own.textContent = !mine.value ? 'Non connecté' : qty ? `✓ Possédée${qty > 1 ? ` ×${qty}` : ''}` : 'Pas possédée';
+    own.classList.toggle('yes', qty > 0);
+  }
   function show({ id, others, ms, tries }) {
     const card = catalog.byId.get(id);
     if (!card) return;
@@ -117,17 +126,16 @@ export async function render(root, { catalog, snapshot, store }) {
     shown = id;
     box.classList.remove('old');
     const twin = catalog.byId.get(others[0]); // même illustration, autre édition : le prix peut être très différent
-    const qty = mine?.owned.get(id) ?? 0;
-    const own = !mine ? '<span class="own">Non connecté</span>'
-      : qty ? `<span class="own yes">✓ Possédée${qty > 1 ? ` ×${qty}` : ''}</span>` : '<span class="own">Pas possédée</span>';
     box.innerHTML = `${cardImg(card, catalog.sets)}<div class="txt">
-      <div class="head"><b>${esc(displayName(card))}</b>${own}</div>
+      <div class="head"><b>${esc(displayName(card))}</b><span class="own"></span></div>
       <div class="sub"><span class="was">Carte précédente · </span>${esc(card.s)} ${esc(card.n)}${twin
         ? ` · <b>ou ${esc(twin.s)} ${esc(twin.n)} : ${formatEuro(priceOf(snapshot.cards[twin.id]))}</b>` : ` · ${delay(ms, tries)}`}</div>
       <div class="prices">${euPrice(snapshot.cards[id])}<div class="price us" id="us"></div></div>
       <div class="curve" id="curve"></div></div>`;
+    drawOwn();
     drawMarket(card);
     drawStar();
+    mine.refresh();
     const seen = addSeen(loadPrefs(SEEN_KEY, { ids: [] }).ids.map((x) => ({ id: x })), { id });
     savePrefs(SEEN_KEY, { ids: seen.map((e) => e.id) }); // retrouvées dans l'écran Live de l'application
   }

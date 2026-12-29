@@ -4,6 +4,7 @@ import { formatEuro } from '../lib/format.js';
 import { wishStatus, sortWishes } from '../lib/collection.js';
 import { cardRow, cardImg, esc, storeProblem, loadMine } from '../lib/ui.js';
 import { staleBanner, wireStale } from '../lib/migrate.js';
+import { ALERTS_READY } from '../config.js';
 import { pushSupport, currentSubscription, enablePush, disablePush } from '../lib/push.js';
 
 export async function render(root, { catalog, snapshot, store, refresh }) {
@@ -77,8 +78,9 @@ async function renderAlerts(box, store) {
 
   function draw(message = '') {
     box.innerHTML = `<div class="box">
-      <div class="line"><span>${on ? '🔔 Alertes de prix cible activées' : 'Alertes de prix cible'}</span>
+      <div class="line"><span>${on && ALERTS_READY ? '🔔 Alertes de prix cible activées' : 'Alertes de prix cible'}</span>
         ${support === 'ok' ? `<button type="button" class="link" id="alerts-toggle">${on ? 'Désactiver' : 'Activer'}</button>` : ''}</div>
+      ${ALERTS_READY ? '' : '<p class="error">Aucune notification n’est envoyée pour l’instant : l’envoi reste à régler dans le dépôt du site.</p>'}
       <div class="muted" style="margin-top:4px">${support === 'ok'
         ? (on ? 'Une notification sur cet appareil le matin où une carte passe sous sa cible.'
               : 'Recevez une notification sur cet appareil quand une carte passe sous sa cible.')

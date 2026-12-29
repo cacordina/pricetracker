@@ -49,3 +49,16 @@ test('assemblage : empreinte de chaque fichier du modèle du scanner, inchangée
   assert.equal(a['matcher-int8.onnx'], b['matcher-int8.onnx']);
   assert.notEqual(a['catalog-pca128.i8'], b['catalog-pca128.i8']);
 });
+
+test('assemblage : le site publié sait si l’envoi des alertes est réglé', async () => {
+  const data = await mkdtemp(join(tmpdir(), 'data-'));
+  const out = join(await mkdtemp(join(tmpdir(), 'out-')), '_site');
+  await writeFile(join(data, 'catalog.json'), JSON.stringify({ sets: {}, cards: [] }));
+  await writeFile(join(data, 'snapshot.json'), JSON.stringify({ date: '2027-01-01', cards: {} }));
+  const ready = async (options) => {
+    await assembleSite(data, out, options);
+    return /ALERTS_READY = (\w+);/.exec(await readFile(join(out, 'config.js'), 'utf8'))[1];
+  };
+  assert.equal(await ready(), 'true');
+  assert.equal(await ready({ alertsReady: false }), 'false');
+});

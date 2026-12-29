@@ -2,9 +2,8 @@
 import { loadHistories } from '../lib/data.js';
 import { COL, displayName, priceOf } from '../lib/model.js';
 import { formatEuro, formatPct } from '../lib/format.js';
-import { rangeChange, sliceRange } from '../lib/series.js';
 import { marketList } from '../lib/market.js';
-import { collectionValue, collectionSeries, completion, wishStatus, sortWishes, topOwned, collectionMovers } from '../lib/collection.js';
+import { collectionValue, collectionChange, completion, wishStatus, sortWishes, topOwned, collectionMovers } from '../lib/collection.js';
 import { cardImg, cardRow, listChange, esc, loadPrefs, savePrefs, mineTags } from '../lib/ui.js';
 import { frDate } from '../lib/chart.js';
 
@@ -126,8 +125,7 @@ export async function render(root, { catalog, snapshot, store }) {
   if (holdings?.length) {
     const sets = [...new Set(holdings.map((h) => catalog.byId.get(h.id_product)?.s).filter(Boolean))];
     loadHistories(sets).then((histories) => {
-      const series = collectionSeries(holdings.filter((h) => catalog.byId.has(h.id_product)), histories);
-      const change = rangeChange(series.values.slice(sliceRange(series.dates, '30')));
+      const change = collectionChange(holdings.filter((h) => catalog.byId.has(h.id_product)), histories, '30');
       const el = root.querySelector('#hero-change');
       if (!el) return;
       el.innerHTML = change

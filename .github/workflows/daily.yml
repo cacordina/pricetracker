@@ -101,6 +101,8 @@ jobs:
       - name: Assembler le site
         id: assemble
         if: github.event_name != 'schedule' || steps.save.outputs.changed == 'true'
+        env:
+          ALERTS_READY: ${{ secrets.SUPABASE_SERVICE_KEY != '' && secrets.VAPID_PRIVATE_KEY != '' && vars.SUPABASE_URL != '' }}
         run: node scripts/assemble-site.mjs data _site
       - uses: actions/upload-pages-artifact@v5
         if: steps.assemble.outcome == 'success'

@@ -81,6 +81,7 @@ export async function signUp(email, password) {
 
 export async function signOut() {
   forgetCopies();
+  removed.clear();
   // Cet appareil ne doit plus recevoir les alertes du compte qu'on quitte.
   try {
     const subscription = await (await navigator.serviceWorker?.getRegistration())?.pushManager?.getSubscription();
@@ -151,17 +152,31 @@ export async function setPurchase(idProduct, { paidCents = null, boughtOn = null
     .eq('id_product', idProduct));
 }
 
-/** Fixe la quantité possédée ; 0 retire la carte. */
+// Achats des cartes retirées à l'instant : idProduct → { paid_cents, bought_on, at }. Un appui de trop sur − supprime la ligne avec
+// son prix et sa date d'achat ; remettre la carte peu après les rend. Au-delà, c'est sans doute un autre exemplaire.
+const removed = new Map();
+const UNDO_MS = 5 * 60000;
+
+/**
+ * Fixe la quantité possédée ; 0 retire la carte. Rend l'achat remis avec une carte retirée juste avant,
+ * { paid_cents, bought_on }, sinon null.
+ */
 export async function setHolding(idProduct, qty) {
   await requireSession();
   if (qty <= 0) {
-    await run((db) => db.from('holdings').delete().eq('id_product', idProduct));
-  } else {
-    await run((db) => db.from('holdings').upsert(
-      { id_product: idProduct, qty, updated_at: new Date().toISOString() },
-      { onConflict: 'user_id,id_product' },
-    ));
+    const { data } = await run((db) => db.from('holdings').delete().eq('id_product', idProduct).select('paid_cents, bought_on'));
+    const row = data?.[0];
+    if (row && (row.paid_cents !== null || row.bought_on !== null)) removed.set(idProduct, { ...row, at: Date.now() });
+    return null;
   }
+  const last = removed.get(idProduct);
+  const purchase = last && Date.now() - last.at < UNDO_MS ? { paid_cents: last.paid_cents, bought_on: last.bought_on } : null;
+  await run((db) => db.from('holdings').upsert(
+    { id_product: idProduct, qty, ...purchase, updated_at: new Date().toISOString() },
+    { onConflict: 'user_id,id_product' },
+  ));
+  removed.delete(idProduct); // après l'enregistrement : un échec ne perd rien
+  return purchase;
 }
 
 /** @returns {Promise<Array<{ id_product: number, target_cents: number | null }>>} */

@@ -120,7 +120,40 @@ await check('toutes les AR : extensions repliables', async () => {
 });
 await check('fiche carte', async () => { await go(`#/carte/${someCard.id}`); expect(await page.locator('.card-head .big, .card-head p').count() > 0, 'pas de prix'); });
 await check('collection', async () => { await go('#/collection'); expect(await page.locator('.grid .tile').count() === 3, 'les 3 cartes possédées'); });
+await check('collection : les cartes s’affichent sans attendre les historiques, puis la courbe', async () => {
+  let release;
+  const held = new Promise((resolve) => { release = resolve; });
+  await page.route('**/data/history/**', async (route) => { await held; await route.continue().catch(() => {}); });
+  await go('#/accueil');
+  await page.reload(); // historiques déjà chargés par l'écran d'avant : oubliés
+  await page.evaluate(() => { location.hash = '#/collection'; });
+  try {
+    await page.locator('.grid .tile').nth(2).waitFor({ timeout: 5000 });
+    expect(await page.locator('#chart canvas').count() === 0, 'courbe dessinée sans historique');
+    const top = async () => (await page.locator('.grid').boundingBox()).y;
+    const before = await top();
+    release();
+    await page.locator('#chart canvas').waitFor({ timeout: 5000 });
+    expect(/%/.test(await page.locator('.stats').innerText()), 'variation des prix absente');
+    expect(Math.abs(await top() - before) < 40, `les cartes sautent de ${await top() - before} px`);
+  } finally {
+    release();
+    await page.unroute('**/data/history/**');
+  }
+});
 await check('envies', async () => { await go('#/envies'); expect(await page.locator('#view .row').count() === 1, 'l’envie'); });
+await check('envies : dit quand l’envoi des notifications n’est pas réglé', async () => {
+  const warning = page.locator('#alerts .error', { hasText: 'Aucune notification n’est envoyée' });
+  await go('#/envies');
+  await page.locator('#alerts .box').waitFor();
+  expect(await warning.count() === 0, 'avertissement alors que l’envoi est réglé');
+  const config = await readFile(join(siteDir, 'config.js'), 'utf8');
+  await page.route('**/config.js', (route) => route.fulfill({ contentType: 'text/javascript', body: config.replace('ALERTS_READY = true', 'ALERTS_READY = false') }));
+  await page.reload();
+  await warning.waitFor({ timeout: 8000 });
+  await page.unroute('**/config.js');
+  await page.reload();
+});
 await check('live : capture d’écran affichée avec son cadre, réduit par le coin', async () => {
   await go('#/live');
   await page.setInputFiles('#file', join(siteDir, 'icons/icon-512.png'));
@@ -350,6 +383,48 @@ await check('apparence : mode jour, gardé au rechargement, puis retour au régl
   await page.click('[data-theme-choice="auto"]'); await page.waitForTimeout(300);
   const device = await page.evaluate(() => (matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark'));
   expect(await theme() === device, 'le réglage « Auto » ne suit pas l’appareil');
+});
+
+await check('live et bulle : une carte ajoutée pendant le live devient « possédée »', async () => {
+  const visitor = await browser.newContext({ viewport: { width: 400, height: 860 }, serviceWorkers: 'block' });
+  await visitor.route(/^https?:\/\/(?!127\.0\.0\.1)/, (route) => route.abort());
+  await visitor.route('**/lib/store.js', (route) => route.fulfill({ path: fakeStore, contentType: 'text/javascript' }));
+  // La reconnaissance est remplacée : `__show(id)` montre une carte à la bulle, `__card` est celle trouvée dans une capture.
+  await visitor.route(/\/lib\/live\.js$/, (route) => route.fulfill({ contentType: 'text/javascript', body: `export * from './live.js?real';
+    export const createLiveTracker = () => ({ reset() {}, push: () => ({ id: window.__card, others: [] }) });
+    export const followLive = ({ onHit }) => { window.__show = (id) => onHit({ id, others: [], ms: 500, tries: 1 }); return new Promise(() => {}); };` }));
+  await visitor.route(/\/lib\/live-analyzer\.js$/, (route) => route.fulfill({ contentType: 'text/javascript', body: `export * from './live-analyzer.js?real';
+    export const acquireLiveAnalyzer = () => ({ liveReady: true, deepReady: true, fineOnly: false, whenLive: async () => true, whenDeep: async () => true, live: async () => [], recognise: async () => [] });
+    export const releaseLiveAnalyzer = () => {};` }));
+  await visitor.addInitScript(() => { const now = performance.now.bind(performance); window.__later = 0; performance.now = () => now() + window.__later; });
+  const tab = await visitor.newPage(), problems = [];
+  tab.on('pageerror', (err) => problems.push(err.message));
+  const [first, second] = catalog.cards.filter((c) => c.r === 'AR').slice(10, 12).map((c) => c.id);
+  const add = () => tab.evaluate((id) => { window.__store.holdings.set(id, { id_product: id, qty: 2 }); window.__later += 61000; }, first);
+
+  await tab.goto(`${base}#/bulle`);
+  await tab.waitForFunction(() => document.title === 'carnet-bulle-prete');
+  await tab.evaluate(() => { const { port1 } = new MessageChannel(); window.postMessage('carnet', '*', [port1]); });
+  await tab.waitForFunction(() => window.__show);
+  await tab.evaluate((id) => window.__show(id), first);
+  expect(await tab.locator('.own').innerText() === 'Pas possédée', 'bulle : carte pas encore ajoutée');
+  await add();
+  await tab.evaluate((id) => window.__show(id), second);
+  await tab.evaluate((id) => window.__show(id), first);
+  await tab.locator('.own.yes', { hasText: 'Possédée ×2' }).waitFor({ timeout: 5000 });
+
+  await tab.goto('about:blank');
+  await tab.goto(`${base}#/live`);
+  await tab.locator('#file').waitFor({ state: 'attached' });
+  await tab.evaluate((id) => { window.__card = id; }, first);
+  await tab.setInputFiles('#file', join(siteDir, 'icons/icon-512.png'));
+  await tab.locator('#own', { hasText: 'Vous ne l’avez pas' }).waitFor({ timeout: 5000 });
+  await add();
+  await tab.setInputFiles('#file', []); await tab.setInputFiles('#file', join(siteDir, 'icons/icon-512.png'));
+  await tab.locator('#own', { hasText: 'Vous l’avez ×2' }).waitFor({ timeout: 5000 });
+  expect(await tab.locator('#seen .mine.own').count() === 1, 'live : pastille « possédée » absente de la liste');
+  expect(!problems.length, `erreur JavaScript : ${problems.join(' | ')}`);
+  await visitor.close();
 });
 
 await check('bulle : une nouvelle version du site la recharge toute seule', async () => {

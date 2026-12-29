@@ -78,3 +78,14 @@ test('ma collection : l’achat enregistré est celui saisi au moment de l’app
   await Promise.all([box.press('plus'), box.press('purchase')]);
   assert.deepEqual(store.calls, [2, { paidCents: 300, boughtOn: null }]);
 });
+
+test('ma collection : une carte retirée puis remise retrouve son achat à l’écran', async () => {
+  const box = fakeBox(), store = fakeStore({ holding: { qty: 1, paid_cents: 1250, bought_on: '2026-12-01' } });
+  store.setHolding = async (id, qty) => (qty ? { paid_cents: 1250, bought_on: '2026-12-01' } : null);
+  await renderMine(box, 1, store, 100);
+  await box.press('minus');
+  assert.equal(shownQty(box), 0);
+  await box.press('plus');
+  assert.equal(box.querySelector('#paid').value, '12.50');
+  assert.equal(box.querySelector('#bought').value, '2026-12-01');
+});

@@ -7,7 +7,7 @@ import { loadFingerprints } from '../lib/data.js';
 import { DATA_URL } from '../config.js';
 import { displayName, priceOf } from '../lib/model.js';
 import { formatEuro, delay } from '../lib/format.js';
-import { cardImg, cardRow, esc, loadMine, loadPrefs, savePrefs, mineTags, rarityTag } from '../lib/ui.js';
+import { cardImg, cardRow, esc, followMine, loadPrefs, savePrefs, mineTags, rarityTag } from '../lib/ui.js';
 import { engineText } from '../lib/engine.js';
 import { speedTest, speedLines } from '../lib/speed-test.js';
 import { LIVE_SIDES, LIVE_WIDTH, fitZone, modelLook, createLiveTracker, nameOfCard, SEEN_KEY, addSeen, followLive, createTimes, readTimes, addDelay, delayLines, addMissed, clearMissed, missedEntry, readMissed } from '../lib/live.js';
@@ -32,7 +32,8 @@ export async function render(root, { catalog, snapshot, store }) {
   const $ = (id) => root.querySelector(`#${id}`);
   const [now, stage, video, still, guide, status, shareBtn] = ['now', 'stage', 'video', 'still', 'guide', 'status', 'share'].map($);
 
-  const mine = await loadMine(store);
+  let shown = null; // carte affichée
+  const mine = await followMine(store, () => { drawOwn(); drawSeen(); });
   const tracker = createLiveTracker(nameOfCard(catalog));
   let seen = loadPrefs(SEEN_KEY, { ids: [] }).ids.filter((id) => catalog.byId.has(id)).map((id) => ({ id }));
   let zone = prefs.zone; // partie de l'image où chercher, en fractions de l'image
@@ -49,28 +50,36 @@ export async function render(root, { catalog, snapshot, store }) {
     : 'Ce navigateur ne permet pas de partager l’écran : faites une capture du live, puis choisissez-la ici.';
   say(IDLE);
 
-  const row = (id) => cardRow(catalog.byId.get(id), catalog.sets, { trend: priceOf(snapshot.cards[id]), change: null, mine });
+  const row = (id) => cardRow(catalog.byId.get(id), catalog.sets, { trend: priceOf(snapshot.cards[id]), change: null, mine: mine.value });
   function drawSeen() {
     $('seen').innerHTML = seen.length ? `<h2>Cartes vues</h2>${seen.map((e) => row(e.id)).join('')}<button type="button" class="link" id="clear">Effacer la liste</button>` : '';
     const clear = $('clear');
     if (clear) clear.onclick = () => { seen = []; savePrefs(SEEN_KEY, { ids: [] }); drawSeen(); };
   }
+  /** Possédée ou non : peut changer pendant le live, la carte vient peut-être d'être ajoutée. */
+  function drawOwn() {
+    if (!shown) return;
+    const qty = mine.value?.owned.get(shown) ?? 0;
+    $('tags').innerHTML = mineTags(shown, mine.value);
+    $('own').innerHTML = !mine.value ? '<span class="muted">Connectez-vous pour savoir si vous l’avez</span>'
+      : qty ? `<b class="up">Vous l’avez${qty > 1 ? ` ×${qty}` : ''}</b>` : '<b>Vous ne l’avez pas</b>';
+  }
   function show({ id, others, ms, tries }) {
     const card = catalog.byId.get(id);
     if (!card) return;
-    const qty = mine?.owned.get(id) ?? 0;
-    const own = !mine ? '<span class="muted">Connectez-vous pour savoir si vous l’avez</span>'
-      : qty ? `<b class="up">Vous l’avez${qty > 1 ? ` ×${qty}` : ''}</b>` : '<b>Vous ne l’avez pas</b>';
+    shown = id;
     const alike = others.filter((o) => catalog.byId.has(o));
     now.innerHTML = `<a class="live-card" href="#/carte/${id}" target="_blank" rel="noopener">${cardImg(card, catalog.sets)}
-      <div><b>${esc(displayName(card))}</b><div class="muted">${esc(card.s)} ${esc(card.n)}${rarityTag(card)} ${mineTags(id, mine)}${ms ? ` · ${delay(ms, tries)}` : ''}</div>
-      <div class="live-price">${formatEuro(priceOf(snapshot.cards[id]))}</div><div>${own}</div></div></a>
+      <div><b>${esc(displayName(card))}</b><div class="muted">${esc(card.s)} ${esc(card.n)}${rarityTag(card)} <span id="tags"></span>${ms ? ` · ${delay(ms, tries)}` : ''}</div>
+      <div class="live-price">${formatEuro(priceOf(snapshot.cards[id]))}</div><div id="own"></div></div></a>
       ${alike.length ? `<details open><summary class="muted">Même illustration, autre édition : ${alike.length} autre${alike.length > 1 ? 's' : ''}</summary>${alike.map(row).join('')}</details>` : ''}`;
+    drawOwn();
     now.classList.remove('old');
     if (ms) addDelay(ms, analyzer?.fineOnly);
     seen = addSeen(seen, { id });
     savePrefs(SEEN_KEY, { ids: seen.map((e) => e.id) });
     drawSeen();
+    mine.refresh();
     navigator.vibrate?.(60);
   }
   drawSeen();
