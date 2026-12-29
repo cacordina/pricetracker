@@ -120,6 +120,27 @@ await check('toutes les AR : extensions repliables', async () => {
 });
 await check('fiche carte', async () => { await go(`#/carte/${someCard.id}`); expect(await page.locator('.card-head .big, .card-head p').count() > 0, 'pas de prix'); });
 await check('collection', async () => { await go('#/collection'); expect(await page.locator('.grid .tile').count() === 3, 'les 3 cartes possédées'); });
+await check('collection : les cartes s’affichent sans attendre les historiques, puis la courbe', async () => {
+  let release;
+  const held = new Promise((resolve) => { release = resolve; });
+  await page.route('**/data/history/**', async (route) => { await held; await route.continue().catch(() => {}); });
+  await go('#/accueil');
+  await page.reload(); // historiques déjà chargés par l'écran d'avant : oubliés
+  await page.evaluate(() => { location.hash = '#/collection'; });
+  try {
+    await page.locator('.grid .tile').nth(2).waitFor({ timeout: 5000 });
+    expect(await page.locator('#chart canvas').count() === 0, 'courbe dessinée sans historique');
+    const top = async () => (await page.locator('.grid').boundingBox()).y;
+    const before = await top();
+    release();
+    await page.locator('#chart canvas').waitFor({ timeout: 5000 });
+    expect(/%/.test(await page.locator('.stats').innerText()), 'variation des prix absente');
+    expect(Math.abs(await top() - before) < 40, `les cartes sautent de ${await top() - before} px`);
+  } finally {
+    release();
+    await page.unroute('**/data/history/**');
+  }
+});
 await check('envies', async () => { await go('#/envies'); expect(await page.locator('#view .row').count() === 1, 'l’envie'); });
 await check('envies : dit quand l’envoi des notifications n’est pas réglé', async () => {
   const warning = page.locator('#alerts .error', { hasText: 'Aucune notification n’est envoyée' });

@@ -39,7 +39,9 @@ export async function render(root, { catalog, snapshot, store, refresh }) {
   // Chaque possession avec sa carte (ou null si elle a disparu du catalogue).
   const items = holdings.map((h) => ({ ...h, card: catalog.byId.get(h.id_product) ?? null, row: snapshot.cards[h.id_product] }));
   const ownedSets = [...new Set(items.filter((i) => i.card).map((i) => i.card.s))];
-  const histories = await loadHistories(ownedSets);
+  // Un fichier par extension possédée : les cartes et la valeur du jour s'affichent sans les attendre.
+  let histories = null;
+  loadHistories(ownedSets).then((loaded) => { histories = loaded; drawPrices(); });
   if (prefs.set && !ownedSets.includes(prefs.set)) prefs.set = '';
 
   const visible = () => items.filter((i) =>
@@ -48,13 +50,6 @@ export async function render(root, { catalog, snapshot, store, refresh }) {
   function draw() {
     const shown = visible();
     const value = collectionValue(shown, snapshot);
-    const gain = collectionGain(shown, snapshot);
-    const known = shown.filter((i) => i.card);
-    // La courbe suit les achats (une carte compte à partir de sa date d'achat) ;
-    // la variation affichée ne regarde que l'évolution des prix des cartes possédées.
-    const series = collectionSeries(known, histories, { fromPurchase: true });
-    const paid = paidSeries(series.dates, known);
-    const change = collectionChange(known, histories, prefs.range);
     const SORT_KEY = {
       value: (i) => (priceOf(i.row) ?? -1) * i.qty,
       change: (i) => i.row?.[COL.d7] ?? -Infinity,
@@ -64,17 +59,16 @@ export async function render(root, { catalog, snapshot, store, refresh }) {
     const sorted = [...shown].sort((a, b) => key(b) - key(a));
     const done = completion(holdings, catalog, prefs.done);
     const doneSets = done.sets.filter((e) => prefs.doneAll || e.owned > 0);
-    const rangeLabel = RANGES.find((r) => r.value === prefs.range).label.toLowerCase();
 
     root.innerHTML = `
       <div class="toolbar"><h1>Ma collection</h1><a class="link" href="#/ajout">+ Ajouter des cartes</a></div>
       ${staleBanner(holdings, catalog.aliases, 'votre collection')}
       <div class="big">${formatEuro(value.totalCents)}</div>
       <div class="muted">${value.count} carte${value.count > 1 ? 's' : ''}${value.unpriced ? ` · ${value.unpriced} sans prix, non comptée${value.unpriced > 1 ? 's' : ''}` : ''}</div>
-      ${stats(change, rangeLabel, gain)}
+      <div id="stats"></div>
       <div class="chart" id="chart"></div>
       <div class="muted readout" style="min-height:1.4em"></div>
-      ${paid ? '<div class="legend"><span><i></i>valeur</span><span><i class="dash"></i>payé</span></div>' : ''}
+      ${shown.some((i) => i.card && i.paid_cents !== null && i.paid_cents !== undefined) ? '<div class="legend"><span><i></i>valeur</span><span><i class="dash"></i>payé</span></div>' : ''}
       ${chips('range', RANGES, prefs.range)}
       ${filterPanel([
         { key: 'filter', label: 'Rareté', options: RARITY, value: prefs.filter },
@@ -98,10 +92,7 @@ export async function render(root, { catalog, snapshot, store, refresh }) {
       <p class="muted">Cartes distinctes possédées parmi celles classées ${esc(prefs.done.join(' ou '))} ; les doublons ne comptent qu’une fois. Touchez une extension pour voir toutes ses cartes, possédées ou non.</p>
       <p style="text-align:center;margin-top:22px"><button type="button" class="link" id="signout">Se déconnecter</button></p>`;
 
-    renderPriceChart(root.querySelector('#chart'), {
-      dates: series.dates,
-      series: [{ label: 'Valeur', values: series.values }, ...(paid ? [{ label: 'Payé', values: paid, dash: true }] : [])],
-    }, prefs.range, { empty: 'La courbe de valeur apparaîtra avec les prochains relevés.' });
+    drawPrices();
     root.querySelector('#set').onchange = (e) => { prefs.set = e.target.value; savePrefs('collection', prefs); draw(); };
     root.querySelector('#signout').onclick = () => store.signOut();
     root.querySelector('#done-all').onclick = () => { prefs.doneAll = !prefs.doneAll; savePrefs('collection', prefs); draw(); root.querySelector('#done').scrollIntoView(); };
@@ -112,6 +103,24 @@ export async function render(root, { catalog, snapshot, store, refresh }) {
     wireStale(root, holdings, catalog.aliases, 'holdings', store, refresh);
   }
 
+  /** Ce qui dépend des historiques : la courbe, et la variation des prix sur la période. */
+  function drawPrices() {
+    const box = root.querySelector('#stats'), chart = root.querySelector('#chart');
+    if (!box) return; // écran pas encore dessiné
+    const shown = visible(), known = shown.filter((i) => i.card);
+    const change = histories && collectionChange(known, histories, prefs.range);
+    box.innerHTML = stats(change, RANGES.find((r) => r.value === prefs.range).label.toLowerCase(), collectionGain(shown, snapshot));
+    if (!histories) { chart.innerHTML = '<p class="state" style="height:150px;margin:0">Chargement de la courbe…</p>'; return; }
+    // La courbe suit les achats (une carte compte à partir de sa date d'achat) ;
+    // la variation affichée ne regarde que l'évolution des prix des cartes possédées.
+    const series = collectionSeries(known, histories, { fromPurchase: true });
+    const paid = paidSeries(series.dates, known);
+    renderPriceChart(chart, {
+      dates: series.dates,
+      series: [{ label: 'Valeur', values: series.values }, ...(paid ? [{ label: 'Payé', values: paid, dash: true }] : [])],
+    }, prefs.range, { empty: 'La courbe de valeur apparaîtra avec les prochains relevés.' });
+  }
+
   /** Trois chiffres d'un coup d'œil : variation des prix sur la période, somme payée, plus-value. */
   function stats(change, rangeLabel, g) {
     const signed = (cents) => `${cents >= 0 ? '+' : '−'}${formatEuro(Math.abs(cents))}`;
@@ -120,7 +129,7 @@ export async function render(root, { catalog, snapshot, store, refresh }) {
     return `<div class="stats">
       ${change
         ? cell(`Prix ${period}`, signed(change.deltaCents), formatPct(change.pct), change.deltaCents >= 0 ? 'up' : 'down')
-        : cell(`Prix ${period}`, '—', 'dès le 2ᵉ relevé')}
+        : cell(`Prix ${period}`, histories ? '—' : '…', histories ? 'dès le 2ᵉ relevé' : '')}
       ${g.count ? cell('Payé', formatEuro(g.paidCents), `pour ${g.count} carte${g.count > 1 ? 's' : ''}`) : cell('Payé', '—', 'prix d’achat sur les fiches')}
       ${g.count ? cell('Plus-value', signed(g.gainCents), g.pct !== null ? formatPct(g.pct) : '', g.gainCents >= 0 ? 'up' : 'down') : cell('Plus-value', '—')}
     </div>
