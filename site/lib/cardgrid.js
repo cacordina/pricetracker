@@ -59,22 +59,34 @@ export function cardTile({ card, qty, price }, { sets, mode = 'browse', connecte
  * L'écran est redessiné tout de suite (`redraw`), puis remis à l'état réellement enregistré en cas d'échec.
  */
 export function wireAdding(root, { owned, store, redraw }) {
+  const quantity = (id) => owned.get(id) ?? 0;
+  const show = (id, qty) => { qty > 0 ? owned.set(id, qty) : owned.delete(id); };
+  const saving = new Set(); // cartes en cours d'enregistrement
+  /** Un enregistrement à la fois par carte : envoyés ensemble, deux appuis rapides pourraient arriver dans le désordre. */
   async function change(id, next) {
-    const before = owned.get(id) ?? 0;
-    next > 0 ? owned.set(id, next) : owned.delete(id);
+    let saved = quantity(id); // dernière quantité réellement enregistrée
+    show(id, next);
     redraw();
+    if (saving.has(id)) return; // la boucle déjà en cours enverra cette quantité
+    saving.add(id);
     try {
-      await store.setHolding(id, next);
+      while (quantity(id) !== saved) {
+        const sent = quantity(id);
+        await store.setHolding(id, sent);
+        saved = sent;
+      }
     } catch (err) {
-      before > 0 ? owned.set(id, before) : owned.delete(id);
+      show(id, saved);
       redraw(`Non enregistré : ${err.message}`);
+    } finally {
+      saving.delete(id);
     }
   }
   const act = (event) => {
     const tile = event.target.closest('.tile.pick[data-id]');
     if (!tile) return;
     const id = Number(tile.dataset.id);
-    const qty = owned.get(id) ?? 0;
+    const qty = quantity(id);
     const step = event.target.closest('[data-step]');
     if (step) change(id, Math.max(0, qty + Number(step.dataset.step)));
     else if (!qty) change(id, 1);

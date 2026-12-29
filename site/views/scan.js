@@ -7,7 +7,7 @@
 // En rafale : chaque carte reconnue s'empile sous la caméra, qui repart aussitôt ; on ajoute toute la pile d'un coup
 // (ou l'on s'en sert pour estimer un lot sans rien ajouter).
 import {
-  parseScan, mergeScans, pushToPile, pileTotal, createTracker, createEvidence, createImageTracker, preferRead, acceptMatch, checkWithNumber, sideways, poseName, GUIDE, UPRIGHT,
+  parseScan, mergeScans, pushToPile, pileTotal, savePileTo, ownedNow, createTracker, createEvidence, createImageTracker, preferRead, acceptMatch, checkWithNumber, sideways, poseName, GUIDE, UPRIGHT,
 } from '../lib/scan.js';
 import { prepare, readCardPasses, PASSES } from '../lib/ocr.js';
 import { nearest, hamming, SCAN_BYTES, SCAN_MAX_DISTANCE, SCAN_MIN_GAP, SCAN_MAX_DISTANCE_WITH_NUMBER, SCAN_FAST, SCAN_RULE } from '../lib/fingerprint.js';
@@ -235,6 +235,7 @@ export async function render(root, { catalog, snapshot, store, param }) {
   let imageTimer = null;
   let owned = new Map();
   let connected = false;
+  let saving = false; // rafale : la pile est en cours d'enregistrement
   let current = null; // { card, others } : résultat affiché
   const pile = loadPile(catalog); // rafale
   let fromPhoto = false; // reconnaissance d'une photo choisie (et non de la caméra)
@@ -625,29 +626,26 @@ export async function render(root, { catalog, snapshot, store, param }) {
       ${message ? `<div class="banner">${esc(message)}</div>` : ''}
       ${rows}
       ${connected
-        ? `<button type="button" class="btn" data-act="addall">Tout ajouter à ma collection</button>`
+        ? `<button type="button" class="btn" data-act="addall"${saving ? ' disabled' : ''}>${saving ? 'Enregistrement…' : 'Tout ajouter à ma collection'}</button>`
         : '<a class="btn" href="#/connexion">Se connecter pour ajouter la pile à ma collection</a>'}
       ${hint}`;
   }
 
   /** Ajoute toute la pile à la collection ; en cas d'échec, ce qui n'est pas enregistré reste dans la pile. */
-  async function addPile(button) {
-    button.disabled = true;
-    const done = pileTotal([...pile], (id) => price(catalog.byId.get(id)));
-    while (pile.length) {
-      const entry = pile[pile.length - 1]; // dans l'ordre où les cartes ont été prises
-      const next = (owned.get(entry.id) ?? 0) + entry.qty;
-      try {
-        await store.setHolding(entry.id, next);
-      } catch (err) {
-        savePile(pile);
-        return drawPile(`Non enregistré : ${err.message}. Les cartes restantes sont toujours dans la pile.`);
-      }
-      owned.set(entry.id, next);
-      pile.pop();
-      savePile(pile);
+  async function addPile() {
+    if (saving) return;
+    saving = true;
+    drawPile();
+    const { saved, error } = await savePileTo(pile, store, (id, qty) => { owned.set(id, qty); savePile(pile); });
+    saving = false;
+    savePile(pile);
+    if (!alive || prefs.mode !== 'burst') return;
+    if (error) {
+      drawPile(`Non enregistré : ${error.message}. Les cartes restantes sont toujours dans la pile.`);
+      return;
     }
-    lastTaken = null;
+    if (!pile.length) lastTaken = null;
+    const done = pileTotal(saved, (id) => price(catalog.byId.get(id)));
     drawPile(`✓ ${done.count} carte${done.count > 1 ? 's' : ''} ajoutée${done.count > 1 ? 's' : ''} à votre collection (${formatEuro(done.cents)}).`);
   }
 
@@ -710,7 +708,7 @@ export async function render(root, { catalog, snapshot, store, param }) {
       savePile(pile);
       return drawPile();
     }
-    if (act === 'addall') return addPile(button);
+    if (act === 'addall') return addPile();
     if (entry && (act === 'more' || act === 'less')) {
       entry.qty += act === 'more' ? 1 : -1;
       if (entry.qty <= 0) pile.splice(pile.indexOf(entry), 1);
@@ -747,7 +745,7 @@ export async function render(root, { catalog, snapshot, store, param }) {
       button.disabled = true;
       const card = current.card;
       try {
-        const next = (owned.get(card.id) ?? 0) + 1;
+        const next = ((await ownedNow(store)).get(card.id) ?? 0) + 1;
         await store.setHolding(card.id, next);
         owned.set(card.id, next);
         drawResult(`✓ Ajoutée à votre collection (×${next}).`);

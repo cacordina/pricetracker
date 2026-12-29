@@ -55,12 +55,44 @@ test('searchCards : japonais, anglais, extension + numéro', () => {
   assert.deepEqual(m.searchCards(catalog, 'ex', 60, { rarities: ['SAR', 'secret'] }).map((c) => c.id), [803325, 3]);
   assert.deepEqual(m.searchCards(catalog, 'charmander', 60, { rarities: ['SAR'] }), []);
 });
+test('searchCards : numéro imprimé, nom anglais d’extension, apostrophe de téléphone', () => {
+  const cat = { sets: { SV5K: { name: 'ワイルドフォース', en: 'Wild Force', official: 71 }, SV6: { name: 'SV6', official: 101 }, 'SV-P': { name: 'Promos' } }, cards: [
+    { id: 1, s: 'SV5K', n: '077', ja: 'ジーランス', en: 'Relicanth [Razor Fin]' }, { id: 2, s: 'SV6', n: '077', ja: 'カモネギ', en: "Farfetch'd [Leek]" },
+    { id: 3, s: 'SV-P', n: '077', ja: 'ピカチュウ', en: 'Pikachu' }, { id: 4, s: 'SV5K', n: '177', ja: 'ピカチュウ', en: 'Pikachu' },
+  ] };
+  const ids = (q) => m.searchCards(cat, q).map((c) => c.id);
+  assert.deepEqual(ids('077/071'), [1]);
+  assert.deepEqual(ids('77/71'), [1]);
+  assert.deepEqual(ids('77/'), [1, 2, 3]); // en cours de saisie
+  assert.deepEqual(ids('077/SV-P'), [3]);
+  assert.deepEqual(ids('077/099'), []);
+  assert.deepEqual(ids('wild force'), [1, 4]);
+  assert.deepEqual(ids('farfetch’d'), [2]);
+  assert.deepEqual(ids('sv5k077'), [1]);
+  assert.deepEqual(ids('77'), [1, 2, 3, 4]); // le numéro exact avant 177
+});
+test('searchCards : le nom entier passe avant un nom qui le contient, puis les attaques', () => {
+  const cat = { sets: {}, cards: [
+    { id: 1, s: 'A', n: '1', ja: 'カード', en: 'Abra [Mew Call]' }, { id: 2, s: 'A', n: '2', ja: 'ミュウツーex', en: 'Mewtwo ex' }, { id: 3, s: 'A', n: '3', ja: 'ミュウex', en: 'Mew ex' },
+  ] };
+  const ids = (q, limit) => m.searchCards(cat, q, limit).map((c) => c.id);
+  assert.deepEqual(ids('mew'), [3, 2, 1]);
+  assert.deepEqual(ids('ミュウ'), [3, 2]);
+  assert.deepEqual(ids('ミュウex'), [3]);
+  assert.deepEqual(ids('mew', 1), [3]); // la limite s'applique après le tri
+});
 test('imageUrl et cardmarketUrl', () => {
   assert.equal(m.imageUrl(catalog.cards[0], catalog.sets), 'https://assets.tcgdex.net/ja/SV/SV8a/212/low.webp');
   assert.equal(m.imageUrl(catalog.cards[0], catalog.sets, 'high'), 'https://assets.tcgdex.net/ja/SV/SV8a/212/high.webp');
   assert.equal(m.imageUrl(catalog.cards[3], catalog.sets), null);
   assert.equal(m.cardmarketUrl(803325), 'https://www.cardmarket.com/fr/Pokemon/Products?idProduct=803325');
   assert.equal(m.cardmarketUrl(803325, { language: 7, sellerCountry: 12 }), 'https://www.cardmarket.com/fr/Pokemon/Products?idProduct=803325&language=7&sellerCountry=12');
+});
+test('eBay et Vinted : numéro écrit comme sur la carte, total complété par des zéros', () => {
+  const card = { id: 1, s: 'SV5K', n: '077', ja: 'ジーランス', en: 'Relicanth [Razor Fin]' }, sets = { SV5K: { official: 71 } };
+  assert.equal(new URL(m.ebaySoldUrl(card, sets)).searchParams.get('_nkw'), 'pokemon Relicanth 077/071 japanese');
+  assert.equal(new URL(m.vintedUrl(card, sets)).searchParams.get('search_text'), 'pokemon Relicanth 077/071');
+  assert.match(new URL(m.ebaySoldUrl({ ...card, n: 'SV-P 12' }, sets)).searchParams.get('_nkw'), / SV-P 12 /);
 });
 test('ebaySoldUrl : ventes conclues, numéro sur le total officiel', () => {
   const url = new URL(m.ebaySoldUrl(catalog.cards[0], { SV8a: { official: 187 } }));

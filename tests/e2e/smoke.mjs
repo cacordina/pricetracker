@@ -254,6 +254,8 @@ await check('scanner en rafale : la pile s’affiche et s’ajoute d’un coup',
   expect((await page.locator('.pile-head').innerText()).includes('3 cartes'), 'total de la pile');
   await page.click('.pile-row >> nth=1 >> [data-act=more]');
   expect((await page.locator('.pile-head').innerText()).includes('4 cartes'), '+ dans la pile');
+  // Collection modifiée depuis l'ouverture du scanner (ajout rapide, autre appareil) : la pile s'ajoute à la quantité actuelle.
+  await page.evaluate((id) => { window.__store.holdings.set(id, { paid_cents: null, bought_on: null, ...window.__store.holdings.get(id), id_product: id, qty: 5 }); }, ids[0]);
   const before = await page.evaluate((ids) => ids.map((id) => window.__store.holdings.get(id)?.qty ?? 0), ids);
   await page.click('[data-act=addall]'); await page.waitForTimeout(300);
   const after = await page.evaluate((ids) => ids.map((id) => window.__store.holdings.get(id)?.qty ?? 0), ids);

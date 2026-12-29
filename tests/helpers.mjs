@@ -15,3 +15,29 @@ export async function fakeClient() {
     async getCard(id) { calls.push(`card:${id}`); return cards[id]; },
   };
 }
+
+/**
+ * Exécute `run` avec une horloge factice : les attentes (setTimeout) passent sans attendre et performance.now() avance d'autant.
+ * Le résultat ne dépend plus de la vitesse de la machine. Réservé au code sans lecture de fichier ni réseau.
+ */
+export async function withFakeTime(run) {
+  const real = { setTimeout: globalThis.setTimeout, now: performance.now };
+  let now = 0, order = 0, timers = [], stopped = false;
+  globalThis.setTimeout = (fn, ms = 0) => { timers.push({ fn, at: now + Math.max(1, ms), order: order++ }); };
+  performance.now = () => now;
+  const step = () => { // setImmediate passe quand toutes les promesses en cours ont avancé
+    if (stopped) return;
+    timers.sort((a, b) => a.at - b.at || a.order - b.order);
+    const next = timers.shift();
+    if (next) { now = next.at; next.fn(); }
+    setImmediate(step);
+  };
+  setImmediate(step);
+  try {
+    return await run();
+  } finally {
+    stopped = true;
+    globalThis.setTimeout = real.setTimeout;
+    performance.now = real.now;
+  }
+}

@@ -15,7 +15,7 @@ export async function render(root, { catalog, snapshot, store }) {
   const mine = await loadMine(store);
   root.innerHTML = `
     <h1>Recherche</h1>
-    <input type="search" id="q" placeholder="Nom, extension, numéro — ex. « sv8a 212 »" value="${esc(lastQuery)}" autocomplete="off" enterkeyhint="search" aria-label="Rechercher une carte">
+    <input type="search" id="q" placeholder="Nom, extension, numéro — ex. « 212/187 »" value="${esc(lastQuery)}" autocomplete="off" enterkeyhint="search" aria-label="Rechercher une carte">
     <div id="filters"></div>
     <a class="link" href="#/extensions" style="display:inline-block;margin-top:6px">Parcourir les extensions ›</a>
     <div id="results"></div>`;

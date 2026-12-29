@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { parseScan, pushToPile, pileTotal } from '../site/lib/scan.js';
+import { parseScan, pushToPile, pileTotal, savePileTo } from '../site/lib/scan.js';
 import { encodeIndex, rotateQuarter, tiltRGBA, scanHash } from '../site/lib/fingerprint.js';
 import { createPoseSearch, lookFrame, sideways, GUIDE, POSES } from '../site/lib/scan.js';
 
@@ -298,4 +298,28 @@ test('reconnaissance par l’image : carte nette sur deux images de suite, sans 
   assert.equal(slow.push(top(10, 65, 14)), null);
   assert.equal(slow.push(top(10, 65, 14)), null);           // pas assez nette : la règle 3 sur 5 s'applique
   assert.ok(slow.push(top(10, 65, 14)));
+});
+/** Collection factice ; `during(id)` s'exécute pendant l'enregistrement d'une carte. */
+function pileStore(start, during = () => {}) {
+  const held = new Map(start);
+  return { held, listHoldings: async () => [...held].map(([id_product, qty]) => ({ id_product, qty })), async setHolding(id, qty) { await during(id); held.set(id, qty); } };
+}
+test('rafale : les cartes prises pendant l’enregistrement de la pile restent dans la pile', async () => {
+  const pile = [{ id: 2, qty: 1, others: [] }, { id: 1, qty: 2, others: [] }];
+  const store = pileStore([[1, 3]], (id) => { if (id === 1) { pushToPile(pile, { id: 1 }); pushToPile(pile, { id: 9 }); } });
+  const { saved, error } = await savePileTo(pile, store);
+  assert.equal(error, null);
+  assert.deepEqual(saved, [{ id: 1, qty: 2 }, { id: 2, qty: 1 }]);
+  assert.deepEqual([...store.held], [[1, 5], [2, 1]]);
+  assert.deepEqual(pile.map((e) => [e.id, e.qty]), [[9, 1], [1, 1]]);
+});
+test('rafale : après un échec, tout ce qui n’est pas enregistré est encore dans la pile', async () => {
+  const pile = [{ id: 3, qty: 1, others: [] }, { id: 2, qty: 2, others: [] }, { id: 1, qty: 1, others: [] }];
+  const store = pileStore([], (id) => { if (id === 2) { pushToPile(pile, { id: 2 }); throw new Error('hors ligne'); } });
+  const { saved, error } = await savePileTo(pile, store);
+  assert.equal(error.message, 'hors ligne');
+  assert.deepEqual(saved, [{ id: 1, qty: 1 }]);
+  assert.deepEqual(pile.map((e) => [e.id, e.qty]).sort(), [[2, 3], [3, 1]]);
+  const lost = await savePileTo(pile, { listHoldings: async () => { throw new Error('hors ligne'); } });
+  assert.deepEqual([lost.saved, lost.error.message, pile.length], [[], 'hors ligne', 2]);
 });
