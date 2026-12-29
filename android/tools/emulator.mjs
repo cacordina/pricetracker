@@ -227,6 +227,16 @@ try {
   await rm(file);
   console.log('ok   photo choisie et reconnue');
 
+  step = 'carte suivante';
+  // Carte affichée, application quittée puis rouverte (Android coupe alors la caméra) : « Recherche… » n'est écrit que si de nouvelles images arrivent.
+  sh('input keyevent KEYCODE_HOME');
+  await sleep(8000);
+  sh(`am start -n ${PKG}/.MainActivity`);
+  tapNode(await until('« Scanner une autre carte »', () => nodes().find((n) => /^scanner une autre carte$/i.test(n.text)), 30000));
+  await until('l’image de la caméra', () => nodes().some((n) => /Recherche d’une carte|Reflet sur la carte/.test(n.text)), 60000);
+  await shot('6-suivante');
+  console.log('ok   carte suivante après un retour dans l’application');
+
   step = 'mise à jour';
   const updated = () => sh(`dumpsys package ${PKG}`).match(/lastUpdateTime=(.*)/)[1];
   const before = updated();

@@ -271,6 +271,9 @@ p .link, .muted .link { text-decoration: underline; text-underline-offset: 3px; 
   outline: 3px solid #ffffff44; outline-offset: -3px; transition: outline-color .15s;
 }
 .scan-frame video { width: 100%; height: 100%; object-fit: cover; display: block; }
+/* carte reconnue : image figée par-dessus la caméra, qui continue de filmer */
+.scan-still { position: absolute; inset: 0; width: 100%; height: 100%; }
+.scan-still[hidden] { display: none; }
 .scan-frame.hit { outline-color: var(--up); }
 /* repère discret de la zone lue : série et numéro, en bas à gauche */
 /* cadre de visée : la carte se place dedans ; l'extérieur est assombri */
