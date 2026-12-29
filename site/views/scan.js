@@ -33,8 +33,9 @@ const IDLE_AFTER_MS = 3000; // rien qui ressemble à une carte depuis ce temps :
 const IDLE_WAIT_MS = 200; // … entre deux images
 const IDLE_READ_MS = 2000; // … entre deux lectures du numéro
 const ALTERNATIVES = 2; // autres possibilités affichées sous la carte reconnue
-const FRESH_MS = 2500; // caméra relancée : sans nouvelle image depuis ce temps, elle est rouverte (le téléphone l'a coupée)
+const FRESH_MS = 2500; // caméra sans nouvelle image depuis ce temps : elle est rouverte (coupée ou bloquée par le téléphone)
 const FRESH_SLOWEST_MS = 20000; // … l'attente double à chaque essai, jusqu'à ce temps
+const OPEN_MS = 10000; // caméra rouverte qui ne répond pas depuis ce temps : nouvel essai
 const SAME_GONE_MS = 1500; // carte affichée à l'instant : reconnue de nouveau quand elle a quitté le cadre depuis ce temps
 const BURST_PAUSE_MS = 400; // rafale : image figée un instant après chaque carte, le temps de voir qu'elle est prise
 const PILE_KEY = 'carnet:scanpile'; // pile de la rafale, gardée sur l'appareil (aller voir une fiche, app fermée par le téléphone…)
@@ -159,6 +160,7 @@ export async function render(root, { catalog, snapshot, store, param }) {
     <div class="modes" id="modes">${chips('mode', MODE_CHIPS, prefs.mode)}</div>
     <div class="scan-frame" id="frame">
       <video id="video" playsinline muted></video>
+      <canvas class="scan-still" id="still" aria-hidden="true" hidden></canvas>
       <div class="scan-guide" aria-hidden="true"><i></i><i></i><i></i><i></i><div class="scan-zone"></div></div>
       <svg class="scan-outline" id="outline" aria-hidden="true" preserveAspectRatio="none" hidden><polygon></polygon></svg>
       <div class="scan-pill" id="pill" aria-live="polite">Démarrage de la caméra…</div>
@@ -174,6 +176,7 @@ export async function render(root, { catalog, snapshot, store, param }) {
 
   const frame = root.querySelector('#frame');
   const video = root.querySelector('#video');
+  const still = root.querySelector('#still'); // image figée d'une carte reconnue, par-dessus la caméra qui continue de filmer
   const pill = root.querySelector('#pill');
   const toast = root.querySelector('#toast');
   const torch = root.querySelector('#torch');
@@ -222,10 +225,12 @@ export async function render(root, { catalog, snapshot, store, param }) {
   }
   let round = 0; // change à chaque reprise : une analyse commencée avant (carte précédente) est ignorée
   let same = null; // carte unitaire affichée à l'instant : { ids, hash, id, at (dernière fois qu'elle a été vue) }
-  let fresh = false; // une image est arrivée de la caméra depuis la dernière reprise
-  let freshSince = 0;
+  let roundAt = 0;
+  let frameAt = 0; // dernière image arrivée de la caméra
+  let watchFrom = 0; // surveillance de la caméra : début de l'attente (ouverture, essai raté, retour sur l'écran)
   let freshWait = FRESH_MS;
-  let opening = false; // ouverture de la caméra en cours
+  let opening = null; // ouverture de la caméra en cours (un objet par essai)
+  let refused = false; // accès à la caméra refusé : pas de nouvel essai sans un geste
   let useBitmaps = typeof createImageBitmap === 'function'; // capture par ImageBitmap (repli sur un canvas si elle échoue)
   let analyzer = null; // reconnaissance par l'image, dans un worker si possible (voir analyzer.js)
   let corners = null; // coins de la carte sur la dernière image (dans son sens, en fractions de l'aperçu), si le contour l'a trouvée
@@ -265,74 +270,95 @@ export async function render(root, { catalog, snapshot, store, param }) {
     alive = false;
     clearTimeout(timer);
     clearTimeout(imageTimer);
+    clearInterval(watchTimer);
+    document.removeEventListener('visibilitychange', onVisible);
     if (analyzer) releaseAnalyzer(analyzer);
     stream?.getTracks().forEach((t) => t.stop());
     stream = null;
   }
   window.addEventListener('hashchange', stop, { once: true });
 
-  /** Attend une image nouvelle : sur Android, une caméra coupée laisse la dernière image, qui serait reconnue sans fin. */
-  function awaitFrame() {
-    round += 1;
-    const mine = round;
-    freshSince = performance.now();
-    fresh = !video.requestVideoFrameCallback;
-    if (!fresh) video.requestVideoFrameCallback(() => { if (mine === round) { fresh = true; freshWait = FRESH_MS; } });
+  // La caméra n'est jamais mise en pause : la carte reconnue est une copie de l'image, posée par-dessus. Sur un téléphone, une
+  // caméra peut se couper ou ne plus envoyer d'image sans prévenir : elle est surveillée, et rouverte.
+  function freezeImage() {
+    if (!stream || video.readyState < 2) return;
+    frameCanvas(video, null, null, CARD_RATIO, still);
+    still.hidden = false;
   }
 
-  /** La caméra repart sur une image nouvelle ; rouverte si le téléphone l'a coupée (application en arrière-plan, autre application). */
+  /** Reprise après une carte : seules les images arrivées à partir de maintenant comptent. */
   function playCamera() {
-    if (!stream) { if (looping) reopenCamera(); return; }
-    awaitFrame();
-    if (stream.getVideoTracks()[0]?.readyState === 'ended') reopenCamera(); else video.play().catch(() => {});
+    round += 1;
+    roundAt = performance.now();
+    still.hidden = true;
+    if (stream) video.play().catch(() => {}); else if (looping && !opening) reopenCamera();
   }
+
+  function onFrame() {
+    if (!stream) return; // dernière image de la caméra qu'on vient de fermer
+    frameAt = performance.now();
+    if (watchFrom) { watchFrom = 0; freshWait = FRESH_MS; if (!paused && !lastNumber) pill.textContent = 'Recherche d’une carte…'; }
+  }
+  const followFrames = () => { onFrame(); if (alive) video.requestVideoFrameCallback(followFrames); };
+  if (video.requestVideoFrameCallback) video.requestVideoFrameCallback(followFrames);
+
+  let shownTime = 0;
+  function watchCamera() {
+    if (!looping || document.hidden) return;
+    if (!video.requestVideoFrameCallback && video.currentTime !== shownTime) { shownTime = video.currentTime; onFrame(); }
+    const now = performance.now();
+    if (opening) { if (now - opening.at > OPEN_MS) reopenCamera(); return; }
+    if (refused) return;
+    if (now - Math.max(frameAt, watchFrom) > freshWait) {
+      freshWait = Math.min(FRESH_SLOWEST_MS, freshWait * 2);
+      reopenCamera();
+    }
+  }
+  const watchTimer = setInterval(watchCamera, 500);
 
   function reopenCamera() {
-    if (!alive || opening) return;
+    if (!alive) return;
     stream?.getTracks().forEach((t) => t.stop());
     stream = null;
-    pill.textContent = 'Reprise de la caméra…';
+    round += 1; // l'analyse en cours porte sur l'ancienne caméra
+    if (!paused) pill.textContent = 'Reprise de la caméra…';
     startCamera();
   }
 
-  /** Vrai quand l'image de l'aperçu peut être analysée ; rouvre la caméra si rien n'arrive. */
-  function cameraReady() {
-    if (paused || document.hidden || !stream || opening) return false;
-    if (!fresh && performance.now() - freshSince > freshWait) {
-      freshWait = Math.min(FRESH_SLOWEST_MS, freshWait * 2);
-      reopenCamera();
-      return false;
-    }
-    return fresh && video.readyState >= 2;
-  }
+  /** Vrai quand l'image de l'aperçu peut être analysée. */
+  const cameraReady = () => !paused && !document.hidden && !!stream && frameAt > roundAt && !watchFrom && video.readyState >= 2;
 
-  // Retour sur l'écran : la caméra a pu être coupée entre-temps. Carte affichée : elle est relancée par « Scanner une autre carte ».
+  // Retour sur l'écran : la caméra a pu être coupée entre-temps.
   function onVisible() {
-    if (!alive) return document.removeEventListener('visibilitychange', onVisible);
-    if (!document.hidden && !paused) playCamera();
+    if (document.hidden || !looping || opening) return;
+    watchFrom = performance.now();
+    if (stream?.getVideoTracks()[0]?.readyState === 'live') video.play().catch(() => {}); else reopenCamera();
   }
   document.addEventListener('visibilitychange', onVisible);
 
   let looping = false;
   async function startCamera() {
-    if (opening) return;
-    opening = true;
-    try { await openCamera(); } finally { opening = false; }
+    const mine = opening = { at: performance.now() };
+    try { await openCamera(mine); } finally { if (opening === mine) opening = null; }
   }
-  async function openCamera() {
+  async function openCamera(mine) {
     if (!navigator.mediaDevices?.getUserMedia) {
       pill.textContent = 'Caméra indisponible : utilisez « Choisir une photo »';
       return;
     }
     try {
-      stream = await navigator.mediaDevices.getUserMedia({
+      const got = await navigator.mediaDevices.getUserMedia({
         video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false,
       });
-      if (!alive) { stream.getTracks().forEach((t) => t.stop()); return; }
+      if (!alive || opening !== mine) { got.getTracks().forEach((t) => t.stop()); return; }
+      stream = got;
+      refused = false;
       const track = stream.getVideoTracks()[0];
-      track.addEventListener('ended', () => { if (stream?.getVideoTracks()[0] === track && !paused && !document.hidden) reopenCamera(); });
+      track.addEventListener('ended', () => { if (stream?.getVideoTracks()[0] === track && !document.hidden) reopenCamera(); });
       video.srcObject = stream;
-      if (!paused) { awaitFrame(); await video.play().catch((err) => { if (err.name !== 'AbortError') throw err; }); }
+      round += 1;
+      watchFrom = roundAt = performance.now();
+      video.play().catch(() => {}); // pas attendu : il peut ne jamais répondre ; la surveillance rouvre la caméra si rien n'arrive
       // Mise au point continue quand l'appareil la propose : une carte approchée de près reste nette (image floue :
       // empreinte trop éloignée pour être reconnue).
       if (track.getCapabilities?.().focusMode?.includes('continuous')) track.applyConstraints({ advanced: [{ focusMode: 'continuous' }] }).catch(() => {});
@@ -368,13 +394,16 @@ export async function render(root, { catalog, snapshot, store, param }) {
           } catch { torch.hidden = true; }
         };
       }
-      if (!paused) pill.textContent = 'Recherche d’une carte…';
       if (looping) return;
       looping = true;
       loop();
       imageLoop();
-    } catch {
-      pill.textContent = 'Caméra refusée : autorisez-la pour ce site, ou choisissez une photo';
+    } catch (err) {
+      if (!alive || opening !== mine) return;
+      console.warn('Caméra :', err);
+      refused = !looping || err.name === 'NotAllowedError';
+      watchFrom = performance.now();
+      if (!paused) pill.textContent = refused ? 'Caméra refusée : autorisez-la pour ce site, ou choisissez une photo' : 'Caméra occupée : nouvel essai…';
     }
   }
 
@@ -534,12 +563,12 @@ export async function render(root, { catalog, snapshot, store, param }) {
    * Après une reconnaissance par l'image : lecture du numéro sur l'image figée, qui confirme la carte ou la corrige
    * (réédition à l'illustration identique). La carte s'affiche tout de suite ; la vérification suit (1 à 2 s).
    */
-  async function confirmNumber(source = video) {
+  async function confirmNumber(source = still) {
     const shown = current;
     if (!shown) return; // rafale : le numéro est lu par burstCheck
     shown.check = 'checking';
     drawResult();
-    const result = await read(source, source === video ? { rect: GUIDE, pose, corners } : {}).catch(() => null);
+    const result = await read(source, source === still ? { rect: GUIDE, pose, corners } : {}).catch(() => null);
     if (current !== shown || shown.picked) return; // autre carte entre-temps, ou choix fait à la main
     const ids = [shown.card, ...shown.others].map((c) => c.id);
     const readCards = result?.candidates ?? [];
@@ -569,7 +598,7 @@ export async function render(root, { catalog, snapshot, store, param }) {
     if (!fromPhoto && stillThere(cards[0].id)) return;
     navigator.vibrate?.(60);
     paused = true;
-    video.pause();
+    freezeImage();
     frame.classList.add('hit');
     toast.hidden = true;
     const [card, ...others] = cards;
@@ -622,7 +651,7 @@ export async function render(root, { catalog, snapshot, store, param }) {
     const [card, ...others] = cards;
     if (lastTaken?.includes(card.id)) return;
     paused = true;
-    video.pause();
+    freezeImage();
     frame.classList.add('hit');
     navigator.vibrate?.(60);
     const entry = pushToPile(pile, { id: card.id, others: others.slice(0, alternatives).map((c) => c.id), check });
@@ -782,7 +811,7 @@ export async function render(root, { catalog, snapshot, store, param }) {
   }
 
   // Image figée sur une carte : la toucher relance la recherche, comme « Scanner une autre carte ».
-  frame.addEventListener('click', (event) => { if (event.target.closest('button')) return; if (current && stream) resume(); else if (looping && !stream) reopenCamera(); });
+  frame.addEventListener('click', (event) => { if (event.target.closest('button')) return; if (current && stream) resume(); else if (looping && !stream && !opening) reopenCamera(); });
 
   resultBox.addEventListener('click', async (event) => {
     const button = event.target.closest('[data-act]');

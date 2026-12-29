@@ -450,8 +450,10 @@ async function scannerPage() {
     window.__ids = ids;
     window.__scene = 'black';
     window.__cameras = 0;
+    window.__busy = 0; // nombre d'ouvertures à refuser (caméra prise par une autre application)
     navigator.mediaDevices.getUserMedia = async () => {
       window.__cameras += 1;
+      if (window.__busy-- > 0) throw new DOMException('Could not start video source', 'NotReadableError');
       const canvas = Object.assign(document.createElement('canvas'), { width: 630, height: 880 });
       const ctx = canvas.getContext('2d');
       const stream = canvas.captureStream(30);
@@ -509,6 +511,25 @@ for (const [what, how] of [['coupée', '__cut'], ['figée', '__freeze']]) {
     await done();
   });
 }
+
+await check('scan unitaire : caméra figée pendant la recherche, sans aucun geste', async () => {
+  const { tab, scene, shown, done } = await scannerPage();
+  await tab.evaluate(() => { window.__freeze(); window.__busy = 1; });
+  await tab.locator('#pill', { hasText: 'Caméra occupée' }).waitFor({ timeout: 6000 });
+  await scene('red'); await shown(0, 12000);
+  await done();
+});
+
+await check('scan unitaire : la caméra filme toujours pendant qu’une carte est affichée', async () => {
+  const { tab, scene, shown, again, done } = await scannerPage();
+  await scene('red'); await shown(0);
+  expect(await tab.locator('#still').isVisible(), 'image de la carte non figée');
+  expect(!await tab.evaluate(() => document.querySelector('#video').paused), 'caméra en pause');
+  await tab.waitForTimeout(3500);
+  await scene('blue'); await again(); await shown(1, 1500);
+  expect(await tab.evaluate(() => window.__cameras) === 1, 'caméra rouverte sans raison');
+  await done();
+});
 
 await check('scan unitaire : photo choisie alors qu’une carte est affichée', async () => {
   const { tab, scene, shown, done } = await scannerPage();
