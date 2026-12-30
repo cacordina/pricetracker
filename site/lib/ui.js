@@ -15,11 +15,34 @@ export function cardImg(card, sets, quality = 'low') {
 }
 
 /**
+ * Grande image de la fiche, demandée en premier. En attendant qu'elle arrive, la vignette, le plus souvent déjà chargée par la
+ * liste d'où l'on vient, est affichée à sa place (fond de l'image).
+ */
+export function cardHeroImg(card, sets) {
+  const [thumb] = imageUrls(card, sets, 'low');
+  const html = cardImg(card, sets, 'high');
+  if (!thumb) return html;
+  return html.replace('loading="lazy"', `fetchpriority="high" style="${esc(`background-image:url(${JSON.stringify(thumb)})`)}"`);
+}
+
+/** Charge d'avance les images de cartes qui vont sans doute être ouvertes (voisines de la fiche). */
+export function preloadCards(cards, sets) {
+  for (const quality of ['low', 'high']) for (const card of cards) {
+    const [url] = imageUrls(card, sets, quality);
+    if (!url) continue;
+    const img = new Image();
+    img.referrerPolicy = 'no-referrer';
+    img.fetchPriority = 'low';
+    img.src = url;
+  }
+}
+
+/**
  * Image d'une extension : son produit scellé (display, booster) ; à défaut, ou si elle ne charge pas,
  * la carte donnée (en général la plus chère de l'extension).
  */
-export function setImg(set, card, sets, quality = 'low') {
-  const urls = [setImageUrl(set, quality), ...(card ? imageUrls(card, sets, quality) : [])].filter(Boolean);
+export function setImg(set, card, sets) {
+  const urls = [setImageUrl(set), ...(card ? imageUrls(card, sets) : [])].filter(Boolean);
   const label = esc(set?.en ?? set?.name ?? '');
   if (!urls.length) return `<div class="noimg setimg" role="img" aria-label="${label}"></div>`; // le nom est déjà écrit à côté
   return `<img class="setimg" src="${esc(urls[0])}" alt="${label}" loading="lazy" referrerpolicy="no-referrer" data-next="${esc(urls.slice(1).join(' '))}" onerror="imgFallback(this)">`;

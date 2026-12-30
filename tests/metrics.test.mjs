@@ -255,7 +255,7 @@ test('sliceRange : garde les N derniers jours calendaires', () => {
 test('image : TCGdex d’abord, sinon image de secours TCGplayer', () => {
   const sets = { A: { img: 'https://assets.tcgdex.net/ja/SV/A' }, B: { img: null } };
   assert.deepEqual(m.imageUrls({ s: 'A', n: '001', g: 55 }, sets), ['https://assets.tcgdex.net/ja/SV/A/001/low.webp', 'https://tcgplayer-cdn.tcgplayer.com/product/55_200w.jpg']);
-  assert.deepEqual(m.imageUrls({ s: 'B', n: '001', g: 55 }, sets, 'high'), ['https://tcgplayer-cdn.tcgplayer.com/product/55_in_1000x1000.jpg']);
+  assert.deepEqual(m.imageUrls({ s: 'B', n: '001', g: 55 }, sets, 'high'), ['https://tcgplayer-cdn.tcgplayer.com/product/55_400w.jpg']);
   assert.deepEqual(m.imageUrls({ s: 'B', n: '001' }, sets), []);
   assert.equal(m.imageUrl({ s: 'B', n: '001', g: 55 }, sets), 'https://tcgplayer-cdn.tcgplayer.com/product/55_200w.jpg');
 });

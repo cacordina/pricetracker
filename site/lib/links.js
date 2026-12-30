@@ -1,20 +1,23 @@
 // Adresses : images des cartes et des extensions, fiches Cardmarket, recherches eBay et Vinted.
 import { englishName } from './model.js';
 
-/** Adresses d'image possibles, par ordre de préférence : TCGdex, puis l'image de secours TCGplayer. */
+/**
+ * Adresses d'image possibles, par ordre de préférence : TCGdex, puis l'image de secours TCGplayer. `low` : vignette (15 à 20 Ko),
+ * que le service worker garde (sw.js, isThumb) ; `high` : fiche, au plus 210 px de large (TCGplayer 400 px : 44 Ko, contre 116 en 1000).
+ */
 export function imageUrls(card, sets, quality = 'low') {
   const urls = [];
   const base = sets?.[card.s]?.img;
   if (base) urls.push(`${base}/${card.n}/${quality}.webp`);
-  if (card.g) urls.push(`https://tcgplayer-cdn.tcgplayer.com/product/${card.g}_${quality === 'high' ? 'in_1000x1000' : '200w'}.jpg`);
+  if (card.g) urls.push(`https://tcgplayer-cdn.tcgplayer.com/product/${card.g}_${quality === 'high' ? '400w' : '200w'}.jpg`);
   return urls;
 }
 
 export const imageUrl = (card, sets, quality = 'low') => imageUrls(card, sets, quality)[0] ?? null;
 
 /** Image d'une extension : photo TCGplayer de son produit scellé (display, booster…), ou null. */
-export function setImageUrl(set, quality = 'low') {
-  return set?.box ? `https://tcgplayer-cdn.tcgplayer.com/product/${set.box}_${quality === 'high' ? 'in_1000x1000' : '200w'}.jpg` : null;
+export function setImageUrl(set) {
+  return set?.box ? `https://tcgplayer-cdn.tcgplayer.com/product/${set.box}_200w.jpg` : null;
 }
 
 /** Fiche Cardmarket d'une carte ; `filters` ajoute des filtres d'offres (ex. { language: 7, sellerCountry: 12 }). */

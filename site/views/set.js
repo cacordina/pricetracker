@@ -65,7 +65,7 @@ export async function render(root, { catalog, snapshot, store, param }) {
     const count = ({ ids }) => (connected ? `${ids.filter((id) => mine.owned.has(id)).length}/${ids.length}` : ids.length);
     patchHtml(root, `
       <div class="set-head">
-        <span data-keep="${esc(setId)}">${setImg(set, info.top, catalog.sets, 'high')}</span>
+        <span data-keep="${esc(setId)}">${setImg(set, info.top, catalog.sets)}</span>
         <div class="txt">
           <h1>${esc(setId)}</h1>
           ${setPicker(catalog, setId)}

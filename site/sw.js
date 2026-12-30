@@ -6,7 +6,9 @@
 // - Catalogue (data/catalog.json, change une fois par semaine) : la copie gardée tout de suite, mise à jour en arrière-plan
 //   pour l'ouverture suivante ; le réseau seulement s'il n'y a pas encore de copie.
 // - Modèle du scanner (data/cardcorpus/…?v=…, 25 Mo) : laissé au scanner, qui garde sa propre copie (lib/deep.js).
-// - Tout le reste (Supabase, images des cartes, polices, Tesseract) passe sans être touché.
+// - Vignettes des cartes (TCGdex, TCGplayer) : la copie gardée tout de suite, aussi hors connexion ; redemandée en arrière-plan
+//   après une semaine (une image provisoire finit par être remplacée). Les plus anciennes partent au-delà de THUMBS_MAX.
+// - Tout le reste (Supabase, grandes images des cartes, polices, Tesseract) passe sans être touché.
 // - Notifications : alertes de prix cible envoyées par la tâche quotidienne (scripts/notify.mjs).
 const VERSION = 'dev';
 const PRECACHE = [];
@@ -16,6 +18,12 @@ const DATA = 'data';
 const DATA_TIMEOUT_MS = 6000;
 const CATALOG = 'data/catalog.json';
 
+const THUMBS = 'thumbs';
+const THUMBS_MAX = 1500; // environ 25 Mo
+const THUMB_FRESH_MS = 7 * 86400000;
+
+const isThumb = (url) => (url.hostname === 'assets.tcgdex.net' && url.pathname.endsWith('/low.webp'))
+  || (url.hostname === 'tcgplayer-cdn.tcgplayer.com' && url.pathname.endsWith('_200w.jpg'));
 const isModelFile = (url) => url.pathname.includes('/data/cardcorpus/') && url.searchParams.has('v');
 
 self.addEventListener('install', (event) => {
@@ -50,6 +58,7 @@ self.addEventListener('fetch', (event) => {
   const { request } = event;
   if (request.method !== 'GET') return;
   const url = new URL(request.url);
+  if (isThumb(url)) { event.respondWith(thumb(event, request)); return; }
   if (url.origin !== location.origin || isModelFile(url)) return;
   const path = url.pathname.slice(new URL(self.registration.scope).pathname.length);
   if (path === CATALOG) event.respondWith(cacheThenRefresh(event, request, DATA));
@@ -72,6 +81,32 @@ async function cacheThenRefresh(event, request, cacheName) {
   if (!hit) return networkFirst(request, cacheName, 0);
   event.waitUntil(fetch(request).then((response) => (response.ok ? cache.put(request, response) : null)).catch(() => {}));
   return hit;
+}
+
+/** Vignette : la copie gardée, sinon le réseau. Un stockage refusé ou plein n'empêche jamais l'image de s'afficher. */
+async function thumb(event, request) {
+  const cache = await caches.open(THUMBS).catch(() => null);
+  const hit = await cache?.match(request.url).catch(() => null);
+  if (!hit) return fetchThumb(event, request, cache);
+  if (Date.now() - Number(hit.headers.get('x-kept')) > THUMB_FRESH_MS) event.waitUntil(fetchThumb(event, request, cache, 'no-cache').catch(() => {}));
+  return hit;
+}
+
+async function fetchThumb(event, request, cache, mode = 'default') {
+  // En CORS : une réponse opaque compterait pour plusieurs Mo dans l'espace accordé au site, et cacherait les erreurs 404.
+  const response = await fetch(request.url, { mode: 'cors', credentials: 'omit', referrerPolicy: 'no-referrer', cache: mode }).catch(() => null);
+  if (!response) return fetch(request);
+  if (response.ok && cache) event.waitUntil(keepThumb(cache, request.url, response.clone()).catch(() => {}));
+  return response;
+}
+
+let thumbsKept = 0;
+async function keepThumb(cache, url, response) {
+  const headers = { 'content-type': response.headers.get('content-type') ?? '', 'x-kept': String(Date.now()) };
+  await cache.put(url, new Response(await response.blob(), { headers }));
+  if (thumbsKept++ % 50) return; // le ménage lit toute la liste : une fois sur 50
+  const keys = await cache.keys(); // de la plus ancienne à la plus récente
+  await Promise.all(keys.slice(0, Math.max(0, keys.length - THUMBS_MAX)).map((key) => cache.delete(key)));
 }
 
 /** Réseau d'abord ; la dernière copie si le réseau échoue ou tarde (au-delà de `timeout` ms, 0 = attendre). */

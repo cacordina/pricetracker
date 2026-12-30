@@ -230,7 +230,7 @@ select.chip option { color: var(--text); background: var(--panel); }
 .card-head { display: flex; gap: 16px; }
 .card-head img, .card-head .noimg { width: 44%; max-width: 210px; aspect-ratio: 63 / 88; border-radius: 4.5% / 3.2%; object-fit: cover; background: var(--panel); flex: none; box-shadow: 0 10px 26px var(--shadow-lg); }
 /* Fiche : l'image entière, à ses vraies proportions une fois chargée (format carte en attendant). */
-.card-head img { aspect-ratio: auto 63 / 88; height: auto; object-fit: contain; align-self: flex-start; }
+.card-head img { aspect-ratio: auto 63 / 88; height: auto; object-fit: contain; align-self: flex-start; background-size: contain; background-position: center; background-repeat: no-repeat; }
 .card-head .info { min-width: 0; }
 .card-head h1 { font-size: 21px; }
 .kv { display: grid; grid-template-columns: auto 1fr; gap: 3px 12px; font: 600 15px/1.35 var(--num); margin-top: 10px; }

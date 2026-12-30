@@ -114,7 +114,7 @@ Onglet **Explorer** de la barre du bas : deux onglets en haut, Marché et Extens
 
 Le site s'installe comme une application : sur iPhone, Safari → Partager → *Sur l'écran d'accueil* ; sur Android, Chrome propose *Installer l'application*. Il s'ouvre alors en plein écran, avec son icône.
 
-- **Hors connexion**, il s'ouvre avec les derniers prix reçus (un bandeau donne leur date). La collection et les envies affichées sont la dernière copie reçue, gardée sur l'appareil et effacée à la déconnexion ; on ne peut pas les modifier sans réseau. Les images des cartes, les polices et le scanner ont besoin du réseau.
+- **Hors connexion**, il s'ouvre avec les derniers prix reçus (un bandeau donne leur date). La collection et les envies affichées sont la dernière copie reçue, gardée sur l'appareil et effacée à la déconnexion ; on ne peut pas les modifier sans réseau. Les vignettes des cartes déjà vues restent visibles (les 1 500 dernières gardées, environ 25 Mo) ; les grandes images, les autres vignettes et le scanner ont besoin du réseau.
 - **Le service worker** (`site/sw.js`) garde une copie complète du code du site. À la publication, `scripts/build-sw.mjs` y inscrit la liste des fichiers et une version calculée sur le code : une publication qui ne change que les données ne réinstalle rien. Quand le code change, la nouvelle version s'installe en arrière-plan et le site se recharge au changement d'écran suivant.
 - Les données passent toujours par le réseau d'abord ; la copie gardée ne sert que si le réseau manque ou ne répond pas en 6 secondes.
 
