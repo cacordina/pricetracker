@@ -5,6 +5,7 @@ import { loadUsSnapshot } from '../lib/data.js';
 import { cardRow, chips, onChip, loadPrefs, savePrefs, esc, exploreTabs, mineSoon, OWN_CHIPS, ownFilter, MAX_CHIPS, maxCents } from '../lib/ui.js';
 import { frDate } from '../lib/chart.js';
 import { filterPanel, trackPanel } from '../lib/cardgrid.js';
+import { actionButtons, wireActions } from '../lib/actions.js';
 
 const DEFAULTS = { rarities: ['AR', 'SAR'], tab: 'up', window: 7, minEuros: 10, maxEuros: 0, own: 'all', dealPct: 15, usPct: 20, deal: 'low30' };
 // Bonnes affaires : au plus bas sur l'historique du site (le plus fiable), ou moyenne 7 j sous la moyenne 30 j.
@@ -69,11 +70,12 @@ export async function render(root, { catalog, snapshot, store }) {
       ${lowWaiting ? `<div class="banner">Ce critère demande ${lowDays} jours d’historique${readyOn ? ` : disponible vers le ${esc(frDate(readyOn))}` : ''}. En attendant, choisissez « Sous la moyenne 30 j » dans les filtres.</div>` : ''}
       ${approx ? `<div class="banner">Les variations sur ${prefs.window} jours apparaîtront après ${prefs.window} jours de relevés de la moyenne des ventes 7 j (prix suivi par le site depuis le changement). En attendant, voyez les bonnes affaires.</div>` : ''}
       ${list.length
-        ? list.map(({ card, trend, change, usEur }) => cardRow(card, catalog.sets, { trend, change, mine, ...(usEur !== undefined ? { sub: `TCGplayer ≈ ${formatEuro(usEur)}` } : {}) })).join('')
+        ? list.map(({ card, trend, change, usEur }) => cardRow(card, catalog.sets, { trend, change, acts: actionButtons(card, mine), ...(usEur !== undefined ? { sub: `TCGplayer ≈ ${formatEuro(usEur)}` } : {}) })).join('')
         : `<p class="state">${empty}</p>`}
       ${list.length === 100 ? '<p class="muted" style="text-align:center;margin-top:12px">100 premières cartes affichées.</p>' : ''}`;
   }
 
+  wireActions(root, { mine: () => mine, store, cardOf: (id) => catalog.byId.get(id) });
   onChip(root, (group, value) => {
     if (group === 'rarity') {
       if (value === 'all') prefs.rarities = null;

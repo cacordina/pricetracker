@@ -9,17 +9,16 @@ import { renderMine } from './holding.js';
 const LONG_PRESS_MS = 450;
 const MOVE_TOLERANCE = 10; // px : au-delà, c'est un défilement, pas un appui long
 
-/** Identifiant de la carte touchée (lien vers une fiche ou vignette du mode ajout), sinon null. */
+/** Identifiant de la carte touchée (lien vers une fiche), sinon null. */
 export function cardIdOf(element) {
-  const target = element?.closest?.('a[href^="#/carte/"], .tile.pick[data-id]');
+  const target = element?.closest?.('a[href^="#/carte/"]');
   if (!target || target.closest('dialog')) return null;
-  const id = Number(target.dataset.id ?? target.getAttribute('href').slice('#/carte/'.length));
+  const id = Number(target.getAttribute('href').slice('#/carte/'.length));
   return Number.isInteger(id) && id > 0 ? { target, id } : null;
 }
 
 /**
- * Appui long sur une carte dans `container` → `onPress(id)`. Le toucher qui suit l'appui long n'ouvre pas la fiche
- * (ni n'ajoute un exemplaire en mode ajout).
+ * Appui long sur une carte dans `container` → `onPress(id)`. Le toucher qui suit l'appui long n'ouvre pas la fiche.
  */
 export function wireLongPress(container, onPress) {
   let timer = null;
@@ -36,7 +35,7 @@ export function wireLongPress(container, onPress) {
     fired = false;
     if (event.pointerType === 'mouse' && event.button !== 0) return;
     const hit = cardIdOf(event.target);
-    if (!hit || event.target.closest('button, input, select')) return; // − et + gardent leur rôle
+    if (!hit || event.target.closest('button, input, select')) return; // les boutons gardent leur rôle
     start = { x: event.clientX, y: event.clientY };
     cancel();
     timer = setTimeout(() => { timer = null; fire(hit.id); }, LONG_PRESS_MS);

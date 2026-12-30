@@ -1,9 +1,10 @@
 // Pile de la rafale, commune au scanner du site (scan.js) et à celui de l'application (natif.js) : cartes prises l'une après l'autre,
 // corrigées, comptées, puis ajoutées d'un coup à la collection. Gardée sur l'appareil (aller voir une fiche, app fermée par le téléphone…).
-import { pushToPile, pileTotal, savePileTo } from '../lib/scan.js';
+import { pushToPile, pileTotal, savePileTo, ownedNow } from '../lib/scan.js';
 import { displayName } from '../lib/model.js';
 import { formatEuro } from '../lib/format.js';
 import { cardImg, esc } from '../lib/ui.js';
+import { toast } from '../lib/toast.js';
 
 const PILE_KEY = 'carnet:scanpile';
 const ALTERNATIVES = 2; // autres possibilités gardées pour chaque carte
@@ -19,9 +20,9 @@ function load(catalog) {
 
 /**
  * `box` : où l'afficher ; `price(card)` ; `owned()` : Map des quantités possédées ; `connected()` ; `active()` : la pile est-elle à l'écran ?
- * `onClear` : pile vidée, ou enregistrée en entier.
+ * `onClear` : pile vidée, ou enregistrée en entier ; `onChange` : pile redessinée.
  */
-export function createPile({ box, catalog, price, store, owned, connected, active, onClear = () => {} }) {
+export function createPile({ box, catalog, price, store, owned, connected, active, onClear = () => {}, onChange = () => {} }) {
   const pile = load(catalog); // [{ id, qty, others: [id], check }], la dernière carte prise en tête
   let saving = false; // en cours d'enregistrement
   let openEntry = null; // entrée dont on affiche les autres possibilités
@@ -35,7 +36,8 @@ export function createPile({ box, catalog, price, store, owned, connected, activ
     pile.splice(pile.indexOf(entry), 1);
   }
 
-  function draw(message = '') {
+  function draw(message = '') { drawBox(message); onChange(); }
+  function drawBox(message) {
     const total = pileTotal(pile, (id) => price(catalog.byId.get(id)));
     const hint = '<div class="muted" style="text-align:center">Présentez les cartes l’une après l’autre dans le cadre : chacune rejoint la pile, sans rien toucher. Deux fois la même carte de suite : touchez + dans la pile.</div>';
     if (!pile.length) {
@@ -71,12 +73,46 @@ export function createPile({ box, catalog, price, store, owned, connected, activ
       ${hint}`;
   }
 
-  /** Ajoute toute la pile à la collection ; en cas d'échec, ce qui n'est pas enregistré reste dans la pile. */
-  async function addAll() {
-    if (saving) return;
+  /** Remet des cartes dans la pile, en bas ; celles déjà reprises entre-temps s'y ajoutent. */
+  function putBack(entries) {
+    for (const entry of entries) {
+      const twin = pile.find((e) => e.id === entry.id);
+      if (twin) twin.qty += entry.qty; else pile.push({ ...entry });
+    }
+    save();
+    if (active()) draw();
+  }
+
+  /** Défait un ajout à la collection : les exemplaires ajoutés en sortent et reviennent dans la pile. */
+  async function takeOut(entries) {
+    const back = [];
+    try {
+      const now = await ownedNow(store);
+      for (const entry of entries) {
+        const next = Math.max(0, (now.get(entry.id) ?? 0) - entry.qty);
+        await store.setHolding(entry.id, next);
+        owned().set(entry.id, next);
+        back.push(entry);
+      }
+    } catch (error) { toast(`Non annulé : ${error.message}`, { error: true }); }
+    putBack(back);
+  }
+
+  /** Ajoute à la collection toute la pile, ou une seule carte (`only`) ; en cas d'échec, ce qui n'est pas enregistré reste dans la pile. */
+  let queue = Promise.resolve(); // un ajout à la fois : deux cartes touchées à la suite comptent toutes les deux
+  function add(only = null) {
+    if (saving && !only) return;
+    queue = queue.then(() => addNow(only));
+  }
+  async function addNow(only) {
+    if (only && !pile.includes(only)) return;
     saving = true;
+    const before = pile.map((e) => ({ ...e }));
+    const batch = only ? [only] : pile;
+    if (only) pile.splice(pile.indexOf(only), 1); // sortie avant l'envoi, comme savePileTo : reprise pendant ce temps, elle forme une nouvelle entrée
     draw();
-    const { saved, error } = await savePileTo(pile, store, (id, qty) => { owned().set(id, qty); save(); });
+    const { saved, error } = await savePileTo(batch, store, (id, qty) => { owned().set(id, qty); save(); });
+    if (only) putBack(batch);
     saving = false;
     save();
     if (!pile.length) onClear();
@@ -86,11 +122,17 @@ export function createPile({ box, catalog, price, store, owned, connected, activ
       return;
     }
     const done = pileTotal(saved, (id) => price(catalog.byId.get(id)));
-    draw(`✓ ${done.count} carte${done.count > 1 ? 's' : ''} ajoutée${done.count > 1 ? 's' : ''} à votre collection (${formatEuro(done.cents)}).`);
+    const entries = saved.map(({ id, qty }) => ({ ...before.find((e) => e.id === id), id, qty }));
+    draw();
+    toast(only ? `✓ ${displayName(catalog.byId.get(only.id))} ajoutée à votre collection`
+      : `✓ ${done.count} carte${done.count > 1 ? 's' : ''} ajoutée${done.count > 1 ? 's' : ''} à votre collection (${formatEuro(done.cents)})`, { undo: () => takeOut(entries) });
   }
 
   return {
     draw,
+    entries: () => pile,
+    total: () => pileTotal(pile, (id) => price(catalog.byId.get(id))),
+    saving: () => saving,
     /** Une carte prise : son entrée dans la pile. */
     take(card, others, check) {
       const entry = pushToPile(pile, { id: card.id, others: others.slice(0, ALTERNATIVES).map((c) => c.id), check });
@@ -116,8 +158,17 @@ export function createPile({ box, catalog, price, store, owned, connected, activ
     /** Un bouton de la pile a été touché (`data` : son dataset) ; faux si ce n'en est pas un. */
     act(data) {
       const { act } = data, entry = pile.find((e) => e.id === Number(data.of)); // par carte : la pile a pu avancer pendant l'appui
-      if (act === 'addall') { addAll(); return true; }
-      if (act === 'clear') { pile.length = 0; onClear(); } else if (!entry || !['more', 'less', 'alts', 'swap'].includes(act)) return false;
+      if (act === 'addall') { add(); return true; }
+      if (act === 'clear') {
+        const gone = pile.splice(0), { count } = pileTotal(gone, () => null);
+        onClear();
+        toast(`Pile vidée (${count} carte${count > 1 ? 's' : ''})`, { undo: () => putBack(gone) });
+      } else if (!entry || !['more', 'less', 'alts', 'swap', 'drop', 'addone'].includes(act)) return false;
+      if (act === 'addone') { add(entry); return true; }
+      if (act === 'drop') {
+        pile.splice(pile.indexOf(entry), 1);
+        toast(`${displayName(catalog.byId.get(entry.id))} retirée de la pile`, { undo: () => putBack([entry]) });
+      }
       if (act === 'more' || act === 'less') {
         entry.qty += act === 'more' ? 1 : -1;
         if (entry.qty <= 0) pile.splice(pile.indexOf(entry), 1);

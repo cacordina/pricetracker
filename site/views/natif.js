@@ -1,10 +1,13 @@
-// Scanner de l'application Android, avec sa caméra (ScanActivity, android/) : l'aperçu est dessiné par
-// l'application, au-dessus de cette page, qui lui demande les images, reconnaît la carte comme le scanner (scan.js) et
-// l'affiche. La caméra ne s'arrête jamais : la carte suivante remplace celle affichée, sans rien toucher.
+// Scanner de l'application Android, avec sa caméra (ScanActivity, android/) : l'aperçu remplit l'écran, dessiné par
+// l'application ; cette page, dans un panneau en bas, lui demande les images et reconnaît les cartes comme le scanner (scan.js).
+// La caméra ne s'arrête jamais : chaque carte montrée rejoint une bande, la dernière en tête, sans rien toucher. Le
+// récapitulatif, sur tout l'écran, sert à corriger, compter et ajouter les cartes à la collection.
 // Hors de l'application, la page ne reçoit rien.
 // Échanges, par un port que l'application n'envoie qu'à ce site :
 //   → { t: 'frame', n, w }   ← { t: 'frame', n, jpeg, refused } (base64 ; null : pas d'image ; `refused` : caméra non autorisée)
 //   → { t: 'hit', on }       cadre vert et vibration, ou cadre doré
+//   → { t: 'panel', h, full } hauteur de la page repliée (px CSS), et récapitulatif ouvert ou non (versions > 68)
+//   ← { t: 'back' }          retour touché : l'application a replié le panneau
 //   → { t: 'open', id }      ouvre la fiche dans l'application
 //   → { t: 'page', page }    ouvre une autre page du site dans l'application (scan/photo, live, connexion)
 //   → { t: 'settings' }      réglages de l'application
@@ -20,8 +23,9 @@ import { prepare } from '../lib/ocr.js';
 import { createScanClock, addScanTime, scanTimeLines, NATIVE } from '../lib/scan-times.js';
 import { DATA_URL } from '../config.js';
 import { displayName, priceOf } from '../lib/model.js';
-import { formatEuro, delay } from '../lib/format.js';
-import { cardImg, chips, esc, loadPrefs, onChip, savePrefs } from '../lib/ui.js';
+import { formatEuro } from '../lib/format.js';
+import { cardImg, esc } from '../lib/ui.js';
+import { patchHtml } from '../lib/patch.js';
 import { createPile } from './pile.js';
 import { readNumber } from './scan.js';
 
@@ -35,11 +39,13 @@ const DEEP_EVERY_MS = 2500, DEEP_SLOWEST_MS = 20000; // second recours : attente
 const DEEP_TRIES = [{}, { frame: true }, { frame: true, turn: 2 }]; // la carte du contour, puis le cadre à l'endroit et à l'envers
 const SCENE_BITS = 90, GLARE_HINT = 0.04; // voir scan.js
 const ALTERNATIVES = 2;
+const STRIP = 20; // cartes montrées dans la bande
 const READY_TITLE = 'carnet-scan-pret'; // l'application attend ce titre pour envoyer le port
 
 let port = null;
 let asked = null; // demande d'image en cours : { n, resolve }
 let count = 0;
+let folded = () => {}; // récapitulatif replié par l'application (retour)
 let stop = () => {}; // arrête l'écran précédent : il est redessiné quand la session change
 
 const connected = new Promise((resolve) => {
@@ -50,6 +56,7 @@ const connected = new Promise((resolve) => {
     port.onmessage = ({ data }) => {
       const message = JSON.parse(data);
       if (message.t === 'frame' && message.n === asked?.n) asked.resolve(message);
+      if (message.t === 'back') folded();
     };
     resolve();
   });
@@ -83,96 +90,96 @@ export async function render(root, { catalog, snapshot, store }) {
   document.body.classList.add('in-native');
   dark();
   window.addEventListener('theme-changed', dark);
-  const prefs = loadPrefs('scan', { mode: 'one' });
-  root.innerHTML = `<div class="native-say" id="say" aria-live="polite">Chargement…</div>
-    <div class="modes" id="modes">${chips('mode', [{ value: 'one', label: 'Une carte' }, { value: 'burst', label: 'En rafale' }], prefs.mode)}</div>
-    <div id="result"></div>
-    <p style="text-align:center"><a class="link" href="#/scan/photo">Choisir une photo ›</a> · <a class="link" href="#/live">Carte vue dans un live ›</a></p>
-    <details class="filters"><summary>Diagnostic</summary><div class="frow muted" style="font-size:13px">
-      <div id="times"></div><div id="now"></div><div id="spot"></div><canvas class="native-last" id="last"></canvas></div></details>`;
-  const say = (text) => { const el = root.querySelector('#say'); if (el.textContent !== text) el.textContent = text; };
-  const resultBox = root.querySelector('#result'), last = root.querySelector('#last'), details = root.querySelector('details');
+  root.innerHTML = `
+    <div class="native-low" id="low">
+      <div class="native-head">
+        <button type="button" class="native-open" id="open" aria-expanded="false"><span id="sum"></span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 15 6-6 6 6"/></svg></button>
+        <span id="all"></span></div>
+      <div class="native-say" id="say" aria-live="polite">Chargement…</div>
+      <div class="native-strip" id="strip"></div>
+    </div>
+    <div class="native-recap" id="recap" hidden>
+      <div class="toolbar"><h1>Récapitulatif</h1><button type="button" class="link native-close" id="close">Continuer à scanner</button></div>
+      <div id="result"></div>
+      <p style="text-align:center"><a class="link" href="#/scan/photo">Choisir une photo ›</a> · <a class="link" href="#/live">Carte vue dans un live ›</a></p>
+      <details class="filters"><summary>Diagnostic</summary><div class="frow muted" style="font-size:13px">
+        <div id="times"></div><div id="now"></div><div id="spot"></div><canvas class="native-last" id="last"></canvas></div></details>
+    </div>`;
+  const $ = (id) => root.querySelector(`#${id}`);
+  const say = (text) => { const el = $('say'); if (el.textContent !== text) el.textContent = text; };
+  const low = $('low'), recap = $('recap'), strip = $('strip'), last = $('last'), details = root.querySelector('details');
   stop();
   let alive = true, analyzer = null, spotter = null;
   stop = () => { alive = false; if (analyzer) releaseAnalyzer(analyzer); spotter?.close(); };
   window.addEventListener('hashchange', () => { stop(); document.body.classList.remove('in-native'); }, { once: true });
 
   let owned = new Map(), connectedUser = false;
-  ownedNow(store).then((now) => { owned = now; connectedUser = true; if (burst()) pile.draw(); else if (shown) draw(); }, () => {});
+  ownedNow(store).then((now) => { owned = now; connectedUser = true; pile.draw(); }, () => {});
   const nameOf = nameOfCard(catalog);
   const price = (card) => priceOf(snapshot.cards[card.id]);
   const cardsOf = (ids) => ids.map((id) => catalog.byId.get(id)).filter(Boolean);
 
-  const burst = () => prefs.mode === 'burst';
-  const pile = createPile({ box: resultBox, catalog, price, store, owned: () => owned, connected: () => connectedUser, active: () => alive && burst(), onClear: () => { lastTaken = null; } });
-  let lastTaken = null; // rafale : dernière carte prise et ses autres possibilités, à ne pas reprendre aussitôt (deuxième exemplaire : + dans la pile)
-  if (burst()) pile.draw();
-  onChip(root.querySelector('#modes'), (group, value) => {
-    if (value === prefs.mode) return;
-    prefs.mode = value;
-    savePrefs('scan', prefs);
-    for (const chip of root.querySelectorAll('#modes .chip')) {
-      chip.classList.toggle('on', chip.dataset.value === value);
-      chip.setAttribute('aria-pressed', String(chip.dataset.value === value));
-    }
-    lastTaken = null;
-    if (burst()) pile.draw(); else if (shown) draw(); else resultBox.innerHTML = '';
-  });
-  // Autres pages du site : dans l'écran principal de l'application, celui-ci garde la caméra.
-  root.addEventListener('click', (event) => {
-    const page = event.target.closest('a[href^="#/"]')?.getAttribute('href').slice(2);
-    if (!page) return;
-    event.preventDefault();
-    send({ t: 'page', page });
-  });
+  // ---------- Bande et récapitulatif ----------
+  let shown = null; // dernière carte reconnue : { card, others, entry : sa place dans la pile, group : ids que la même image peut désigner, hash : son image, gone : elle a quitté le cadre, hard : trouvée par un second recours }
+  let lastTaken = null; // dernière carte prise et ses autres possibilités, à ne pas reprendre aussitôt (deuxième exemplaire : + dans le récapitulatif)
+  const pile = createPile({ box: $('result'), catalog, price, store, owned: () => owned, connected: () => connectedUser, active: () => alive, onClear: () => { lastTaken = null; }, onChange: () => drawStrip() });
 
-  // ---------- Carte affichée ----------
-  let shown = null; // { card, others, ms, check, read, group : ids que la même image peut désigner, hash : son image, gone : elle a quitté le cadre, hard : trouvée par un second recours }
-  function draw(message = '') {
-    const { card, others, ms, check, read } = shown, have = owned.get(card.id) ?? 0;
-    const status = { checking: 'Lecture du numéro…', confirmed: `✓ Numéro ${esc(read ?? '')} lu sur la carte`, corrected: `✓ Corrigée grâce au numéro lu (${esc(read ?? '')})` }[check] ?? '';
-    resultBox.innerHTML = `
-      <a class="row" href="#" data-act="open" data-id="${card.id}" style="border-top:0">${cardImg(card, catalog.sets)}
-        <div class="name"><b>${esc(displayName(card))}</b>
-          <div class="muted">${esc(card.s)} · ${esc(card.n)}${ms === null ? '' : ` · ${delay(ms)}`}</div>
-          <div class="muted">${have ? `Dans ma collection ×${have}` : connectedUser ? 'Pas encore dans ma collection' : ''}</div>
-          <div class="${check === 'checking' ? 'muted' : 'up'}">${status}</div></div>
-        <div class="price"><span class="big" style="font-size:22px">${formatEuro(price(card))}</span></div></a>
-      ${message ? `<div class="banner">${esc(message)}</div>` : ''}
-      ${connectedUser ? `<button type="button" class="btn" data-act="add" data-id="${card.id}">${have ? 'Ajouter un exemplaire de plus' : 'Ajouter à ma collection'}</button>` : '<a class="btn" href="#/connexion">Se connecter pour l’ajouter à ma collection</a>'}
-      ${others.length ? `<div class="box" style="margin-top:12px"><b>Pas la bonne ?</b>
-        <div class="grid" style="margin-top:8px">${others.map((c) => `<button type="button" class="tile choice" data-act="pick" data-id="${c.id}">
-          ${cardImg(c, catalog.sets)}<div class="muted"><b>${esc(c.s)} ${esc(c.n)}</b></div><div class="muted">${formatEuro(price(c))}</div></button>`).join('')}</div></div>` : ''}`;
+  function drawStrip() {
+    if (!alive) return;
+    const { count, cents } = pile.total(), entries = pile.entries();
+    $('sum').innerHTML = count ? `<b>${count} carte${count > 1 ? 's' : ''}</b> · ${formatEuro(cents)}` : 'Aucune carte';
+    $('open').setAttribute('aria-label', `Récapitulatif : ${$('sum').textContent}`);
+    $('all').innerHTML = !count ? '' : connectedUser
+      ? `<button type="button" class="native-add" data-act="addall"${pile.saving() ? ' disabled' : ''}>${count > 1 ? 'Tout ajouter' : 'Ajouter'}</button>`
+      : '<a class="native-add" href="#/connexion">Se connecter</a>';
+    // Seules les dernières : le récapitulatif a toutes les cartes.
+    patchHtml(strip, entries.slice(0, STRIP).map((entry) => {
+      const card = catalog.byId.get(entry.id), have = owned.get(entry.id) ?? 0;
+      return `<div class="native-card" data-key="${entry.id}">
+        <a href="#" data-act="open" data-id="${entry.id}" aria-label="Fiche de ${esc(displayName(card))}"><span data-keep="${entry.id}">${cardImg(card, catalog.sets)}</span></a>
+        <div class="txt"><b>${esc(displayName(card))}</b>
+          <span class="muted">${esc(card.s)} ${esc(card.n)}${entry.check === 'checking' ? ' …' : entry.check === 'corrected' || entry.check === 'confirmed' ? ' <i class="up">✓</i>' : ''}</span>
+          <span class="cost">${formatEuro(price(card))}${entry.qty > 1 ? ` <i>×${entry.qty}</i>` : ''}</span>
+          ${connectedUser ? `<button type="button" class="native-one" data-act="addone" data-of="${entry.id}">+ ${have ? `Déjà ×${have}` : 'Ajouter'}</button>` : ''}</div>
+        <button type="button" class="native-drop" data-act="drop" data-of="${entry.id}" aria-label="Retirer ${esc(displayName(card))}">✕</button>
+      </div>`;
+    }).join('') || '<p class="muted native-empty">Présentez les cartes l’une après l’autre : chacune arrive ici avec son prix.</p>');
   }
 
-  // La carte affichée peut changer pendant un appui : le geste vaut pour celle qui était là quand il a commencé.
+  const isOpen = () => !recap.hidden;
+  function show(open) {
+    recap.hidden = !open;
+    low.hidden = open;
+    window.scrollTo(0, 0);
+    if (!open) details.open = false;
+    sendPanel();
+  }
+  let height = 0;
+  function sendPanel() {
+    height = low.offsetHeight || height;
+    send({ t: 'panel', h: height, full: isOpen() });
+  }
+  folded = () => { if (isOpen()) show(false); };
+  $('open').onclick = () => show(true);
+  $('close').onclick = () => show(false);
+  connected.then(() => { if (alive) sendPanel(); });
+  document.fonts?.ready.then(() => { if (alive && low.offsetHeight && low.offsetHeight !== height) sendPanel(); });
+
+  // Une carte peut arriver pendant un appui et décaler la bande : le geste vaut pour ce qui était sous le doigt quand il a commencé.
   let pressed = null;
-  resultBox.addEventListener('pointerdown', (event) => { pressed = event.target.closest('[data-act]')?.dataset ?? null; });
-  resultBox.addEventListener('click', async (event) => {
+  root.addEventListener('pointerdown', (event) => { pressed = event.target.closest('[data-act]')?.dataset ?? null; });
+  root.addEventListener('click', (event) => {
+    const page = event.target.closest('a[href^="#/"]')?.getAttribute('href').slice(2);
+    if (page) { event.preventDefault(); send({ t: 'page', page }); return; } // dans l'écran principal de l'application, celui-ci garde la caméra
     if (event.target.closest('a[data-act]')) event.preventDefault();
     const target = pressed ?? event.target.closest('[data-act]')?.dataset;
     pressed = null;
-    if (!target || pile.act(target)) return;
-    const { act } = target, id = Number(target.id);
-    if (act === 'open') send({ t: 'open', id });
-    if (act === 'pick' && shown?.others.some((c) => c.id === id)) {
-      const card = catalog.byId.get(id);
-      shown = { ...shown, card, others: [shown.card, ...shown.others.filter((c) => c !== card)], check: null };
-      draw();
-    }
-    if (act === 'add') {
-      const button = event.target.closest('button');
-      if (button) button.disabled = true;
-      let message;
-      try {
-        const next = ((await ownedNow(store)).get(id) ?? 0) + 1;
-        await store.setHolding(id, next);
-        owned.set(id, next);
-        message = `✓ ${displayName(catalog.byId.get(id))} ajoutée à votre collection (×${next}).`;
-      } catch (err) { message = `Non enregistré : ${err.message}`; }
-      if (alive && shown && !burst()) draw(message);
-    }
+    if (!target) return;
+    if (target.act === 'open') { send({ t: 'open', id: Number(target.id) }); return; }
+    if (target.act === 'drop' || target.act === 'addone') lastTaken = null; // représentée, elle est reprise
+    pile.act(target);
   });
+  pile.draw();
 
   // ---------- Reconnaissance ----------
   const tracker = createImageTracker({ ...SCAN_RULE, fast: SCAN_FAST });
@@ -216,15 +223,16 @@ export async function render(root, { catalog, snapshot, store }) {
   async function hit(ids, pose, corners, hard) {
     const [card, ...others] = cardsOf(ids);
     if (!card) return;
-    const ms = clock.hit();
-    addScanTime(NATIVE, ms);
-    const mine = shown = { card, others: others.slice(0, ALTERNATIVES), ms, hash: lastHash, gone: false, hard, check: 'checking', read: null, group: [card, ...others.slice(0, ALTERNATIVES)].map((c) => c.id) };
+    addScanTime(NATIVE, clock.hit());
+    const mine = shown = { card, others: others.slice(0, ALTERNATIVES), hash: lastHash, gone: false, hard, group: [card, ...others.slice(0, ALTERNATIVES)].map((c) => c.id) };
     seenAt = performance.now();
     console.info(`Scanner natif : ${card.s} ${card.n}, ${card.id}`);
-    if (!burst()) draw();
-    else if (!lastTaken?.includes(card.id)) mine.entry = pile.take(card, mine.others, 'checking');
-    if (!burst() || mine.entry) send({ t: 'hit', on: true }); // vibre : la carte est affichée, ou prise
-    if (mine.entry) lastTaken = mine.group;
+    if (!lastTaken?.includes(card.id)) {
+      mine.entry = pile.take(card, mine.others, 'checking');
+      lastTaken = mine.group;
+      strip.scrollTo({ left: 0 });
+      send({ t: 'hit', on: true }); // cadre vert, et vibration
+    }
     const hash = lastHash;
     const { image } = await grab(READ_WIDTH);
     checkNumber(mine, image, hash, pose, corners); // sans attendre : la lecture prend 1 à 2 s
@@ -244,8 +252,7 @@ export async function render(root, { catalog, snapshot, store }) {
     }
     if (shown !== mine) return; // autre carte entre-temps, ou choix fait à la main
     const [card, ...others] = cardsOf(out.ids);
-    shown = { ...mine, card, others: others.slice(0, ALTERNATIVES), check: out.status, read: result?.number ? `${result.number}${result.official ? `/${result.official}` : ''}` : null, group: [...new Set([...mine.group, card.id])] };
-    if (!burst()) draw();
+    shown = { ...mine, card, others: others.slice(0, ALTERNATIVES), group: [...new Set([...mine.group, card.id])] };
   }
 
   let canvas = null;
@@ -263,21 +270,21 @@ export async function render(root, { catalog, snapshot, store }) {
     let shownAt = 0, grabMs = 0;
     let ahead = null; // image suivante, demandée pendant l'analyse de celle-ci : la recevoir prend plus de temps que l'analyser
     while (alive) {
-      if (document.hidden) { await sleep(300); continue; }
+      if (document.hidden || (isOpen() && !details.open)) { ahead = null; await sleep(300); continue; } // récapitulatif ouvert : la caméra n'est pas visible
       const t0 = performance.now();
       const { image, refused } = await (ahead ?? grab(LOOK_WIDTH));
       ahead = null;
       if (!alive) return;
       if (!image) {
         say(refused ? 'Caméra non autorisée' : 'Démarrage de la caméra…');
-        if (refused && !resultBox.querySelector('#settings')) {
-          resultBox.insertAdjacentHTML('afterbegin', '<button type="button" class="btn" id="settings">Autoriser la caméra dans les réglages</button>');
-          resultBox.querySelector('#settings').onclick = () => send({ t: 'settings' });
+        if (refused && !$('settings')) {
+          strip.innerHTML = '<button type="button" class="btn" id="settings">Autoriser la caméra dans les réglages</button>';
+          $('settings').onclick = () => send({ t: 'settings' });
         }
         await sleep(200);
         continue;
       }
-      resultBox.querySelector('#settings')?.remove();
+      if ($('settings')) drawStrip();
       const grabbed = performance.now(), { width, height } = image;
       if (details.open) { last.width = width; last.height = height; last.getContext('2d').drawImage(image, 0, 0); }
       if (grabbed - busy <= REST_AFTER_MS) {
@@ -319,9 +326,9 @@ export async function render(root, { catalog, snapshot, store }) {
       while (now - frames[0] > 2000) frames.shift();
       if (details.open && now - shownAt > 500) {
         shownAt = now;
-        root.querySelector('#times').innerHTML = scanTimeLines().map((line) => `<div>${esc(line)}</div>`).join('') || 'Pas encore de carte reconnue.';
-        root.querySelector('#now').textContent = `Image ${width}×${height} reçue en ${Math.round(grabMs)} ms, analysée en ${Math.round(now - grabbed)} ms, ${(frames.length / 2).toFixed(1).replace('.', ',')} images par seconde`;
-        root.querySelector('#spot').textContent = spotterText(spotter.state);
+        $('times').innerHTML = scanTimeLines().map((line) => `<div>${esc(line)}</div>`).join('') || 'Pas encore de carte reconnue.';
+        $('now').textContent = `Image ${width}×${height} reçue en ${Math.round(grabMs)} ms, analysée en ${Math.round(now - grabbed)} ms, ${(frames.length / 2).toFixed(1).replace('.', ',')} images par seconde`;
+        $('spot').textContent = spotterText(spotter.state);
       }
       await sleep(now - busy > REST_AFTER_MS ? REST_MS : PAUSE_MS);
     }

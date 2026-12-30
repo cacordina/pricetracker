@@ -1,13 +1,14 @@
-// Une extension : toutes ses cartes avec leur prix. Deux modes : Parcourir (toucher ouvre la fiche)
-// et Ajouter à ma collection (toucher ajoute un exemplaire). Remplace l'ancien écran « Ajouter par série ».
+// Une extension : toutes ses cartes avec leur prix. En tête, sa progression : anneau, et compteurs par rareté qui filtrent les
+// cartes. Les boutons de chaque vignette ajoutent la carte à la collection ou aux envies sans quitter l'écran.
 import { formatEuro } from '../lib/format.js';
 import { setsOverview, setCards, seriesOf, SERIES } from '../lib/sets.js';
-import { setImg, chips, onChip, esc, loadPrefs, savePrefs } from '../lib/ui.js';
-import { filterPanel, trackPanel, cardTile, wireAdding, readOwned, MODES } from '../lib/cardgrid.js';
+import { setImg, onChip, esc, loadMine, loadPrefs, savePrefs } from '../lib/ui.js';
+import { filterPanel, trackPanel, cardTile, rereadMine } from '../lib/cardgrid.js';
+import { wireActions } from '../lib/actions.js';
 import { frDate } from '../lib/chart.js';
 import { patchHtml } from '../lib/patch.js';
 
-const RARITY = [{ value: 'all', label: 'Toutes', quiet: true }, { value: 'AR', label: 'AR' }, { value: 'SAR', label: 'SAR' }, { value: 'secret', label: 'Secrètes' }, { value: 'promo', label: 'Promos' }];
+const RARITY = [{ value: 'all', label: 'Toutes' }, { value: 'AR', label: 'AR' }, { value: 'SAR', label: 'SAR' }, { value: 'secret', label: 'Secrètes' }, { value: 'promo', label: 'Promos' }];
 const SHOW = [{ value: 'all', label: 'Possédées ou non', quiet: true }, { value: 'missing', label: 'Manquantes' }, { value: 'owned', label: 'Possédées' }];
 const SORT = [{ value: 'num', label: 'Par numéro', quiet: true }, { value: 'desc', label: 'Prix ↓' }, { value: 'asc', label: 'Prix ↑' }];
 
@@ -19,9 +20,17 @@ export function setPicker(catalog, current) {
   const groups = Map.groupBy(sets, ([id, s]) => seriesOf(id, s.date));
   return `<select class="setpick" id="setpick" aria-label="Changer d'extension">
     ${SERIES.filter((x) => groups.has(x)).map((x) => `<optgroup label="${esc(x.name)}">
-      ${groups.get(x).map(([id, s]) => `<option value="${esc(id)}"${id === current ? ' selected' : ''}>${esc(id)} — ${esc(s.en ?? s.name)}</option>`).join('')}
+      ${groups.get(x).map(([id, s]) => `<option value="${esc(id)}"${id === current ? ' selected' : ''}>${esc(s.en ?? s.name)} (${esc(id)})</option>`).join('')}
     </optgroup>`).join('')}
   </select>`;
+}
+
+/** Anneau de progression : part des cartes possédées. */
+function ring(owned, total) {
+  const pct = total ? (owned / total) * 100 : 0, shown = owned && pct < 1 ? '<1' : String(Math.floor(pct));
+  return `<div class="ring${owned === total ? ' full' : ''}" role="img" aria-label="${owned} cartes possédées sur ${total}">
+    <svg viewBox="0 0 40 40" aria-hidden="true"><circle cx="20" cy="20" r="17"/><circle class="done" cx="20" cy="20" r="17" pathLength="100" stroke-dasharray="${pct.toFixed(1)} 100"${owned ? '' : ' hidden'}/></svg>
+    <b>${shown}<small>%</small></b></div>`;
 }
 
 export async function render(root, { catalog, snapshot, store, param }) {
@@ -31,48 +40,44 @@ export async function render(root, { catalog, snapshot, store, param }) {
     root.innerHTML = `<p class="state">Extension inconnue (${esc(setId)}).</p><a class="btn sec" href="#/extensions">Toutes les extensions</a>`;
     return;
   }
-  const owned = new Map();
-  let connected = true;
-  try { await readOwned(owned, store); } catch { connected = false; }
+  const mine = await loadMine(store), connected = !!mine;
 
-  // Les raretés proposées sont celles qui existent dans cette extension.
-  const present = new Set(catalog.cards.filter((c) => c.s === setId).map((c) => c.r));
-  const rarityOptions = RARITY.filter((r) => r.value === 'all' || present.has(r.value));
-  const prefs = loadPrefs('set', { rarity: 'all', show: 'all', sort: 'num', mode: 'browse' });
-  if (!rarityOptions.some((r) => r.value === prefs.rarity)) prefs.rarity = 'all';
-  if (!connected) { prefs.show = 'all'; prefs.mode = 'browse'; }
+  // Les raretés proposées sont celles qui existent dans cette extension ; aucune si elles couvrent toutes ses cartes à elles seules.
+  const cards = catalog.cards.filter((c) => c.s === setId);
+  const byRarity = RARITY.map((r) => ({ ...r, ids: cards.filter((c) => r.value === 'all' || c.r === r.value).map((c) => c.id) })).filter((r) => r.ids.length);
+  const rarities = byRarity.some((r) => r.ids.length < cards.length) ? byRarity : [];
+  const prefs = loadPrefs('set', { rarity: 'all', show: 'all', sort: 'num' });
+  if (!rarities.some((r) => r.value === prefs.rarity)) prefs.rarity = 'all';
+  if (!connected) prefs.show = 'all';
   const panel = { open: false };
   trackPanel(root, panel);
 
-  function draw(message = '') {
-    const holdings = [...owned].map(([id, qty]) => ({ id_product: id, qty }));
-    const info = setsOverview({ ...catalog, cards: catalog.cards.filter((c) => c.s === setId) }, snapshot, holdings)[0];
+  function draw() {
+    const holdings = [...mine?.owned ?? []].map(([id, qty]) => ({ id_product: id, qty }));
+    const info = setsOverview({ ...catalog, cards }, snapshot, holdings)[0];
     const items = setCards(catalog, snapshot, holdings, setId, {
       rarities: prefs.rarity === 'all' ? null : [prefs.rarity], show: prefs.show, sort: prefs.sort,
     });
     const filters = [
-      ...(rarityOptions.length > 2 ? [{ key: 'rarity', label: 'Rareté', options: rarityOptions, value: prefs.rarity }] : []),
       ...(connected ? [{ key: 'show', label: 'Afficher', options: SHOW, value: prefs.show }] : []),
       { key: 'sort', label: 'Trier', options: SORT, value: prefs.sort },
     ];
+    const count = ({ ids }) => (connected ? `${ids.filter((id) => mine.owned.has(id)).length}/${ids.length}` : ids.length);
     patchHtml(root, `
-      <div class="set-head" data-keep="${esc(setId)}">
-        ${setImg(set, info.top, catalog.sets, 'high')}
-        <div>
-          <h1 style="margin:0">${esc(setId)}</h1>
-          ${set.en ? `<div><b>${esc(set.en)}</b></div>` : ''}
-          <div class="muted">${esc(set.name)}</div>
+      <div class="set-head">
+        <span data-keep="${esc(setId)}">${setImg(set, info.top, catalog.sets, 'high')}</span>
+        <div class="txt">
+          <h1>${esc(setId)}</h1>
+          ${setPicker(catalog, setId)}
+          <div class="muted">${connected ? `<b>${info.owned}/${info.total}</b> cartes` : `<b>${info.total}</b> cartes`} · complète <b>${formatEuro(info.valueCents || null)}</b></div>
           <div class="muted">${esc(seriesOf(setId, set.date).name)}${set.date ? ` · ${esc(frDate(set.date))}` : ''}</div>
         </div>
+        ${connected ? ring(info.owned, info.total) : ''}
       </div>
-      <div style="margin-top:6px">${info.total} cartes · complète <b>${formatEuro(info.valueCents || null)}</b>${connected ? ` · possédées <b>${info.owned}/${info.total}</b>` : ''}</div>
-      ${setPicker(catalog, setId)}
-      ${connected ? `<div class="modes">${chips('mode', MODES, prefs.mode)}</div>` : ''}
-      ${prefs.mode === 'add' ? '<div class="muted">Touchez une carte pour l’ajouter ; − et + règlent la quantité. Enregistrement immédiat.</div>' : ''}
+      ${rarities.length ? `<div class="hscroll"><div class="chips" data-group="rarity">${rarities.map((r) => `<button type="button" class="chip${r.value === prefs.rarity ? ' on' : ''}" data-value="${r.value}" aria-pressed="${r.value === prefs.rarity}">${esc(r.label)} <span class="n">${count(r)}</span></button>`).join('')}</div></div>` : ''}
       ${filterPanel(filters, { open: panel.open })}
-      ${message ? `<p class="error">${esc(message)}</p>` : ''}
       ${items.length
-        ? `<div class="grid" data-key="grid" style="margin-top:12px">${items.map((item) => cardTile(item, { sets: catalog.sets, mode: prefs.mode, connected })).join('')}</div>`
+        ? `<div class="grid" data-key="grid" style="margin-top:12px">${items.map((item) => cardTile(item, { sets: catalog.sets, mine })).join('')}</div>`
         : '<p class="state">Aucune carte avec ces filtres.</p>'}
       <p class="muted" style="margin-top:10px">Valeur de l’extension complète : un exemplaire de chaque carte cotée, au prix suivi (moyenne des ventes 7 j).</p>`);
     root.querySelector('#setpick').onchange = (event) => { location.hash = `#/extension/${encodeURIComponent(event.target.value)}`; };
@@ -82,16 +87,11 @@ export async function render(root, { catalog, snapshot, store, param }) {
     if (!(group in prefs)) return;
     prefs[group] = value;
     savePrefs('set', prefs);
-    if (group === 'mode' && value === 'add') rememberForAdding(setId);
     draw();
   });
-  if (connected) wireAdding(root, { owned, store, redraw: draw });
-  if (prefs.mode === 'add') rememberForAdding(setId);
+  // « Ajouter des cartes » (collection, accueil) rouvre la dernière extension où une carte a été ajoutée.
+  const remember = (id) => { if (mine.owned.has(id)) savePrefs('quickadd', { ...loadPrefs('quickadd', {}), set: setId }); };
+  wireActions(root, { mine: () => mine, store, cardOf: (id) => catalog.byId.get(id), onChange: (id) => { remember(id); draw(); } });
   draw();
-  root._refresh = async () => { if (connected) await readOwned(owned, store); draw(); };
-}
-
-/** « Ajouter des cartes » (collection, accueil) rouvre la dernière extension utilisée en mode ajout. */
-function rememberForAdding(setId) {
-  savePrefs('quickadd', { ...loadPrefs('quickadd', {}), set: setId });
+  root._refresh = async () => { if (connected) await rereadMine(mine, store); draw(); };
 }

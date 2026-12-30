@@ -10,7 +10,7 @@ const SWIPE_MIN = 60; // px
 export function listAround(target, view) {
   const scope = target.closest('.strip') ?? view;
   const ids = [];
-  for (const el of scope.querySelectorAll('a[href^="#/carte/"], .tile.pick[data-id]')) {
+  for (const el of scope.querySelectorAll('a[href^="#/carte/"]')) {
     if (el.closest('details:not([open]), dialog')) continue; // extension repliée : cartes invisibles
     const hit = cardIdOf(el);
     if (hit && !ids.includes(hit.id)) ids.push(hit.id);

@@ -1,5 +1,5 @@
 // Navigation : position de défilement de chaque page, bouton retour, raccourci « Ajouter des cartes ».
-import { loadPrefs, savePrefs } from './ui.js';
+import { loadPrefs } from './ui.js';
 
 // Chaque page visitée (entrée d'historique) garde sa position de défilement : « précédent » ramène au même
 // endroit d'une liste. Une nouvelle page s'ouvre en haut.
@@ -64,7 +64,7 @@ export function endNavigation() {
 }
 
 /**
- * « Ajouter des cartes » (#/ajout) : la page de la dernière extension utilisée en mode ajout (sinon la plus récente).
+ * « Ajouter des cartes » (#/ajout) : la page de la dernière extension où une carte a été ajoutée (sinon la plus récente).
  * Renvoie l'adresse où aller ; l'entrée d'historique est remplacée pour que « précédent » ne revienne pas ici.
  */
 export function addingPage(catalog) {
@@ -72,6 +72,5 @@ export function addingPage(catalog) {
   const newest = Object.entries(catalog.sets).filter(([id]) => used.has(id))
     .sort(([a, x], [b, y]) => (y.date ?? '').localeCompare(x.date ?? '') || a.localeCompare(b))[0]?.[0];
   const last = loadPrefs('quickadd', {}).set;
-  savePrefs('set', { ...loadPrefs('set', {}), mode: 'add' });
   return `#/extension/${encodeURIComponent(used.has(last) ? last : newest)}`;
 }

@@ -152,8 +152,6 @@ select.chip option { color: var(--text); background: var(--panel); }
 .mine { display: inline-block; font: 700 11px/1 var(--num); border-radius: 5px; padding: 3px 6px; vertical-align: 1px; margin-left: 4px; }
 .mine.own { background: var(--gold); color: var(--on-gold); }
 .mine.wish { color: var(--gold-ink); box-shadow: inset 0 0 0 1.5px var(--gold-line); }
-.tile .mine { position: absolute; top: 5px; left: 5px; z-index: 1; margin: 0; box-shadow: 0 1px 4px var(--shadow-sm); }
-.tile .mine.wish { left: auto; right: 5px; background: var(--bg); }
 .tag { font-size: 11px; font-weight: 700; border-radius: 5px; padding: 2px 7px; background: var(--up-soft); color: var(--up); white-space: nowrap; }
 .tag.warn { background: var(--warn-soft); color: var(--warn); }
 .tag.plain { background: var(--panel-2); color: var(--muted); }
@@ -170,22 +168,28 @@ select.chip option { color: var(--text); background: var(--panel); }
 .tile .muted { font: 600 13px/1.3 var(--num); }
 .tile .qty { position: absolute; top: 5px; right: 5px; background: var(--gold); color: var(--on-gold); border-radius: 99px; padding: 0 7px; font-size: 12px; font-weight: 700; }
 .tile.pick { cursor: pointer; }
-/* Cartes non possédées : un peu en retrait mais bien lisibles ; possédées : liseré doré et coche. */
+/* Cartes non possédées : un peu en retrait mais bien lisibles ; possédées : liseré doré. */
 .tile.pick:not(.owned) img, .tile.pick:not(.owned) .noimg { opacity: .7; filter: saturate(.65); }
 .tile.pick.owned img { outline: 3px solid var(--gold); outline-offset: -3px; }
-.tile.pick.owned::before {
-  content: '✓'; position: absolute; top: 5px; left: 5px; z-index: 1; width: 22px; height: 22px; border-radius: 50%;
-  display: grid; place-items: center; background: var(--gold); color: var(--on-gold); font: 800 13px/1 var(--font);
-  box-shadow: 0 1px 4px var(--shadow-sm);
-}
+.tile .pic { position: relative; display: block; margin-bottom: 5px; }
+.tile .pic img, .tile .pic .noimg { margin-bottom: 0; }
+/* Boutons « envie » et « je l'ai » : posés en bas de l'image, ou au bout d'une ligne. La zone à toucher est plus grande que le rond. */
+.acts { display: flex; }
+.act { width: 44px; height: 44px; padding: 5px; border: 0; background: none; cursor: pointer; touch-action: manipulation; font: 700 14px/1 var(--num); color: var(--text); display: grid; place-items: center; }
+.act::before { content: ''; grid-area: 1 / 1; width: 34px; height: 34px; border-radius: 50%; background: var(--overlay); box-shadow: 0 1px 5px var(--shadow-sm), inset 0 0 0 1px var(--line); }
+.act b { grid-area: 1 / 1; z-index: 1; }
+.act svg { grid-area: 1 / 1; z-index: 1; width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 2.1; stroke-linecap: round; stroke-linejoin: round; }
+.act.wish.on { color: var(--gold-ink); }
+.act.wish.on svg { fill: currentColor; }
+.act.own.on { color: var(--on-gold); }
+.act.own.on::before { background: var(--gold); box-shadow: 0 1px 5px var(--shadow-sm); }
+.tile .acts { position: absolute; left: 0; right: 0; bottom: 0; justify-content: space-between; }
+.row .acts { flex-direction: column; margin: -4px -8px -4px -4px; }
+.row .act { height: 40px; padding: 3px; }
 .tile.choice { background: none; border: 1px solid var(--line); border-radius: 10px; padding: 6px; cursor: pointer; }
-/* − et + : 44 px au moins, la taille recommandée pour un doigt. Dans une vignette, les deux boutons se
-   partagent la largeur (trois ronds de 44 px n'y tiendraient pas). */
+/* − et + : 44 px au moins, la taille recommandée pour un doigt. */
 .stepper { display: flex; justify-content: center; align-items: center; gap: 8px; margin-top: 3px; font: 700 16px var(--num); }
 .stepper button { width: 44px; height: 44px; border-radius: 50%; border: 1px solid var(--line); background: var(--panel); color: var(--text); cursor: pointer; font-size: 20px; line-height: 1; touch-action: manipulation; }
-.tile .stepper { display: grid; grid-template-columns: 1fr auto 1fr; gap: 4px; margin-top: 4px; }
-.tile .stepper button { width: 100%; border-radius: 12px; }
-.tile .stepper b { min-width: 1.2em; text-align: center; }
 .stepper button:disabled { opacity: .35; }
 
 /* Défilement horizontal de cartes (accueil) */
@@ -214,7 +218,9 @@ select.chip option { color: var(--text); background: var(--panel); }
 .fan > :nth-child(2) { left: 25px; transform: rotate(0deg) translateY(-9px); }
 .fan > :nth-child(3) { left: 50px; transform: rotate(13deg); transform-origin: bottom center; }
 .fan > :only-child { left: 25px; transform: none; }
-.quick { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-top: 12px; }
+.searchbox { display: flex; align-items: center; gap: 10px; min-height: 48px; margin-bottom: 12px; padding: 0 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); color: var(--muted); font-size: 15px; }
+.searchbox svg { width: 21px; height: 21px; fill: none; stroke: var(--gold-ink); stroke-width: 2; stroke-linecap: round; }
+.quick { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 12px; }
 .quick a { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 12px 8px 10px; text-align: center; font-size: 12.5px; font-weight: 700; line-height: 1.25; }
 .quick a svg { width: 24px; height: 24px; display: block; margin: 0 auto 6px; fill: none; stroke: var(--gold-ink); stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
 .section-head { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; margin: 26px 0 8px; }
@@ -322,12 +328,45 @@ p .link, .muted .link { text-decoration: underline; text-underline-offset: 3px; 
 .live-price { font: 700 30px var(--num); font-variant-numeric: tabular-nums; }
 
 /* Bulle de l'application Android (android/) : la carte reconnue, seule, dans une petite fenêtre par-dessus Whatnot. */
-/* Essai de la caméra de l'application (views/natif.js) : l'aperçu est au-dessus de la page, dessiné par l'application */
+/* Scanner de l'application (views/natif.js) : panneau en bas de l'écran, sur l'aperçu de la caméra dessiné par l'application.
+   Replié, sa hauteur ne change pas avec son contenu : le cadre de la caméra ne bouge pas. */
 body.in-native { padding: 0; }
 body.in-native > .top, body.in-native > .tabs, body.in-native > .banner { display: none; }
-body.in-native #view { padding: 8px 14px 20px; margin: 0 auto; }
-.native-say { margin: 2px 0 8px; text-align: center; font-weight: 700; }
+body.in-native #view { padding: 0 14px; margin: 0 auto; min-height: 0; }
+.native-low[hidden], .native-recap[hidden] { display: none; }
+.native-low { padding-bottom: 10px; }
+.native-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; height: 44px; }
+.native-open { display: flex; align-items: center; gap: 6px; min-width: 0; height: 44px; padding: 0; border: 0; background: none; color: var(--text); font: 600 16px var(--num); cursor: pointer; }
+.native-open svg { width: 22px; height: 22px; flex: none; fill: none; stroke: var(--gold-ink); stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+.native-add { display: grid; place-items: center; height: 40px; padding: 0 16px; border: 0; border-radius: 99px; background: var(--gold); color: var(--on-gold); font: 700 14px var(--font); cursor: pointer; white-space: nowrap; }
+.native-add:disabled { opacity: .5; }
+.native-say { height: 22px; overflow: hidden; color: var(--muted); font-size: 13px; font-weight: 700; white-space: nowrap; text-overflow: ellipsis; }
+.native-strip { display: flex; gap: 8px; height: 104px; margin: 4px -14px 0; padding: 0 14px; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
+.native-strip::-webkit-scrollbar { display: none; }
+.native-empty { margin: auto; text-align: center; padding: 0 20px; }
+.native-strip .btn { margin: auto 0; }
+.native-card { position: relative; flex: 0 0 232px; display: flex; gap: 10px; height: 104px; padding: 8px; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; }
+.native-card img, .native-card .noimg { width: 62px; height: 86px; border-radius: 4px; object-fit: cover; display: block; background: var(--panel-2); font-size: 9px; }
+.native-card .txt { flex: 1; min-width: 0; display: flex; flex-direction: column; font-size: 13px; line-height: 1.25; }
+.native-card .txt > b, .native-card .txt > .muted { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding-right: 28px; }
+.native-card .cost { font: 700 18px/1.2 var(--num); font-variant-numeric: tabular-nums; }
+.native-card i { font-style: normal; }
+.native-card .cost i { font-size: 14px; color: var(--muted); }
+.native-one { margin-top: auto; height: 32px; padding: 0 8px; border: 1px solid var(--gold-line); border-radius: 99px; background: none; color: var(--gold-ink); font: 700 13px var(--font); cursor: pointer; }
+.native-drop { position: absolute; top: 0; right: 0; width: 40px; height: 40px; border: 0; background: none; color: var(--muted); font-size: 15px; cursor: pointer; }
+.native-recap { padding: 4px 0 24px; }
+.native-close { min-height: 44px; }
 .native-last { width: 120px; border-radius: 6px; display: block; margin: 8px 0; }
+
+/* Message bref avec « Annuler » (lib/toast.js). */
+.toast {
+  position: fixed; left: 50%; bottom: calc(var(--tabs-h) + 14px + env(safe-area-inset-bottom)); transform: translateX(-50%); z-index: 30;
+  display: flex; align-items: center; gap: 14px; width: max-content; max-width: min(420px, calc(100% - 24px)); min-height: 48px; padding: 4px 16px;
+  border-radius: 14px; background: var(--text); color: var(--bg); font-size: 14px; font-weight: 600; box-shadow: 0 8px 24px var(--shadow-lg);
+}
+.toast button { flex: none; min-height: 44px; margin: -4px -8px -4px auto; padding: 0 8px; border: 0; background: none; color: inherit; font-weight: 800; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+.toast.bad { background: var(--down); color: #1b0606; }
+body.in-native .toast { bottom: auto; top: 0; }
 
 body.in-bubble { padding: 0; background: var(--panel); overflow: hidden; }
 body.in-bubble > .top, body.in-bubble > .tabs, body.in-bubble > .banner { display: none; }
@@ -392,13 +431,35 @@ details.filters .ico { color: var(--gold-ink); }
 details.filters .frow { padding: 2px 14px 10px; }
 details.filters .flabel { display: block; font-size: 12px; color: var(--muted); margin-bottom: 2px; }
 details.filters .frow .chips { margin-top: 2px; }
-.modes { margin-top: 10px; }
 select.setpick { width: 100%; margin-top: 10px; padding: 10px 12px; border-radius: 12px; background: var(--panel); color: var(--text); border: 1px solid var(--line); font: 600 15px var(--font); }
 
 /* Image d'extension (produit scellé, ou carte en repli) : contenue, sans recadrage. */
 .row img.setimg, .row .noimg.setimg { width: 56px; aspect-ratio: 1; object-fit: contain; background: var(--panel-2); border-radius: 8px; }
-.set-head { display: flex; gap: 14px; align-items: center; margin-top: 4px; }
-.set-head .setimg { width: 96px; height: 96px; flex: none; object-fit: contain; border-radius: 10px; background: var(--panel-2); }
+/* En-tête d'une extension : image, titre (la liste déroulante), anneau de progression. */
+.set-head { display: flex; gap: 12px; align-items: center; }
+.set-head .setimg { width: 64px; height: 64px; flex: none; display: block; object-fit: contain; border-radius: 10px; background: var(--panel-2); }
+.set-head .txt { flex: 1; min-width: 0; }
+.set-head h1 { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); } /* pour les lecteurs d'écran : la liste déroulante sert de titre */
+.set-head .muted b { color: var(--text); }
+.set-head select.setpick {
+  appearance: none; width: auto; max-width: 100%; min-height: 34px; margin: 0; padding: 0 22px 0 0; border: 0; border-radius: 0; font: 900 18px/1.2 var(--font); text-overflow: ellipsis; cursor: pointer;
+  background: linear-gradient(45deg, transparent 50%, var(--muted) 50%) right 9px top 15px / 6px 6px no-repeat, linear-gradient(-45deg, transparent 50%, var(--muted) 50%) right 3px top 15px / 6px 6px no-repeat;
+}
+.set-head select.setpick option, .set-head select.setpick optgroup { font: 500 15px var(--font); color: var(--text); background: var(--panel); }
+.ring { position: relative; flex: none; width: 58px; height: 58px; display: grid; place-items: center; }
+.ring svg { position: absolute; inset: 0; transform: rotate(-90deg); fill: none; stroke: var(--panel-2); stroke-width: 4; }
+.ring .done { stroke: var(--gold); stroke-linecap: round; }
+.ring .done[hidden] { display: none; }
+.ring.full .done { stroke: var(--up); }
+.ring b { font: 700 18px/1 var(--num); }
+.ring small { font-size: 11px; }
+.chip .n { font-family: var(--num); font-weight: 600; opacity: .85; font-variant-numeric: tabular-nums; }
+
+/* Partie repliée d'un bloc (prix et date d'achat). */
+details.fold { margin-top: 6px; border-top: 1px solid var(--line); }
+details.fold > summary { list-style: none; display: flex; justify-content: space-between; align-items: center; gap: 10px; min-height: 44px; margin-bottom: -8px; cursor: pointer; color: var(--gold-ink); font-size: 13.5px; font-weight: 700; }
+details.fold > summary::-webkit-details-marker { display: none; }
+details.fold[open] > summary { margin-bottom: 0; }
 
 /* Deux boutons côte à côte (liens eBay / Vinted de la fiche carte), avec une précision en petit. */
 .btn-row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
@@ -413,9 +474,9 @@ select.setpick { width: 100%; margin-top: 10px; padding: 10px 12px; border-radiu
 .top .back[hidden] { display: none; }
 .top.sub .brand .label { display: none; }
 
-/* Rareté en pastille sur les vignettes (coin bas gauche de l'image). */
+/* Rareté en pastille sur les vignettes (coin haut gauche de l'image ; les boutons sont en bas). */
 .tile .art { position: relative; display: block; }
-.tile .art .rar { position: absolute; left: 5px; bottom: 10px; font-size: 10px; padding: 2px 5px; }
+.tile .art .rar { position: absolute; left: 5px; top: 5px; font-size: 10px; padding: 2px 5px; }
 .tile .art .rar.ar, .tile .art .rar.sec { background: var(--overlay); }
 
 /* Silhouettes d'attente : blocs gris avec un reflet qui passe (immobiles si l'on demande moins d'animations). */

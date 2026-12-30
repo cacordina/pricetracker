@@ -7,6 +7,7 @@ import { cardImg, chips, onChip, esc, RANGES, loadPrefs, savePrefs, storeProblem
 import { renderPriceChart } from '../lib/chart.js';
 import { staleBanner, wireStale } from '../lib/migrate.js';
 import { filterPanel, trackPanel, tileArt } from '../lib/cardgrid.js';
+import { actionButtons, wireActions } from '../lib/actions.js';
 
 const SORTS = [{ value: 'value', label: 'Par valeur', quiet: true }, { value: 'change', label: 'Par variation' }, { value: 'gain', label: 'Par plus-value' }];
 const RARITY = [{ value: 'all', label: 'Toutes', quiet: true }, { value: 'AR', label: 'AR' }, { value: 'SAR', label: 'SAR' }];
@@ -18,9 +19,9 @@ const gainOf = (item) => {
 };
 
 export async function render(root, { catalog, snapshot, store, refresh }) {
-  let holdings;
+  let holdings, wishes;
   try {
-    holdings = await store.listHoldings();
+    [holdings, wishes] = await Promise.all([store.listHoldings(), store.listWishes().catch(() => [])]);
   } catch (err) {
     root.innerHTML = `<h1>Ma collection</h1>${storeProblem(err)}`;
     return;
@@ -29,10 +30,12 @@ export async function render(root, { catalog, snapshot, store, refresh }) {
     root.innerHTML = `<h1>Ma collection</h1>
       <p class="state">Votre collection est vide.</p>
       <a class="btn" href="#/ajout">Ajouter des cartes par extension</a>
-      <p class="muted" style="text-align:center;margin-top:10px">Ou ouvrez une carte depuis la recherche et touchez « + ».</p>`;
+      <p class="muted" style="text-align:center;margin-top:10px">Ou touchez « + » sur une carte, dans n’importe quelle liste.</p>`;
     return;
   }
 
+  const mine = { owned: new Map(holdings.map((h) => [h.id_product, h.qty])), wished: new Set(wishes.map((w) => w.id_product)), targets: new Map(wishes.map((w) => [w.id_product, w.target_cents ?? null])) };
+  wireActions(root, { mine: () => mine, store, cardOf: (id) => catalog.byId.get(id) });
   const panel = { open: false };
   trackPanel(root, panel);
   const prefs = loadPrefs('collection', { range: '30', filter: 'all', set: '', sort: 'value', done: ['AR'], doneAll: false });
@@ -78,7 +81,7 @@ export async function render(root, { catalog, snapshot, store, refresh }) {
         </select>` },
         { key: 'sort', label: 'Trier', options: SORTS, value: prefs.sort },
       ], { open: panel.open })}
-      ${sorted.length ? `<div class="grid">${sorted.map(tile).join('')}</div>` : '<p class="state">Aucune carte avec ces filtres.</p>'}
+      ${sorted.length ? `<div class="grid" style="margin-top:12px">${sorted.map(tile).join('')}</div>` : '<p class="state">Aucune carte avec ces filtres.</p>'}
       <h2 id="done">Complétion</h2>
       <div class="chips" data-group="done">
         ${['AR', 'SAR'].map((r) => `<button type="button" class="chip${prefs.done.includes(r) ? ' on' : ''}" data-value="${r}">${r}</button>`).join('')}
@@ -141,10 +144,10 @@ export async function render(root, { catalog, snapshot, store, refresh }) {
     const d7 = item.row?.[COL.d7] ?? null;
     const arrow = d7 > 0 ? ' <span class="up">▲</span>' : d7 < 0 ? ' <span class="down">▼</span>' : '';
     const image = item.card
-      ? tileArt(item.card, catalog.sets)
+      ? `<span class="pic">${tileArt(item.card, catalog.sets)}${actionButtons(item.card, mine)}</span>`
       : `<div class="noimg">Carte inconnue<br>(n° ${item.id_product})</div>`;
     return `<a class="tile" href="#/carte/${item.id_product}">
-      ${image}${item.qty > 1 ? `<span class="qty">×${item.qty}</span>` : ''}
+      ${image}${!item.card && item.qty > 1 ? `<span class="qty">×${item.qty}</span>` : ''}
       ${trend === null ? '<span class="muted">pas de prix</span>' : formatEuro(trend)}${arrow}
       ${prefs.sort === 'gain' && gainOf(item) !== null ? `<span class="${gainOf(item) >= 0 ? 'up' : 'down'}" style="display:block;font-size:12px">${gainOf(item) >= 0 ? '+' : ''}${formatEuro(gainOf(item))}</span>` : ''}</a>`;
   }

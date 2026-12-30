@@ -90,7 +90,8 @@ final class Lens {
         answer(null);
     }
 
-    void setTurned(int degrees) { turned = degrees; }
+    /** Sens de l'écran, et partie de l'image à rendre (voir Frame). */
+    void setView(int degrees, float share, float down) { turned = degrees; frame.share = share; frame.down = down; }
 
     private final Runnable watch = new Runnable() {
         @Override

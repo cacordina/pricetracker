@@ -29,10 +29,14 @@ export async function renderMine(box, id, store, trend, { onChange = () => {} } 
     return;
   }
 
-  function purchaseBlock() {
+  /** Prix et date d'achat : une ligne qui les résume, dépliée pour les saisir. */
+  function purchaseBlock(open) {
     const gain = paid !== null && trend !== null ? (trend - paid) * qty : null;
-    return `
-      <div class="line" style="margin-top:10px">
+    const known = [paid !== null ? `Payé ${formatEuro(paid)}${qty > 1 ? ' pièce' : ''}` : '', bought ? new Date(`${bought}T12:00:00`).toLocaleDateString('fr-FR') : ''].filter(Boolean).join(' · ');
+    return `<details class="fold" id="buying"${open ? ' open' : ''}>
+      <summary><span>${known || '+ Prix, date d’achat'}</span>
+        ${gain !== null ? `<span class="${gain >= 0 ? 'up' : 'down'}">${gain >= 0 ? '+' : ''}${formatEuro(gain)}${paid ? ` (${formatPct(((trend - paid) / paid) * 100)})` : ''}</span>` : ''}</summary>
+      <div class="line" style="margin-top:4px">
         <span class="muted">Prix d’achat</span>
         <span class="muted"><input class="small" type="number" id="paid" inputmode="decimal" min="0" step="0.01" placeholder="—" value="${paid !== null ? (paid / 100).toFixed(2) : ''}" aria-label="Prix d’achat par exemplaire en euros"> €</span>
       </div>
@@ -42,9 +46,9 @@ export async function renderMine(box, id, store, trend, { onChange = () => {} } 
       </div>
       <div class="line" style="margin-top:8px">
         <button type="button" class="link" data-act="purchase">Enregistrer l’achat</button>
-        ${gain !== null ? `<span class="${gain >= 0 ? 'up' : 'down'}">${gain >= 0 ? '+' : ''}${formatEuro(gain)}${paid ? ` (${formatPct(((trend - paid) / paid) * 100)})` : ''}</span>` : ''}
       </div>
-      ${qty > 1 ? '<div class="muted" style="margin-top:4px">Prix par exemplaire ; s’ils n’ont pas coûté pareil, indiquez la moyenne.</div>' : ''}`;
+      ${qty > 1 ? '<div class="muted" style="margin-top:4px">Prix par exemplaire ; s’ils n’ont pas coûté pareil, indiquez la moyenne.</div>' : ''}
+    </details>`;
   }
 
   /** Redessine le bloc. Une saisie pas encore enregistrée est gardée, sauf dans les champs `saved`, qui viennent de l'être. */
@@ -53,13 +57,14 @@ export async function renderMine(box, id, store, trend, { onChange = () => {} } 
       .map((name) => [name, box.querySelector(`#${name}`)])
       .filter(([, input]) => input && input.value !== input.defaultValue)
       .map(([name, input]) => [name, input.value]);
+    const open = box.querySelector('#buying')?.open && !saved.includes('paid'); // replié une fois enregistré
     box.innerHTML = `
       <div class="box"><div class="line">
         <span>${qty ? '✓ Dans ma collection' : 'Dans ma collection'}</span>
         <span class="stepper"><button type="button" data-act="minus" aria-label="Retirer un exemplaire" ${qty ? '' : 'disabled'}>−</button>
           <b>${qty}</b><button type="button" data-act="plus" aria-label="Ajouter un exemplaire">+</button></span>
       </div>
-      ${qty ? purchaseBlock() : ''}</div>
+      ${qty ? purchaseBlock(open) : ''}</div>
       <div class="box"><div class="line">
         <span>${wish ? '★ Dans mes envies' : 'Mes envies'}</span>
         <span class="muted">prix cible <input class="small" type="number" id="target" inputmode="decimal" min="0" step="0.01" placeholder="—" value="${wish?.target_cents ? (wish.target_cents / 100).toFixed(2) : ''}" aria-label="Prix cible en euros"> €</span>
