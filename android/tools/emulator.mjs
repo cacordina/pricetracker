@@ -75,13 +75,15 @@ async function consent(what, name) {
   }
   tapNode(await until('le bouton d’accord', () => nodes().find((n) => /^(start( now)?|share screen|next)$/i.test(n.text)), 20000));
 }
+const scannerStarted = () => sh('dumpsys activity activities').includes(`${PKG}/.ScanActivity`);
 /** Onglet Scanner, jusqu'à ce que `ready` soit vrai. Sur une machine lente, un toucher peut se perdre pendant l'ouverture : on recommence tant que l'accueil reste affiché. */
 async function openScanner(x, y, ready) {
   tap(x, y);
   let tapped = Date.now();
   await until('le scanner', () => {
     if (ready()) return true;
-    if (Date.now() - tapped > 8000 && nodes().some((n) => /^Votre collection$/.test(n.text))) { tap(x, y); tapped = Date.now(); }
+    // Le scanner déjà lancé, l'accueil se lit encore un moment : un second toucher tomberait dans le scanner.
+    if (Date.now() - tapped > 8000 && nodes().some((n) => /^Votre collection$/.test(n.text)) && !scannerStarted()) { tap(x, y); tapped = Date.now(); console.log('     onglet Scanner touché de nouveau'); }
     return false;
   }, 120000);
 }
@@ -117,7 +119,7 @@ const server = createServer(async (req, res) => {
   try {
     let body = await readFile(join(siteDir, path || 'index.html'));
     if (!path) {
-      body = body.toString().replace('<body>', `<body><script>if (!['#/bulle', '#/natif'].includes(location.hash)) document.write('<img id="test" src="carte-de-test" style="position:fixed;z-index:99;top:0;left:${50 - CARD_WIDTH * 50}vw;width:${CARD_WIDTH * 100}vw">'); addEventListener('hashchange', () => document.getElementById('test')?.remove())</script>`);
+      body = body.toString().replace('<body>', `<body><script>if (!['#/bulle', '#/natif'].includes(location.hash)) document.write('<img id="test" src="carte-de-test" style="position:fixed;z-index:99;top:0;left:${50 - CARD_WIDTH * 50}vw;width:${CARD_WIDTH * 100}vw">'); addEventListener('hashchange', () => document.getElementById('test')?.remove()); addEventListener('click', (e) => console.log('Toucher', location.hash, e.clientX, e.clientY, (e.target.closest?.('a, button') ?? e.target).outerHTML.slice(0, 120)), true); addEventListener('hashchange', () => console.log('Page', location.hash)); console.log('Page', location.hash)</script>`);
     }
     res.writeHead(200, { 'content-type': TYPES[extname(path || 'index.html')] ?? 'application/octet-stream' }).end(body);
   } catch { res.writeHead(404).end(); }
@@ -281,7 +283,9 @@ try {
   console.log(`ÉCHEC (${step}) : ${err.message}`);
   await shot('echec').catch(() => {});
   console.log(nodes().filter((n) => n.text).map((n) => `${n.cls} « ${n.text} » ${n.box}`).join('\n'));
-  console.log(adb('logcat', '-d').split('\n').filter((l) => /AndroidRuntime|CONSOLE|carnet|MediaProjection/i.test(l)).slice(-80).join('\n'));
+  const log = adb('logcat', '-d').split('\n');
+  console.log(log.filter((l) => /CONSOLE|START u0/.test(l)).slice(-40).join('\n')); // touchers, pages et écrans ouverts
+  console.log(log.filter((l) => /AndroidRuntime|CONSOLE|carnet|MediaProjection/i.test(l)).slice(-80).join('\n'));
   process.exitCode = 1;
 }
 server.close();
