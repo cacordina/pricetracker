@@ -5,7 +5,7 @@ import { formatEuro, formatPct, formatUsd } from '../lib/format.js';
 import { cardmarketUrl, ebaySoldUrl, vintedUrl } from '../lib/links.js';
 import { alignTo } from '../lib/series.js';
 import { usdToEur, usGap } from '../lib/market.js';
-import { cardImg, chips, onChip, pctSpan, rarityTag, esc, RANGES, loadPrefs, savePrefs } from '../lib/ui.js';
+import { cardHeroImg, preloadCards, chips, onChip, pctSpan, rarityTag, esc, RANGES, loadPrefs, savePrefs } from '../lib/ui.js';
 import { renderPriceChart, frDate } from '../lib/chart.js';
 import { renderMine } from '../lib/holding.js';
 import { rememberCard } from '../lib/recent.js';
@@ -40,7 +40,7 @@ export async function render(root, { catalog, snapshot, store, param }) {
   root.innerHTML = `
     ${cardNavBar(nav)}
     <div class="card-head">
-      ${cardImg(card, catalog.sets, 'high')}
+      ${cardHeroImg(card, catalog.sets)}
       <div class="info">
         <h1 style="margin-bottom:2px">${esc(displayName(card))}</h1>
         <div class="muted">${esc(card.ja)}${card.fr && card.en ? ` · ${esc(card.en.replace(/\s*\[.*\]\s*$/, ""))}` : ""}</div>
@@ -128,6 +128,9 @@ export async function render(root, { catalog, snapshot, store, param }) {
   });
 
   wireCardNav(root, nav);
+  // Glisser vers la carte voisine montre son image tout de suite : chargée une fois celle-ci arrivée.
+  const around = [nav?.next, nav?.prev].map((other) => catalog.byId.get(other)).filter(Boolean);
+  if (around.length) root.querySelector('.card-head img')?.addEventListener('load', () => preloadCards(around, catalog.sets), { once: true });
   renderMine(root.querySelector('#mine'), id, store, price);
 }
 
