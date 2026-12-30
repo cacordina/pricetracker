@@ -36,9 +36,12 @@ export function trackPanel(root, state) {
 /** Image d'une vignette, avec la pastille de rareté (AR, SAR, Secrète, Promo) dans le coin. */
 export const tileArt = (card, sets) => `<span class="art" data-keep="${card.id}">${cardImg(card, sets)}${rarityTag(card).trim()}</span>`;
 
-/** Vignette d'une carte : lien vers la fiche, avec les boutons « envie » et « je l'ai » (`mine`, voir loadMine ; null hors connexion). */
-export function cardTile({ card, price }, { sets, mine = null, showSet = false }) {
-  return `<a class="tile${mine ? ` pick${mine.owned.has(card.id) ? ' owned' : ''}` : ''}" data-key="${card.id}" href="#/carte/${card.id}" title="${esc(displayName(card))}">
+/**
+ * Vignette d'une carte : lien vers la fiche, avec les boutons « envie » et « je l'ai » (`mine`, voir loadMine ; null hors connexion).
+ * `owned` : cartes possédées à distinguer, même sans boutons.
+ */
+export function cardTile({ card, price }, { sets, mine = null, owned = mine?.owned ?? null, showSet = false }) {
+  return `<a class="tile${owned ? ` pick${owned.has(card.id) ? ' owned' : ''}` : ''}" data-key="${card.id}" href="#/carte/${card.id}" title="${esc(displayName(card))}">
     <span class="pic">${tileArt(card, sets)}${actionButtons(card, mine)}</span>
     <div class="muted">${showSet ? `${esc(card.s)} ` : ''}${esc(card.n)} · ${formatEuro(price)}</div></a>`;
 }

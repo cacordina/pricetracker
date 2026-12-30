@@ -148,6 +148,42 @@ await check('accueil : affiché avant la réponse de la collection, avec la dern
     await page.evaluate(() => { localStorage.removeItem('slowStore'); localStorage.removeItem('lastKnown'); });
   }
 });
+await check('extensions, page d’une extension, album : affichés avant la réponse de la collection, puis complétés sur place', async () => {
+  await go('#/accueil');
+  const owned = catalog.cards.find((c) => c.r === 'AR'); // la première carte de tests/e2e/fake-store.js
+  const copy = await page.evaluate(() => JSON.stringify({ holdings: [...window.__store.holdings.values()].slice(0, 1), wishes: [] }));
+  await page.evaluate(() => localStorage.setItem('slowStore', '6000'));
+  const screens = [
+    [`#/extension/${encodeURIComponent(owned.s)}`, '.grid .tile', () => page.innerText('.set-head')],
+    [`#/album/${encodeURIComponent(owned.s)}`, 'details[open] .tile', () => page.innerText('#view h1 + .muted')],
+    ['#/extensions', '#list .row', () => page.innerText(`#list .row[data-key="${owned.s}"] .price`)],
+  ];
+  try {
+    await page.evaluate((series) => localStorage.setItem('sets', JSON.stringify({ series })), 'all');
+    for (const known of [null, copy]) for (const [hash, item, progress] of screens) {
+      await page.evaluate((known) => (known ? localStorage.setItem('lastKnown', known) : localStorage.removeItem('lastKnown')), known);
+      await page.goto('about:blank');
+      const start = Date.now();
+      await page.goto(base + hash);
+      await page.locator(item).first().waitFor({ timeout: 10000 });
+      expect(Date.now() - start < 5500, `${hash} attend la collection`);
+      const early = await progress();
+      expect(known ? /\b1(\/| possédées)/.test(early) : !/\d\/\d|possédées|connectez/.test(early), `${hash} en attendant : ${early}`);
+      expect(await page.locator('.acts').count() === 0, `${hash} : boutons proposés sur une collection peut-être ancienne`);
+      await page.evaluate((item) => { document.querySelector(item).__same = true; }, item);
+      await page.waitForTimeout(6300 - Math.min(6000, Date.now() - start));
+      expect(/\b3(\/| possédées)/.test(await progress()), `${hash} non complété : ${await progress()}`);
+      expect(await page.evaluate((item) => document.querySelector(item).__same === true, item), `${hash} : éléments recréés`);
+    }
+    // Filtre « Manquantes » sans copie : la collection est attendue, plutôt que de montrer des cartes possédées.
+    await page.evaluate(() => { localStorage.setItem('slowStore', '1500'); localStorage.removeItem('lastKnown'); localStorage.setItem('set', JSON.stringify({ show: 'missing' })); });
+    await page.goto('about:blank'); await page.goto(base + screens[0][0]);
+    await page.locator('.grid .tile').first().waitFor({ timeout: 9000 });
+    expect(await page.locator(`.tile[href="#/carte/${owned.id}"]`).count() === 0, 'carte possédée dans les manquantes');
+  } finally {
+    await page.evaluate(() => { for (const key of ['slowStore', 'lastKnown', 'set', 'sets']) localStorage.removeItem(key); });
+  }
+});
 await check('liste des extensions (onglet Explorer)', async () => {
   await go('#/extensions');
   expect(await page.locator('#list .row').count() > 5, 'liste trop courte');

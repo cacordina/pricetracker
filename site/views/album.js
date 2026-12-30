@@ -2,7 +2,7 @@
 // d'une extension, appliquée à toutes les extensions (mêmes filtres, mêmes vignettes).
 import { priceOf } from '../lib/model.js';
 import { album, albumByPrice } from '../lib/sets.js';
-import { onChip, esc, loadMine, loadPrefs, savePrefs } from '../lib/ui.js';
+import { onChip, esc, collectionSoon, loadPrefs, savePrefs } from '../lib/ui.js';
 import { filterPanel, trackPanel, cardTile, rereadMine } from '../lib/cardgrid.js';
 import { wireActions } from '../lib/actions.js';
 import { patchHtml } from '../lib/patch.js';
@@ -19,9 +19,9 @@ let shownByPrice = PAGE;
 
 export async function render(root, { catalog, snapshot, store, param }) {
   // L'album reste consultable sans connexion : on n'affiche alors simplement pas ce qui est possédé.
-  const mine = await loadMine(store), connected = !!mine;
   const prefs = loadPrefs('album', { rarities: ['AR'], show: 'all', sort: 'set' });
-  if (!connected) prefs.show = 'all';
+  const state = await collectionSoon(store, () => draw(), { needed: prefs.show !== 'all' });
+  let mine, owned, connected, show; // relus à chaque affichage
   // Arrivée sur une extension précise (depuis la complétion) : il faut les extensions, quel que soit le tri choisi.
   let sort = param ? 'set' : prefs.sort;
   const panel = { open: false };
@@ -43,26 +43,29 @@ export async function render(root, { catalog, snapshot, store, param }) {
   });
 
   function draw() {
-    const holdings = [...mine?.owned ?? []].map(([id, qty]) => ({ id_product: id, qty }));
+    ({ mine, owned } = state);
+    connected = !!owned;
+    show = connected ? prefs.show : 'all';
+    const holdings = [...owned ?? []].map(([id, qty]) => ({ id_product: id, qty }));
     const full = album(catalog, holdings, { rarities: prefs.rarities, show: 'all' });
     const have = full.reduce((n, g) => n + g.owned, 0);
     const total = full.reduce((n, g) => n + g.total, 0);
     const filters = [
       { key: 'rarities', label: 'Rareté', options: RARITIES, value: prefs.rarities },
-      ...(connected ? [{ key: 'show', label: 'Afficher', options: SHOW, value: prefs.show }] : []),
+      ...(connected ? [{ key: 'show', label: 'Afficher', options: SHOW, value: show }] : []),
       { key: 'sort', label: 'Trier', options: SORT, value: sort },
     ];
     patchHtml(root, `
       <h1>Toutes les ${esc(prefs.rarities.join(' + '))}</h1>
-      <div class="muted">${total} cartes dans ${full.length} extensions${connected ? ` · ${have} possédées (${total ? Math.round((have / total) * 100) : 0} %)` : ' · connectez-vous pour voir celles que vous possédez'}</div>
+      <div class="muted">${total} cartes dans ${full.length} extensions${connected ? ` · ${have} possédées (${total ? Math.round((have / total) * 100) : 0} %)` : state.waiting ? '' : ' · connectez-vous pour voir celles que vous possédez'}</div>
       ${filterPanel(filters, { open: panel.open })}
       ${sort === 'set' ? bySet(holdings) : byPrice(holdings)}`);
   }
 
-  const tile = (item, showSet = false) => cardTile(item, { sets: catalog.sets, mine, showSet });
+  const tile = (item, showSet = false) => cardTile(item, { sets: catalog.sets, mine, owned, showSet });
 
   function bySet(holdings) {
-    const groups = album(catalog, holdings, prefs);
+    const groups = album(catalog, holdings, { rarities: prefs.rarities, show });
     if (!groups.length) return '<p class="state">Aucune carte avec ces filtres.</p>';
     // Une extension par bloc repliable : la liste dépliée entière ferait plus de 40 écrans de haut.
     return `<p style="text-align:right;margin:8px 0 0"><button type="button" class="link" id="toggle-all">${openSets.size ? 'Tout replier' : 'Tout déplier'}</button></p>`
@@ -75,7 +78,7 @@ export async function render(root, { catalog, snapshot, store, param }) {
   }
 
   function byPrice(holdings) {
-    const list = albumByPrice(catalog, holdings, snapshot, { rarities: prefs.rarities, show: prefs.show, dir: sort });
+    const list = albumByPrice(catalog, holdings, snapshot, { rarities: prefs.rarities, show, dir: sort });
     if (!list.length) return '<p class="state">Aucune carte avec ces filtres.</p>';
     const rest = list.length - shownByPrice;
     return `<div class="grid" data-key="grid" style="margin-top:12px">${list.slice(0, shownByPrice).map(({ card, trend }) => tile({ card, price: trend }, true)).join('')}</div>
@@ -96,9 +99,9 @@ export async function render(root, { catalog, snapshot, store, param }) {
     savePrefs('album', prefs);
     draw();
   });
-  wireActions(root, { mine: () => mine, store, cardOf: (id) => catalog.byId.get(id), onChange: draw });
+  wireActions(root, { mine: () => state.mine, store, cardOf: (id) => catalog.byId.get(id), onChange: draw });
   root._target = param;
-  root._refresh = async () => { if (connected) await rereadMine(mine, store); draw(); };
+  root._refresh = async () => { if (state.mine) await rereadMine(state.mine, store); draw(); };
   draw();
 }
 

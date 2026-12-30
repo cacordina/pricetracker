@@ -3,12 +3,10 @@ import { COL, displayName, priceOf } from '../lib/model.js';
 import { formatEuro, formatPct } from '../lib/format.js';
 import { marketList } from '../lib/market.js';
 import { collectionValue, completion, wishStatus, sortWishes, topOwned, collectionMovers } from '../lib/collection.js';
-import { cardImg, cardRow, listChange, esc, loadPrefs, savePrefs } from '../lib/ui.js';
+import { cardImg, cardRow, listChange, esc, collectionSoon, loadPrefs, savePrefs } from '../lib/ui.js';
 import { actionButtons, wireActions } from '../lib/actions.js';
 import { frDate } from '../lib/chart.js';
 import { patchHtml } from '../lib/patch.js';
-
-const WAIT_MS = 300; // au-delà, l'accueil s'affiche sans attendre la sauvegarde
 
 const ICON = {
   add: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="3.500" width="14" height="17" rx="2"/><path d="M12 8.500v7M8.500 12h7"/></svg>',
@@ -18,25 +16,9 @@ const ICON = {
 };
 
 export async function render(root, { catalog, snapshot, store }) {
-  // Sans connexion, l'accueil reste utile : seules les parties « ma collection » changent. `mine` : pour les boutons des cartes.
-  let holdings = null, wishes = [], mine = null, waiting = false;
-  const loading = Promise.all([store.listHoldings(), store.listWishes()]).catch(() => null); // non connecté ou service indisponible
-  function received(answer) {
-    waiting = false;
-    [holdings, wishes] = answer ?? [null, []];
-    mine = holdings && { owned: new Map(holdings.map((h) => [h.id_product, h.qty])), wished: new Set(wishes.map((w) => w.id_product)), targets: new Map(wishes.map((w) => [w.id_product, w.target_cents ?? null])) };
-  }
-  let timer;
-  const late = new Promise((resolve) => { timer = setTimeout(resolve, WAIT_MS, 'late'); });
-  const first = await Promise.race([loading, late]);
-  clearTimeout(timer);
-  if (first !== 'late') received(first);
-  else {
-    // La réponse tarde : la dernière collection connue, sans boutons car elle peut dater, sinon une place réservée.
-    waiting = true;
-    ({ holdings, wishes } = store.lastKnown() ?? { holdings, wishes });
-    loading.then((answer) => { received(answer); draw(); });
-  }
+  // Sans connexion, l'accueil reste utile : seules les parties « ma collection » changent.
+  let holdings, wishes, mine, waiting; // voir collectionSoon
+  const state = await collectionSoon(store, () => draw());
 
   const movers = (tab) => marketList(catalog, snapshot, { rarities: ['AR', 'SAR'], tab, window: 7, minCents: 500, limit: 12 });
   const ups = movers('up');
@@ -46,7 +28,9 @@ export async function render(root, { catalog, snapshot, store }) {
 
   // Repérées par une clé : une partie qui apparaît plus tard ne fait pas recréer les autres (voir patch.js).
   const block = (key, html) => (html ? `<section data-key="${key}">${html}</section>` : '');
-  const draw = () => patchHtml(root, `
+  function draw() {
+    ({ holdings, wishes, mine, waiting } = state);
+    patchHtml(root, `
     <a class="searchbox" href="#/recherche">${ICON.search}Nom, extension ou numéro</a>
     ${block('hero', hero())}
     <div class="quick">
@@ -60,6 +44,7 @@ export async function render(root, { catalog, snapshot, store }) {
     ${block('deals', strip(lowReady ? 'Au plus bas depuis 30 jours' : 'Sous leur moyenne 30 jours', deals, 'Aucune bonne affaire aujourd’hui.'))}
     ${block('done', doneBlock())}
     <p class="muted" style="text-align:center;margin-top:26px">Prix Cardmarket du ${esc(frDate(snapshot.date))}</p>`);
+  }
 
   // « Bonnes affaires » ouvre le Marché directement sur cet onglet ; « Voir tout » la collection triée par variation.
   root.addEventListener('click', (event) => {
