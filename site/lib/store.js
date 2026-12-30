@@ -48,14 +48,41 @@ async function run(build) {
   return result;
 }
 
-export async function getSession() {
-  if (!isConfigured()) return null;
+// Au-delà, on n'attend plus le réseau quand l'appareil a de quoi afficher quelque chose.
+const NETWORK_WAIT_MS = 5000;
+
+/** `promise`, ou `fallback()` si elle n'a pas répondu à temps (tout de suite si l'appareil se sait hors connexion). */
+function orAfterWait(promise, fallback) {
+  let timer;
+  const late = new Promise((resolve) => { timer = setTimeout(() => resolve(fallback()), navigator.onLine === false ? 0 : NETWORK_WAIT_MS); });
+  return Promise.race([promise, late]).finally(() => clearTimeout(timer));
+}
+
+/** Session gardée sur l'appareil par la bibliothèque, même expirée, ou null. Sert à savoir de qui est la copie locale. */
+function storedSession() {
   try {
-    const { data } = await sb().auth.getSession();
-    return data.session ?? null;
+    const session = JSON.parse(localStorage.getItem(`sb-${new URL(SUPABASE_URL).hostname.split('.')[0]}-auth-token`) ?? 'null');
+    return session?.user?.id ? session : null;
   } catch {
     return null;
   }
+}
+
+/**
+ * Session en cours, ou null. Au bout d'une heure, la bibliothèque doit la renouveler par le réseau : sans réseau, elle insiste
+ * longtemps puis n'en rend aucune. On rend alors celle gardée sur l'appareil (elle est effacée si le compte est vraiment déconnecté).
+ */
+export async function getSession() {
+  if (!isConfigured()) return null;
+  const asked = (async () => {
+    try {
+      const { data, error } = await sb().auth.getSession();
+      return data.session ?? (error ? storedSession() : null);
+    } catch {
+      return null;
+    }
+  })();
+  return storedSession() ? orAfterWait(asked, storedSession) : asked;
 }
 
 async function requireSession() {
@@ -109,28 +136,44 @@ export function onAuthChange(callback) {
 // Dernière collection et dernières envies reçues, gardées sur l'appareil pour les consulter hors connexion.
 const OFFLINE_PREFIX = 'carnet:offline:';
 
+const copyKey = (what, userId) => `${OFFLINE_PREFIX}${what}:${userId}`;
+function readCopy(what) {
+  try {
+    const copy = JSON.parse(localStorage.getItem(copyKey(what, storedSession()?.user.id)) ?? 'null');
+    return Array.isArray(copy) ? copy : null;
+  } catch {
+    return null; // copie illisible ou stockage bloqué
+  }
+}
+
+// Listes dont la dernière lecture vient de la copie. Elle peut dater (autre appareil) : la modifier enregistrerait une quantité
+// calculée sur un ancien nombre. Lecture seule jusqu'à la prochaine lecture réussie.
+const copied = new Set();
+function requireFresh(what) {
+  if (copied.has(what)) throw new StoreError('network', 'Affichage hors connexion, peut-être ancien : rouvrez cet écran avec du réseau pour modifier.');
+}
+
 /**
  * Lit une liste en entier, page par page (voir pages.js) ; `build` doit donner un ordre sans égalité possible.
- * Si le service est injoignable, rend la dernière copie gardée pour cet utilisateur.
+ * Si le service est injoignable, ou trop lent, rend la dernière copie gardée pour cet utilisateur.
  */
 async function readWithCopy(what, build) {
-  const session = await requireSession();
-  const key = `${OFFLINE_PREFIX}${what}:${session.user.id}`;
-  try {
+  const fresh = (async () => {
+    const session = await requireSession();
     const data = await readAll(async (from) => {
       const { data: rows, count } = await run((db) => build(db).range(from, from + PAGE_SIZE - 1));
       return { rows, count };
     });
-    try { localStorage.setItem(key, JSON.stringify(data)); } catch { /* stockage plein ou bloqué : tant pis */ }
-    return data;
-  } catch (err) {
-    if (err.code === 'network') {
-      let copy = null;
-      try { copy = JSON.parse(localStorage.getItem(key) ?? 'null'); } catch { /* copie illisible */ }
-      if (Array.isArray(copy)) return copy;
-    }
+    try { localStorage.setItem(copyKey(what, session.user.id), JSON.stringify(data)); } catch { /* stockage plein ou bloqué : tant pis */ }
+    return { data };
+  })();
+  const copy = readCopy(what);
+  const answer = !copy ? await fresh : await orAfterWait(fresh.catch((err) => {
+    if (err.code === 'network') return null;
     throw err;
-  }
+  }), () => null);
+  if (answer) copied.delete(what); else copied.add(what);
+  return answer?.data ?? copy;
 }
 
 function forgetCopies() {
@@ -146,6 +189,7 @@ export async function listHoldings() {
 
 /** Prix d'achat par exemplaire (centimes) et date d'achat ("AAAA-MM-JJ") d'une carte possédée ; null efface. */
 export async function setPurchase(idProduct, { paidCents = null, boughtOn = null }) {
+  requireFresh('holdings');
   await requireSession();
   await run((db) => db.from('holdings')
     .update({ paid_cents: paidCents, bought_on: boughtOn, updated_at: new Date().toISOString() })
@@ -162,6 +206,7 @@ const UNDO_MS = 5 * 60000;
  * { paid_cents, bought_on }, sinon null.
  */
 export async function setHolding(idProduct, qty) {
+  requireFresh('holdings');
   await requireSession();
   if (qty <= 0) {
     const { data } = await run((db) => db.from('holdings').delete().eq('id_product', idProduct).select('paid_cents, bought_on'));
@@ -185,6 +230,7 @@ export async function listWishes() {
 }
 
 export async function setWish(idProduct, targetCents) {
+  requireFresh('wishes');
   await requireSession();
   await run((db) => db.from('wishes').upsert(
     { id_product: idProduct, target_cents: targetCents ?? null },
@@ -193,6 +239,7 @@ export async function setWish(idProduct, targetCents) {
 }
 
 export async function removeWish(idProduct) {
+  requireFresh('wishes');
   await requireSession();
   await run((db) => db.from('wishes').delete().eq('id_product', idProduct));
 }
