@@ -334,7 +334,6 @@ public class ScanActivity extends Activity implements TextureView.SurfaceTexture
         Guide(Context context) {
             super(context);
             paint.setStrokeWidth(3 * getResources().getDisplayMetrics().density);
-            around.setFillType(Path.FillType.EVEN_ODD);
         }
 
         /** Le rectangle analysé, dans l'écran. */
@@ -348,7 +347,8 @@ public class ScanActivity extends Activity implements TextureView.SurfaceTexture
         @Override
         protected void onDraw(Canvas canvas) {
             float round = card.width() * 0.04f;
-            around.rewind();
+            around.rewind(); // remet aussi le remplissage par défaut
+            around.setFillType(Path.FillType.EVEN_ODD);
             around.addRect(0, 0, getWidth(), getHeight(), Path.Direction.CW);
             around.addRoundRect(card, round, round, Path.Direction.CW);
             paint.setStyle(Paint.Style.FILL);
