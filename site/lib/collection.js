@@ -170,11 +170,12 @@ export function topOwned(holdings, catalog, snapshot, n = 3) {
 }
 
 /**
- * Mouvements de la collection sur 7 jours (variation du prix retenu, d7) : les plus fortes hausses et baisses
- * parmi les cartes possédées, et l'évolution de la valeur des cartes dont la variation est connue.
- * `deltaCents` : gain ou perte sur 7 jours pour la quantité possédée. `known` = false tant qu'aucune variation n'existe.
+ * Mouvements de la collection sur 7 jours (variation du prix retenu, d7 ; `days: 30` pour d30) : les plus fortes hausses
+ * et baisses parmi les cartes possédées, et l'évolution de la valeur des cartes dont la variation est connue.
+ * `deltaCents` : gain ou perte sur la période pour la quantité possédée. `known` = false tant qu'aucune variation n'existe.
+ * Calculé sur l'instantané seul : aucun historique à charger.
  */
-export function collectionMovers(holdings, catalog, snapshot, { n = 3 } = {}) {
+export function collectionMovers(holdings, catalog, snapshot, { n = 3, days = 7 } = {}) {
   const items = [];
   let nowCents = 0;
   let thenCents = 0;
@@ -182,7 +183,7 @@ export function collectionMovers(holdings, catalog, snapshot, { n = 3 } = {}) {
     const card = catalog.byId.get(h.id_product);
     const row = snapshot.cards[h.id_product];
     const price = priceOf(row);
-    const change = row?.[COL.d7] ?? null;
+    const change = row?.[days === 30 ? COL.d30 : COL.d7] ?? null;
     if (!card || price === null || change === null || change <= -100) continue;
     const before = Math.round(price / (1 + change / 100));
     nowCents += price * h.qty;

@@ -1,9 +1,8 @@
 // Accueil : la collection en vitrine, puis ce qui mérite un coup d'œil aujourd'hui.
-import { loadHistories } from '../lib/data.js';
 import { COL, displayName, priceOf } from '../lib/model.js';
 import { formatEuro, formatPct } from '../lib/format.js';
 import { marketList } from '../lib/market.js';
-import { collectionValue, collectionChange, completion, wishStatus, sortWishes, topOwned, collectionMovers } from '../lib/collection.js';
+import { collectionValue, completion, wishStatus, sortWishes, topOwned, collectionMovers } from '../lib/collection.js';
 import { cardImg, cardRow, listChange, esc, loadPrefs, savePrefs, mineTags } from '../lib/ui.js';
 import { frDate } from '../lib/chart.js';
 
@@ -68,10 +67,15 @@ export async function render(root, { catalog, snapshot, store }) {
         ${fan(ups.slice(0, 3).map((m) => m.card))}</a>`;
     }
     const value = collectionValue(holdings, snapshot);
+    // Variation sur 30 jours tirée de l'instantané (d30 de chaque carte) : aucun historique à charger.
+    const change = collectionMovers(holdings, catalog, snapshot, { days: 30 });
+    const changeText = change.known && change.pct !== null
+      ? `<span class="${change.deltaCents >= 0 ? 'up' : 'down'}">${change.deltaCents >= 0 ? '+' : ''}${formatEuro(change.deltaCents)} (${formatPct(change.pct)})</span> sur 30 jours`
+      : 'Variation dès le deuxième relevé';
     return `<a class="hero" href="#/collection" id="hero">
       <div class="txt"><div class="muted">Ma collection · ${value.count} carte${value.count > 1 ? 's' : ''}</div>
         <div class="big">${formatEuro(value.totalCents)}</div>
-        <div id="hero-change" class="muted">&nbsp;</div></div>
+        <div id="hero-change" class="muted">${changeText}</div></div>
       ${fan(topOwned(holdings, catalog, snapshot, 3))}</a>`;
   }
 
@@ -119,18 +123,5 @@ export async function render(root, { catalog, snapshot, store }) {
       ${started.map((s) => `<a class="meter-row" href="#/album/${encodeURIComponent(s.set)}">
         <div class="line"><span>${esc(s.set)} <span class="muted">${esc(s.name)}</span></span><span>${s.owned}/${s.total}</span></div>
         <div class="meter${s.owned === s.total ? ' full' : ''}"><i style="width:${s.pct}%"></i></div></a>`).join('')}`;
-  }
-
-  // La variation sur 30 jours demande les historiques : on l'ajoute après coup, sans retarder l'affichage.
-  if (holdings?.length) {
-    const sets = [...new Set(holdings.map((h) => catalog.byId.get(h.id_product)?.s).filter(Boolean))];
-    loadHistories(sets).then((histories) => {
-      const change = collectionChange(holdings.filter((h) => catalog.byId.has(h.id_product)), histories, '30');
-      const el = root.querySelector('#hero-change');
-      if (!el) return;
-      el.innerHTML = change
-        ? `<span class="${change.deltaCents >= 0 ? 'up' : 'down'}">${change.deltaCents >= 0 ? '+' : ''}${formatEuro(change.deltaCents)} (${formatPct(change.pct)})</span> sur 30 jours`
-        : 'Variation dès le deuxième relevé';
-    }).catch(() => {});
   }
 }
