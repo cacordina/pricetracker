@@ -93,5 +93,9 @@ export async function render(root, { catalog, snapshot, store, param }) {
   const remember = (id) => { if (state.mine.owned.has(id)) savePrefs('quickadd', { ...loadPrefs('quickadd', {}), set: setId }); };
   wireActions(root, { mine: () => state.mine, store, cardOf: (id) => catalog.byId.get(id), onChange: (id) => { remember(id); draw(); } });
   draw();
-  root._refresh = async () => { if (state.mine) await rereadMine(state.mine, store); draw(); };
+  root._refresh = async () => {
+    if (state.waiting) throw new Error('collection pas encore lue'); // app.js reprend l'écran en entier : cette lecture date d'avant le changement
+    if (state.mine) await rereadMine(state.mine, store);
+    draw();
+  };
 }

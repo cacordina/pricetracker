@@ -101,7 +101,11 @@ export async function render(root, { catalog, snapshot, store, param }) {
   });
   wireActions(root, { mine: () => state.mine, store, cardOf: (id) => catalog.byId.get(id), onChange: draw });
   root._target = param;
-  root._refresh = async () => { if (state.mine) await rereadMine(state.mine, store); draw(); };
+  root._refresh = async () => {
+    if (state.waiting) throw new Error('collection pas encore lue'); // app.js reprend l'écran en entier : cette lecture date d'avant le changement
+    if (state.mine) await rereadMine(state.mine, store);
+    draw();
+  };
   draw();
 }
 

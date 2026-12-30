@@ -148,6 +148,34 @@ await check('accueil : affiché avant la réponse de la collection, avec la dern
     await page.evaluate(() => { localStorage.removeItem('slowStore'); localStorage.removeItem('lastKnown'); });
   }
 });
+await check('collection et envies : dernière liste connue affichée avant la réponse, puis mise à jour sur place', async () => {
+  await go('#/accueil');
+  const { copy, id } = await page.evaluate(() => {
+    const { holdings, wishes } = window.__store, [wish] = wishes.values();
+    return { copy: JSON.stringify({ holdings: [...holdings.values()].slice(0, 2), wishes: [{ ...wish, target_cents: 777 }] }), id: [...holdings.keys()][0] };
+  });
+  await page.evaluate((copy) => { localStorage.setItem('slowStore', '6000'); localStorage.setItem('lastKnown', copy); }, copy);
+  try {
+    for (const [hash, item, early, final] of [['#/collection', `.tile[href="#/carte/${id}"]`, /^3 cartes/m, /^6 cartes/m], ['#/envies', '.row', /Cible 7,77/, /Cible 0,01/]]) {
+      await page.goto('about:blank');
+      const start = Date.now();
+      await page.goto(base + hash);
+      await page.locator(`#view ${item}`).first().waitFor({ timeout: 10000 });
+      expect(Date.now() - start < 5500, `${hash} attend la réponse`);
+      const text = () => page.innerText('#view');
+      expect(early.test(await text()) && await page.locator('.acts').count() === 0, `${hash} en attendant : ${(await text()).slice(0, 200)}`);
+      if (hash === '#/collection') await page.locator('#chart canvas').waitFor({ timeout: 4000 });
+      await page.evaluate((item) => { document.querySelector(`#view ${item}`).__same = true; }, item);
+      await page.locator('.acts').first().waitFor({ timeout: 9000 }); await page.waitForTimeout(500);
+      expect(final.test(await text()), `${hash} non mis à jour : ${(await text()).slice(0, 200)}`);
+      expect(await page.evaluate((item) => document.querySelector(`#view ${item}`).__same === true, item), `${hash} : cartes recréées`);
+      if (hash === '#/collection') expect(await page.locator('#chart canvas').count() === 1, 'courbe absente ou en double');
+      else expect(await page.locator('#alerts .box').count() === 1, 'réglage des alertes absent ou en double');
+    }
+  } finally {
+    await page.evaluate(() => { localStorage.removeItem('slowStore'); localStorage.removeItem('lastKnown'); });
+  }
+});
 await check('extensions, page d’une extension, album : affichés avant la réponse de la collection, puis complétés sur place', async () => {
   await go('#/accueil');
   const owned = catalog.cards.find((c) => c.r === 'AR'); // la première carte de tests/e2e/fake-store.js

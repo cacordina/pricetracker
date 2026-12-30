@@ -119,19 +119,19 @@ export async function mineSoon(store, onLate, { waitMs = 300, required = false }
 }
 
 /**
- * Collection et envies pour un écran qui en montre l'état (accueil, extensions, album), sans le bloquer : si elles n'arrivent pas
+ * Collection et envies pour un écran qui en montre l'état (accueil, extensions, album, collection, envies), sans le bloquer : si elles n'arrivent pas
  * en `waitMs`, l'écran s'affiche avec la dernière copie de l'appareil, puis `onFresh()` est appelé quand elles sont lues.
- * Rend { holdings, wishes, owned, mine, waiting }, tenu à jour : `holdings` et `owned` (Map id → quantité) sont null si rien n'est
+ * Rend { holdings, wishes, owned, mine, waiting, error }, tenu à jour : `holdings` et `owned` (Map id → quantité) sont null si rien n'est
  * connu ; `mine` (boutons des cartes, voir loadMine) reste null tant que seule la copie, peut-être ancienne, est connue.
  * `needed` : l'écran n'a pas de sens sans collection (filtre « manquantes »), attendre s'il n'y a pas de copie.
  */
 export async function collectionSoon(store, onFresh, { waitMs = 300, needed = false } = {}) {
   const state = {
-    holdings: null, wishes: [], mine: null, waiting: false,
+    holdings: null, wishes: [], mine: null, waiting: false, error: null,
     get owned() { return this.mine?.owned ?? (this.holdings && asMine(this.holdings, []).owned); },
   };
   let read = false;
-  const loading = Promise.all([store.listHoldings(), store.listWishes()]).catch(() => null).then((answer) => { // null : non connecté, ou panne
+  const loading = Promise.all([store.listHoldings(), store.listWishes()]).catch((error) => { state.error = error; }).then((answer) => { // rien : non connecté, ou panne
     const [holdings, wishes] = answer ?? [null, []];
     Object.assign(state, { holdings, wishes, mine: holdings && asMine(holdings, wishes), waiting: false });
     read = true;
@@ -203,7 +203,7 @@ export function mineTags(id, mine) {
  * « envie » et « je l'ai » de la carte à la place (voir actions.js).
  */
 export function cardRow(card, sets, { trend, change, sub = '', tagsHtml = '', mine = null, acts = '' }) {
-  return `<a class="row" href="#/carte/${card.id}">
+  return `<a class="row" data-key="${card.id}" href="#/carte/${card.id}">
     ${cardImg(card, sets)}
     <div class="name"><b>${esc(displayName(card))}</b>
       <div class="muted">${esc(card.s)} ${esc(card.n)}${rarityTag(card)} ${mineTags(card.id, mine)} ${tagsHtml}</div>
