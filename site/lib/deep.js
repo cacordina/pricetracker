@@ -8,6 +8,7 @@
 
 import { createDetector } from './detect.js';
 import { createRunner } from './engine.js';
+import { nativeRunner } from './native.js';
 
 export const MATCHER = 'matcher-int8.onnx';
 export const DETECTOR = 'detector.onnx'; // cartes d'une image, par leurs coins (live)
@@ -173,15 +174,19 @@ export async function dropStale(cache, urls) {
 /** Adresse d'un fichier du modèle : elle ne change que si son contenu change (`files`, voir assemble-site.mjs). */
 export const modelUrl = (base, name, spec) => `${base}/${name}?v=${spec.files?.[name] ?? spec.version ?? ''}`;
 
-/** Prépare le moteur et la lecture des fichiers de `base` (data/cardcorpus) : { ort, spec, bytes(name) }. */
-async function openModels(base, { fetchImpl = fetch, ortImpl = null } = {}) {
-  const specRes = await fetchImpl(`${base}/spec.json`, { cache: 'no-cache' });
-  if (!specRes.ok) throw new Error(`modèle non publié (HTTP ${specRes.status})`);
-  const spec = await specRes.json();
+async function readSpec(base, { fetchImpl = fetch } = {}) {
+  const res = await fetchImpl(`${base}/spec.json`, { cache: 'no-cache' });
+  if (!res.ok) throw new Error(`modèle non publié (HTTP ${res.status})`);
+  return res.json();
+}
+
+/** Prépare la lecture des fichiers de `base` (data/cardcorpus)  et, sauf `engine: false`, le moteur : { ort, spec, bytes(name) }. */
+async function openModels(base, { fetchImpl = fetch, ortImpl = null, engine = true } = {}) {
+  const spec = await readSpec(base, { fetchImpl });
   const cache = await openCache();
   if (cache && spec.files) await dropStale(cache, Object.keys(spec.files).map((name) => modelUrl(base, name, spec))).catch(() => {});
-  const ort = ortImpl ?? await import(/* @vite-ignore */ `${ORT_BASE}ort.wasm.min.mjs`);
-  if (!ortImpl) {
+  const ort = ortImpl ?? (engine ? await import(/* @vite-ignore */ `${ORT_BASE}ort.wasm.min.mjs`) : null);
+  if (ort && !ortImpl) {
     ort.env.wasm.wasmPaths = ORT_BASE;
     // Plusieurs fils seulement si la page est isolée (SharedArrayBuffer) ; GitHub Pages ne l'est pas.
     ort.env.wasm.numThreads = globalThis.crossOriginIsolated ? Math.min(4, navigator.hardwareConcurrency || 1) : 1;
@@ -194,8 +199,9 @@ export async function loadDetector(base, options) {
   return createDetector(await loadCpuRunner(base, DETECTOR, options));
 }
 
-/** Le réseau du fichier `name` sur le processeur principal. */
-export async function loadCpuRunner(base, name, options) {
+/** Le réseau du fichier `name` sur le processeur principal ; `native` : par l'application Android, si possible (voir native.js). */
+export async function loadCpuRunner(base, name, { native = null, ...options } = {}) {
+  if (native) return nativeRunner(native, name, modelUrl(base, name, await readSpec(base, options)), () => loadCpuRunner(base, name, options));
   const { ort, bytes } = await openModels(base, options);
   return createRunner(ort, await bytes(name));
 }
@@ -217,15 +223,15 @@ export async function loadGpuRunner(base, name) {
  * Charge le modèle et le catalogue (dans le worker). `base` : dossier des fichiers (data/cardcorpus).
  * Renvoie { embed(rgba, w, h) → Float32Array, index, spec }, ou lève une erreur (fichiers pas encore publiés…).
  */
-export async function loadDeep(base, options) {
-  const { ort, spec, bytes } = await openModels(base, options);
-  const [model, ids, mean, pca, scale, rows] = await Promise.all([
-    bytes(MATCHER), bytes('ids.u32'), bytes('pca-mean.f32'), bytes('pca-128.f32'), bytes('pca-scale.f32'), bytes('catalog-pca128.i8'),
+export async function loadDeep(base, { native = null, ...options } = {}) {
+  const { ort, spec, bytes } = await openModels(base, { ...options, engine: !native });
+  const [run, ids, mean, pca, scale, rows] = await Promise.all([
+    native ? loadCpuRunner(base, MATCHER, { native, ...options }) : bytes(MATCHER).then((model) => createRunner(ort, model)), bytes('ids.u32'), bytes('pca-mean.f32'), bytes('pca-128.f32'), bytes('pca-scale.f32'), bytes('catalog-pca128.i8'),
   ]);
-  const run = await createRunner(ort, model);
   const index = createDeepIndex({
     ids: new Uint32Array(ids), mean: new Float32Array(mean), pca: new Float32Array(pca), scale: new Float32Array(scale), rows: new Int8Array(rows),
   });
+  const pixel = { low: spec.mean.map((m, k) => -m / spec.std[k]), step: spec.std.map((s) => 1 / 255 / s) }; // voir modelInput, et pack (native.js)
   return {
     spec,
     index,
@@ -234,7 +240,7 @@ export async function loadDeep(base, options) {
       const plane = 3 * IN_W * IN_W;
       const x = new Float32Array(plane * cards.length);
       cards.forEach((c, i) => x.set(modelInput(c.rgba, c.width, c.height, spec), i * plane));
-      const f = await run({ x, dims: [cards.length, 3, IN_W, IN_W] }), D = f.length / cards.length;
+      const f = await run({ x, dims: [cards.length, 3, IN_W, IN_W], scale: pixel }), D = f.length / cards.length;
       return cards.map((_, i) => {
         const vec = f.slice(i * D, (i + 1) * D);
         let n = 0;

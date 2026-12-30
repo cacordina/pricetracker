@@ -488,6 +488,12 @@ async function scannerPage() {
       const top = k < 0 ? [] : [{ id: window.__ids[k], distance: 20 }, ...window.__ids.slice(2).map((id) => ({ id, distance: 130 }))];
       return { hash: new Uint8Array(38).fill([0, 255, 0x55][k < 0 ? 2 : k]), top, pose: { turn: 0, tilt: 0 }, glare: 0, width, height, contour: null, seen: null };
     };
+    // vert : une carte que seul le renfort (détecteur du live) reconnaît
+    const live = async (rgba, width, height) => {
+      const at = (Math.floor(height / 2) * width + Math.floor(width / 2)) * 4, box = [[60, 90], [310, 90], [310, 440], [60, 440]];
+      return rgba[at + 1] > 100 && rgba[at] < 100 && rgba[at + 2] < 100 ? [{ quad: box, cards: [{ id: window.__ids[5], distance: 40 }] }] : [];
+    };
+    export const createAnalyzer = () => ({ liveReady: true, live, close() {} });
     export const acquireAnalyzer = () => ({ threaded: true, bitmaps: false, deepReady: false, look, photo: look, reset() {} });
     export const releaseAnalyzer = () => {};` }));
   const ids = catalog.cards.filter((c) => c.r === 'AR').slice(20, 28).map((c) => c.id);
@@ -509,7 +515,7 @@ async function scannerPage() {
       return stream;
     };
     // Lecture du numéro : lente ; `__reading` est la lecture en cours, dont l'essai peut choisir le texte.
-    window.Tesseract = { createWorker: async () => ({ setParameters: async () => {}, recognize: async () => { const mine = window.__reading = { text: '' }; await new Promise((r) => setTimeout(r, 1500)); if (window.__reading === mine) window.__reading = null; return { data: { text: mine.text } }; } }) };
+    window.Tesseract = { createWorker: async () => ({ setParameters: async () => {}, recognize: async () => { const mine = window.__reading = { text: window.__text ?? '' }; await new Promise((r) => setTimeout(r, 1500)); if (window.__reading === mine) window.__reading = null; return { data: { text: mine.text } }; } }) };
   }, ids);
   const tab = await visitor.newPage(), problems = [];
   tab.on('pageerror', (err) => problems.push(err.message));
@@ -576,6 +582,18 @@ await check('scan unitaire : la caméra filme toujours pendant qu’une carte es
   await done();
 });
 
+await check('scan unitaire : carte que seul le renfort reconnaît, puis la même encore devant la caméra', async () => {
+  const { tab, ids, scene, shown, again, done } = await scannerPage();
+  await scene('green');
+  await shown(5);
+  await again();
+  await tab.waitForTimeout(4000); // au-delà du délai où elle semble avoir quitté le cadre
+  expect(!await tab.locator(`#result a.row[href="#/carte/${ids[5]}"]`).count(), 'la carte déjà vue est reprise');
+  await scene('red');
+  await shown(0);
+  await done();
+});
+
 await check('scan unitaire : photo choisie alors qu’une carte est affichée', async () => {
   const { tab, scene, shown, done } = await scannerPage();
   await scene('red'); await shown(0);
@@ -585,6 +603,62 @@ await check('scan unitaire : photo choisie alors qu’une carte est affichée', 
   await scene('black'); await photo('black');
   await tab.locator('.banner', { hasText: 'Photo non reconnue' }).waitFor({ timeout: 8000 });
   await scene('red'); await shown(0); // la caméra a repris
+  await done();
+});
+
+// Application factice : la page demande les images par son port, comme à ScanActivity ; une couleur par carte.
+await check('caméra de l’application : cartes à la suite sans rien toucher, réédition corrigée par le numéro, ajout', async () => {
+  const { tab, ids, done } = await scannerPage();
+  await tab.goto(`${base}#/natif`);
+  await tab.waitForFunction(() => document.title === 'carnet-scan-pret');
+  await tab.evaluate(() => {
+    const { port1, port2 } = new MessageChannel();
+    window.__sent = [];
+    port2.onmessage = ({ data }) => {
+      const m = JSON.parse(data);
+      window.__sent.push(m);
+      if (m.t !== 'frame') return;
+      const c = Object.assign(document.createElement('canvas'), { width: m.w, height: Math.round(m.w * 88 / 63) }), x = c.getContext('2d');
+      x.fillStyle = window.__scene; x.fillRect(0, 0, c.width, c.height);
+      port2.postMessage(JSON.stringify({ t: 'frame', n: m.n, jpeg: window.__off ? null : c.toDataURL('image/jpeg').split(',')[1], refused: window.__off === 'refused' }));
+    };
+    window.postMessage('carnet', '*', [port1]);
+  });
+  const scene = (color) => tab.evaluate((c) => { window.__scene = c; }, color);
+  const shown = (k, timeout = 5000) => tab.locator(`#result a.row[data-id="${ids[k]}"]`).waitFor({ timeout });
+  await tab.locator('#say', { hasText: 'Présentez une carte' }).waitFor({ timeout: 5000 });
+  await scene('red'); await shown(0);
+  // numéro d'une autre édition proposée : elle passe en tête
+  const twin = catalog.cards.find((c) => c.id === ids[2]);
+  await tab.evaluate((text) => { window.__text = text; }, `${twin.s} ${twin.n}/${catalog.sets[twin.s].official}`);
+  await scene('blue'); await shown(1); await shown(2, 9000);
+  await tab.evaluate(() => { window.__text = ''; });
+  await tab.waitForTimeout(1200);
+  await shown(2); // la même image ne ramène pas la première proposition
+  await tab.click('[data-act=add]');
+  await tab.locator('.banner', { hasText: 'ajoutée à votre collection' }).waitFor({ timeout: 5000 });
+  await scene('black'); await tab.waitForTimeout(2200);
+  await scene('blue'); await shown(1); // retirée puis représentée
+  await tab.click('summary');
+  await tab.locator('#times', { hasText: 'Caméra de l’application : 3 cartes' }).waitFor({ timeout: 5000 });
+  await tab.click(`#result [data-act=open]`);
+  await tab.waitForFunction(() => window.__sent.some((m) => m.t === 'open'), null, { timeout: 5000 });
+  await scene('green'); await shown(5); // carte que seul le renfort reconnaît
+  await tab.evaluate(() => { window.__off = 'refused'; });
+  await tab.locator('#settings').waitFor({ timeout: 5000 });
+  await done();
+});
+
+await check('scanner : l’essai de la caméra de l’application n’est proposé que dans l’application, et rend la caméra', async () => {
+  const { tab, scene, shown, done } = await scannerPage();
+  expect(await tab.locator('#native').count() === 0, 'proposé hors de l’application');
+  await tab.addInitScript(() => { const ua = `${navigator.userAgent} CarnetLive/60`; Object.defineProperty(navigator, 'userAgent', { get: () => ua }); });
+  await tab.reload();
+  await tab.locator('#pill', { hasText: 'Recherche d’une carte' }).waitFor({ timeout: 5000 });
+  await tab.evaluate(() => { const v = document.querySelector('#video'); window.__track = v.srcObject.getTracks()[0]; const a = document.querySelector('#native'); a.addEventListener('click', (e) => e.preventDefault()); a.click(); });
+  expect(await tab.evaluate(() => window.__track.readyState) === 'ended', 'caméra gardée par la page');
+  await tab.evaluate(() => document.dispatchEvent(new Event('visibilitychange'))); // retour sur l'écran
+  await scene('red'); await shown(0);
   await done();
 });
 

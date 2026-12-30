@@ -121,8 +121,8 @@ export async function render(root, { catalog, snapshot, store }) {
   function show({ id, others, ms, tries }) {
     const card = catalog.byId.get(id);
     if (!card) return;
-    if (id !== shown) console.info(`Bulle : ${card.s} ${card.n}, ${id}`); // lu par le test de l'application
-    addDelay(ms, analyzer?.fineOnly);
+    if (id !== shown) console.info(`Bulle : ${card.s} ${card.n}, ${id}, ${analyzer?.mode}`); // lu par le test de l'application
+    addDelay(ms, analyzer?.mode);
     shown = id;
     box.classList.remove('old');
     const twin = catalog.byId.get(others[0]); // même illustration, autre édition : le prix peut être très différent

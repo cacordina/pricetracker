@@ -19,6 +19,9 @@
     <string name="update_loading">Téléchargement de la mise à jour…</string>
     <string name="update_failed">La mise à jour n’a pas pu s’installer.</string>
     <string name="close">Fermer la bulle</string>
+    <string name="scan_close">✕ Fermer</string>
+    <string name="scan_zoom">Zoom ×%1$s</string>
+    <string name="scan_torch">Lampe</string>
     <color name="icon_background">#0F1226</color>
     <style name="Theme.Carnet" parent="android:Theme.DeviceDefault.NoActionBar" />
 </resources>

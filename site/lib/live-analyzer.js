@@ -3,6 +3,7 @@
 import { acquireAnalyzer, createAnalyzer } from './analyzer.js';
 import { LIVE_SIDES } from './live.js';
 
+const FINE_ENOUGH_MS = 450; // calculs dans l'application : au-delà, le passage rapide reste utile
 const GPU_KEY = 'carnet:live-gpu';
 /**
  * Essayer le processeur graphique ? Le choix fait dans le diagnostic de l'écran Live, sinon oui sur Android seulement : mesuré sur
@@ -47,8 +48,10 @@ export function createLiveAnalyzer(index, { liveBase, onTime = () => {} }, { cre
       if (by.compareMs != null) onTime('comparaison', by.compareMs);
       return looks;
     },
-    /** Le passage fin est-il sur le processeur graphique ? Il va alors plus vite que le rapide et voit mieux : il suffit. */
-    get fineOnly() { return !!fine.engine?.gpu; },
+    /** Passage fin sur le processeur graphique, ou assez rapide dans l'application : il voit mieux que le rapide, il suffit. */
+    get fineOnly() { return !!fine.engine?.gpu || fine.engine?.nativeMs < FINE_ENOUGH_MS; },
+    /** Où se font les calculs, pour comparer les temps : 'application', 'graphique' ou 'principal'. */
+    get mode() { const e = fine.engine ?? fast.engine; return e?.native ? 'application' : e?.gpu ? 'graphique' : 'principal'; },
     /** Réponse du modèle pour une carte redressée : [{ id, sim }] ; vide s'il n'est pas chargé. */
     recognise: ({ rgba, width, height }) => (model?.deepReady ? timed('modèle', model.recognise(rgba, width, height)) : Promise.resolve([])),
     reset() { for (const a of all) a.reset(); },

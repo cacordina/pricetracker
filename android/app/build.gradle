@@ -1,6 +1,6 @@
 plugins { id 'com.android.application' version '9.4.0' }
 
-// Aucune bibliothèque : seulement Android. La reconnaissance est celle du site, chargée dans la bulle.
+// La reconnaissance est celle du site, chargée dans la bulle ; seuls les calculs des deux réseaux sont faits ici (Brain.java), par ONNX Runtime.
 android {
     namespace 'io.github.cacordina.carnet'
     compileSdk 36
@@ -14,8 +14,11 @@ android {
         buildConfigField 'String', 'ORIGIN', "\"$site\""
         buildConfigField 'String', 'UPDATES', "\"${findProperty('site') ? "$site/release.json" : 'https://api.github.com/repos/cacordina/pricetracker/releases/latest'}\""
         manifestPlaceholders = [cleartext: site.startsWith('http:') as String]
+        // les téléphones d'aujourd'hui ; l'émulateur pour la version de test. Un seul, car le moteur pèse une dizaine de Mo.
+        ndk { abiFilters findProperty('site') ? 'x86_64' : 'arm64-v8a' }
         versionName "1.${System.getenv('GITHUB_RUN_NUMBER') ?: '0'}"
     }
+    packaging { jniLibs { useLegacyPackaging true } } // moteur compressé : mise à jour plus courte à télécharger
     buildFeatures { buildConfig true }
     signingConfigs {
         release {
@@ -28,3 +31,6 @@ android {
     buildTypes { release { signingConfig signingConfigs.release } }
     compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
 }
+
+// Même version que le site (ORT_VERSION, site/lib/deep.js)
+dependencies { implementation 'com.microsoft.onnxruntime:onnxruntime-android:1.31.1' }

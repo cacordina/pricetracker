@@ -104,7 +104,7 @@ const server = createServer(async (req, res) => {
   try {
     let body = await readFile(join(siteDir, path || 'index.html'));
     if (!path) {
-      body = body.toString().replace('<body>', `<body><script>if (location.hash !== '#/bulle') document.write('<img id="test" src="carte-de-test" style="position:fixed;z-index:99;top:0;left:${50 - CARD_WIDTH * 50}vw;width:${CARD_WIDTH * 100}vw">'); addEventListener('hashchange', () => document.getElementById('test')?.remove())</script>`);
+      body = body.toString().replace('<body>', `<body><script>if (!['#/bulle', '#/natif'].includes(location.hash)) document.write('<img id="test" src="carte-de-test" style="position:fixed;z-index:99;top:0;left:${50 - CARD_WIDTH * 50}vw;width:${CARD_WIDTH * 100}vw">'); addEventListener('hashchange', () => document.getElementById('test')?.remove())</script>`);
     }
     res.writeHead(200, { 'content-type': TYPES[extname(path || 'index.html')] ?? 'application/octet-stream' }).end(body);
   } catch { res.writeHead(404).end(); }
@@ -141,6 +141,9 @@ try {
 
   step = 'reconnaissance';
   const line = await until('une carte reconnue', () => adb('logcat', '-d').match(/Bulle : (\S+ \S+, \d+)/)?.[1], 240000);
+  const log = adb('logcat', '-d');
+  if (!log.includes(`${line}, application`)) throw new Error(`calculs faits par la page et non par l'application : ${log.match(/.*Calculs.*/g)?.join(' | ')}`);
+  if (!/Calculs : detector\.onnx prêt/.test(log)) throw new Error('détecteur jamais chargé par l’application');
   await sleep(2000);
   await shot('2-reconnue');
   if (line !== `${card.s} ${card.n}, ${card.id}`) throw new Error(`carte attendue ${card.s} ${card.n}, reconnue : ${line}`);
@@ -198,6 +201,29 @@ try {
   await until('l’image de la caméra', () => nodes().some((n) => /Recherche d’une carte|Reflet sur la carte/.test(n.text)), 60000);
   await shot('4-camera');
   console.log('ok   caméra du scanner');
+
+  step = 'caméra de l’application';
+  const scanner = () => until('l’image de la caméra', () => nodes().some((n) => /Recherche d’une carte|Reflet sur la carte/.test(n.text)), 60000);
+  sh(`input swipe ${right / 2} ${bottom * 0.7} ${right / 2} ${bottom * 0.2} 300`);
+  await sleep(1500);
+  tapNode(await until('« Essayer la caméra de l’application »', () => nodes().find((n) => /^essayer la caméra de l’application/i.test(n.text)), 20000));
+  // ce texte n'est écrit qu'après l'analyse d'une première image de la caméra
+  const analysed = () => until('une image analysée', () => nodes().some((n) => /^(Présentez une carte|Reflet sur la carte|Carte vue)/.test(n.text)), 90000);
+  await analysed();
+  tapNode(await until('« Diagnostic »', () => nodes().find((n) => /^diagnostic/i.test(n.text)), 20000));
+  console.log(`     ${(await until('les mesures', () => nodes().find((n) => /images par seconde/.test(n.text)), 20000)).text}`);
+  sh(`input swipe ${right / 2} ${bottom * 0.9} ${right / 2} ${bottom * 0.65} 300`);
+  await sleep(1500);
+  await shot('4-camera-application');
+  sh('input keyevent KEYCODE_SLEEP'); // écran éteint : Android reprend la caméra
+  await sleep(4000);
+  sh('input keyevent KEYCODE_WAKEUP');
+  sh('wm dismiss-keyguard');
+  await sleep(4000);
+  await analysed();
+  sh('input keyevent KEYCODE_BACK');
+  await scanner();
+  console.log('ok   caméra de l’application, quittée et reprise, puis rendue au scanner du site');
 
   step = 'choix d’une photo';
   const file = join(shots, 'carte.webp');

@@ -75,7 +75,7 @@ export async function render(root, { catalog, snapshot, store }) {
       ${alike.length ? `<details open><summary class="muted">Même illustration, autre édition : ${alike.length} autre${alike.length > 1 ? 's' : ''}</summary>${alike.map(row).join('')}</details>` : ''}`;
     drawOwn();
     now.classList.remove('old');
-    if (ms) addDelay(ms, analyzer?.fineOnly);
+    if (ms) addDelay(ms, analyzer?.mode);
     seen = addSeen(seen, { id });
     savePrefs(SEEN_KEY, { ids: seen.map((e) => e.id) });
     drawSeen();
