@@ -7,7 +7,7 @@
 // En rafale : chaque carte reconnue s'empile sous la caméra, qui repart aussitôt ; on ajoute toute la pile d'un coup
 // (ou l'on s'en sert pour estimer un lot sans rien ajouter).
 import {
-  parseScan, mergeScans, pushToPile, pileTotal, savePileTo, ownedNow, createTracker, createEvidence, createImageTracker, preferRead, acceptMatch, checkWithNumber, sideways, poseName, GUIDE, UPRIGHT,
+  parseScan, mergeScans, ownedNow, createTracker, createEvidence, createImageTracker, preferRead, acceptMatch, checkWithNumber, sideways, poseName, GUIDE, UPRIGHT,
 } from '../lib/scan.js';
 import { prepare, readCardPasses, PASSES } from '../lib/ocr.js';
 import { nearest, hamming, SCAN_BYTES, SCAN_MAX_DISTANCE, SCAN_MIN_GAP, SCAN_MAX_DISTANCE_WITH_NUMBER, SCAN_FAST, SCAN_RULE } from '../lib/fingerprint.js';
@@ -21,6 +21,8 @@ import { DATA_URL } from '../config.js';
 import { displayName, priceOf } from '../lib/model.js';
 import { formatEuro } from '../lib/format.js';
 import { cardImg, esc, chips, onChip, loadPrefs, savePrefs } from '../lib/ui.js';
+import { createPile } from './pile.js';
+import { appVersion, APP_SCANNER } from '../lib/native.js';
 import { createScanClock, addScanTime, SITE } from '../lib/scan-times.js';
 
 const CARD_RATIO = 63 / 88;
@@ -42,21 +44,7 @@ const OPEN_MS = 10000; // caméra rouverte qui ne répond pas depuis ce temps : 
 const SAME_BACK_MS = 6000; // … et une carte difficile, que seul le renfort revoit, l'est encore à ce délai
 const SAME_GONE_MS = 1500; // carte affichée à l'instant : reconnue de nouveau quand elle a quitté le cadre depuis ce temps
 const BURST_PAUSE_MS = 400; // rafale : image figée un instant après chaque carte, le temps de voir qu'elle est prise
-const PILE_KEY = 'carnet:scanpile'; // pile de la rafale, gardée sur l'appareil (aller voir une fiche, app fermée par le téléphone…)
 const MODE_CHIPS = [{ value: 'one', label: 'Une carte' }, { value: 'burst', label: 'En rafale' }];
-
-/** Pile de la rafale : [{ id, qty, others: [id], check }], la dernière carte prise en tête. */
-function loadPile(catalog) {
-  try {
-    const pile = JSON.parse(localStorage.getItem(PILE_KEY) ?? '[]');
-    return Array.isArray(pile) ? pile.filter((e) => catalog.byId.has(e.id) && e.qty > 0) : [];
-  } catch {
-    return [];
-  }
-}
-function savePile(pile) {
-  try { localStorage.setItem(PILE_KEY, JSON.stringify(pile)); } catch { /* stockage bloqué : la pile vit le temps de l'écran */ }
-}
 
 /** Partie centrale de la source aux proportions `ratio` (celle que montre l'aperçu à l'écran), en pixels. */
 function cropBox(source, ratio = CARD_RATIO) {
@@ -175,12 +163,13 @@ export async function readNumber(source, catalog, { rect = null, quick = false, 
 const HINT = '<div class="muted" style="text-align:center">Placez la carte dans le cadre, bord à bord et bien à plat : elle est reconnue toute seule, sans appuyer.</div>';
 
 export async function render(root, { catalog, snapshot, store, param }) {
+  const photoOnly = param === 'photo'; // #/scan/photo : dans l'application, dont le scanner a sa propre caméra (views/natif.js)
   const diag = param === 'diag'; // #/scan/diag : distances et cadence affichées en direct, pour régler le scanner
   const prefs = loadPrefs('scan', { mode: 'one' });
   root.innerHTML = `
-    <h1>Scanner</h1>
+    <h1>${photoOnly ? 'Carte sur une photo' : 'Scanner'}</h1>
     <div class="modes" id="modes">${chips('mode', MODE_CHIPS, prefs.mode)}</div>
-    <div class="scan-frame" id="frame">
+    <div class="scan-frame" id="frame"${photoOnly ? ' style="display:none"' : ''}>
       <video id="video" playsinline muted></video>
       <canvas class="scan-still" id="still" aria-hidden="true" hidden></canvas>
       <div class="scan-guide" aria-hidden="true"><i></i><i></i><i></i><i></i><div class="scan-zone"></div></div>
@@ -193,8 +182,8 @@ export async function render(root, { catalog, snapshot, store, param }) {
     ${diag ? '<p class="muted" id="diag" style="font-size:12px"></p>' : ''}
     <div id="result"></div>
     <p style="text-align:center"><a class="link" href="#/live">Carte vue dans un live ›</a></p>
-    ${/ CarnetLive\/\d/.test(navigator.userAgent) ? '<p style="text-align:center"><a class="link" id="native" href="carnet:scan">Essayer la caméra de l’application ›</a></p>' : ''}
-    <p style="text-align:center"><label class="link" style="cursor:pointer">Choisir une photo<input type="file" id="file" accept="image/*" hidden></label></p>
+    ${appVersion() && appVersion() < APP_SCANNER ? '<p style="text-align:center"><a class="link" id="native" href="carnet:scan">Essayer la caméra de l’application ›</a></p>' : ''}
+    <p style="text-align:center"><label class="${photoOnly ? 'btn' : 'link'}" style="cursor:pointer">Choisir une photo<input type="file" id="file" accept="image/*" hidden></label></p>
     <p class="muted" style="text-align:center;font-size:12px">Second recours : modèle de reconnaissance <a href="https://github.com/cardcorpus/pokemon-card-scanner" target="_blank" rel="noopener">CardCorpus</a> (Apache 2.0, poids sous licence DINOv3). Built with DINOv3.</p>`;
 
   const frame = root.querySelector('#frame');
@@ -295,13 +284,10 @@ export async function render(root, { catalog, snapshot, store, param }) {
   let imageTimer = null;
   let owned = new Map();
   let connected = false;
-  let saving = false; // rafale : la pile est en cours d'enregistrement
   let currentSeen = null; // { hash, id } : image de la caméra et carte reconnue d'abord (avant correction ou choix) ; null pour une photo
   let current = null; // { card, others } : résultat affiché
-  const pile = loadPile(catalog); // rafale
   let fromPhoto = false; // reconnaissance d'une photo choisie (et non de la caméra)
   let lastTaken = null; // rafale : ids de la dernière carte prise (et de ses rééditions), à ne pas reprendre aussitôt
-  let openEntry = null; // rafale : entrée de la pile dont on affiche les autres possibilités
   const indexReady = loadFingerprints().then((i) => {
     index = i;
     if (!i || !alive) return;
@@ -311,11 +297,12 @@ export async function render(root, { catalog, snapshot, store, param }) {
   }, () => {});
 
   store.listHoldings()
-    .then((rows) => { owned = new Map(rows.map((r) => [r.id_product, r.qty])); connected = true; if (prefs.mode === 'burst') drawPile(); else if (current) drawResult(); })
+    .then((rows) => { owned = new Map(rows.map((r) => [r.id_product, r.qty])); connected = true; if (prefs.mode === 'burst') pile.draw(); else if (current) drawResult(); })
     .catch(() => {});
 
   const nameOf = nameOfCard(catalog);
   const price = (card) => priceOf(snapshot.cards[card.id]);
+  const pile = createPile({ box: resultBox, catalog, price, store, owned: () => owned, connected: () => connected, active: () => alive && prefs.mode === 'burst', onClear: () => { lastTaken = null; } });
 
   // ---------- Caméra ----------
   function stop() {
@@ -689,8 +676,8 @@ export async function render(root, { catalog, snapshot, store, param }) {
     lastHash = null;
     playCamera();
     pill.textContent = stream ? 'Reprise de la caméra…' : pill.textContent;
-    if (prefs.mode === 'burst') drawPile();
-    else resultBox.innerHTML = HINT;
+    if (prefs.mode === 'burst') pile.draw();
+    else resultBox.innerHTML = photoOnly ? '' : HINT;
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }
 
@@ -707,12 +694,10 @@ export async function render(root, { catalog, snapshot, store, param }) {
     freezeImage();
     frame.classList.add('hit');
     navigator.vibrate?.(60);
-    const entry = pushToPile(pile, { id: card.id, others: others.slice(0, alternatives).map((c) => c.id), check });
+    const entry = pile.take(card, others.slice(0, alternatives), check);
     lastTaken = [entry.id, ...entry.others];
     showToast(`+ ${displayName(card)} · ${formatEuro(price(card))}`);
     pill.textContent = check || fromPhoto ? 'Carte prise' : 'Carte prise · lecture du numéro…';
-    savePile(pile);
-    drawPile();
     // Numéro lu sur une copie de l'image, en arrière-plan : la caméra repart sans attendre la lecture (1 à 2 s).
     if (!check && !fromPhoto && stream) burstCheck(entry, frameCanvas(video), lastHash, pose, corners);
     await new Promise((resolve) => setTimeout(resolve, BURST_PAUSE_MS));
@@ -729,29 +714,12 @@ export async function render(root, { catalog, snapshot, store, param }) {
   /** Lecture du numéro sur `snapshot` (l'image de la carte prise) : corrige une réédition prise pour une autre. */
   async function burstCheck(entry, snapshot, hash, cardPose, cardAt) {
     const result = await read(snapshot, { rect: GUIDE, pose: cardPose, corners: cardAt }).catch(() => null);
-    if (!alive || !pile.includes(entry) || entry.picked) return; // écran quitté, carte retirée ou choisie à la main
+    if (!alive || !pile.untouched(entry)) return; // écran quitté, carte retirée ou choisie à la main
     const readCards = result?.candidates ?? [];
     const ranked = index && hash && readCards.length ? rankByImage(index, hash, readCards) : [];
     const out = checkWithNumber([entry.id, ...entry.others], readCards.map((c) => c.id), ranked, { maxDistance: SCAN_MAX_DISTANCE_WITH_NUMBER });
-    const [id, ...others] = out.ids;
-    entry.check = out.status;
-    if (id !== entry.id) {
-      entry.others = [entry.id, ...others.filter((o) => o !== entry.id)].slice(0, ALTERNATIVES);
-      entry.id = id;
-      mergeDuplicate(entry);
-      showToast(`Corrigée : ${displayName(catalog.byId.get(id))}`);
-    }
-    lastTaken = [...new Set([...(lastTaken ?? []), id])];
-    savePile(pile);
-    drawPile();
-  }
-
-  /** Après un changement de carte, une entrée qui en double une autre s'y ajoute. */
-  function mergeDuplicate(entry) {
-    const twin = pile.find((e) => e !== entry && e.id === entry.id);
-    if (!twin) return;
-    twin.qty += entry.qty;
-    pile.splice(pile.indexOf(entry), 1);
+    if (pile.checked(entry, out)) showToast(`Corrigée : ${displayName(catalog.byId.get(out.ids[0]))}`);
+    lastTaken = [...new Set([...(lastTaken ?? []), out.ids[0]])];
   }
 
   let toastTimer = null;
@@ -760,60 +728,6 @@ export async function render(root, { catalog, snapshot, store, param }) {
     toast.hidden = false;
     clearTimeout(toastTimer);
     toastTimer = setTimeout(() => { toast.hidden = true; }, 1600);
-  }
-
-  function drawPile(message = '') {
-    const total = pileTotal(pile, (id) => price(catalog.byId.get(id)));
-    const hint = '<div class="muted" style="text-align:center">Présentez les cartes l’une après l’autre dans le cadre : chacune rejoint la pile, sans rien toucher. Deux fois la même carte de suite : touchez + dans la pile.</div>';
-    if (!pile.length) {
-      resultBox.innerHTML = `${message ? `<div class="banner">${esc(message)}</div>` : ''}${hint}`;
-      return;
-    }
-    const rows = pile.map((entry, i) => {
-      const card = catalog.byId.get(entry.id);
-      const have = owned.get(entry.id) ?? 0;
-      const status = entry.check === 'checking' ? '' : entry.check === 'corrected' ? ' · <span class="up">corrigée</span>' : entry.check === 'confirmed' ? ' · <span class="up">✓ n°</span>' : '';
-      const alternatives = openEntry === entry && entry.others.length ? `<div class="grid pile-alts">${entry.others.map((id) => {
-        const c = catalog.byId.get(id);
-        return c ? `<button type="button" class="tile choice" data-act="swap" data-i="${i}" data-id="${id}">
-          ${cardImg(c, catalog.sets)}<div class="muted"><b>${esc(c.s)} ${esc(c.n)}</b></div><div class="muted">${formatEuro(price(c))}</div></button>` : '';
-      }).join('')}</div>` : '';
-      return `<div class="row pile-row">
-        ${cardImg(card, catalog.sets)}
-        <div class="name"><b>${esc(displayName(card))}</b>
-          <div class="muted">${esc(card.s)} ${esc(card.n)}${status}${have ? ` · déjà ×${have}` : ''}</div>
-          ${entry.others.length ? `<button type="button" class="link" data-act="alts" data-i="${i}">${openEntry === entry ? 'Masquer' : 'Pas la bonne ?'}</button>` : ''}</div>
-        <div class="price">${formatEuro(price(card) === null ? null : price(card) * entry.qty)}
-          <span class="stepper"><button type="button" data-act="less" data-i="${i}" aria-label="Un exemplaire de moins">−</button><b>${entry.qty}</b><button type="button" data-act="more" data-i="${i}" aria-label="Un exemplaire de plus">+</button></span></div>
-      </div>${alternatives}`;
-    }).join('');
-    resultBox.innerHTML = `
-      <div class="pile-head"><span><b>${total.count} carte${total.count > 1 ? 's' : ''}</b> · ${formatEuro(total.cents)}${total.unpriced ? ` <span class="muted">(${total.unpriced} sans prix)</span>` : ''}</span>
-        <button type="button" class="link" data-act="clear">Vider la pile</button></div>
-      ${message ? `<div class="banner">${esc(message)}</div>` : ''}
-      ${rows}
-      ${connected
-        ? `<button type="button" class="btn" data-act="addall"${saving ? ' disabled' : ''}>${saving ? 'Enregistrement…' : 'Tout ajouter à ma collection'}</button>`
-        : '<a class="btn" href="#/connexion">Se connecter pour ajouter la pile à ma collection</a>'}
-      ${hint}`;
-  }
-
-  /** Ajoute toute la pile à la collection ; en cas d'échec, ce qui n'est pas enregistré reste dans la pile. */
-  async function addPile() {
-    if (saving) return;
-    saving = true;
-    drawPile();
-    const { saved, error } = await savePileTo(pile, store, (id, qty) => { owned.set(id, qty); savePile(pile); });
-    saving = false;
-    savePile(pile);
-    if (!alive || prefs.mode !== 'burst') return;
-    if (error) {
-      drawPile(`Non enregistré : ${error.message}. Les cartes restantes sont toujours dans la pile.`);
-      return;
-    }
-    if (!pile.length) lastTaken = null;
-    const done = pileTotal(saved, (id) => price(catalog.byId.get(id)));
-    drawPile(`✓ ${done.count} carte${done.count > 1 ? 's' : ''} ajoutée${done.count > 1 ? 's' : ''} à votre collection (${formatEuro(done.cents)}).`);
   }
 
   onChip(root.querySelector('#modes'), (group, value) => {
@@ -829,7 +743,7 @@ export async function render(root, { catalog, snapshot, store, param }) {
   });
 
   function drawResult(message = '') {
-    const again = '<button type="button" class="btn sec" data-act="again">Scanner une autre carte</button>';
+    const again = photoOnly ? '' : '<button type="button" class="btn sec" data-act="again">Scanner une autre carte</button>';
     const { card, others } = current;
     const have = owned.get(card.id) ?? 0;
     const pad = (n) => (/^\d+$/.test(n) ? n.padStart(3, '0') : n); // comme imprimé : 079/096
@@ -871,35 +785,7 @@ export async function render(root, { catalog, snapshot, store, param }) {
     if (!button) return;
     const act = button.dataset.act;
     if (act === 'again') return resume();
-    const entry = pile[Number(button.dataset.i)];
-    if (act === 'clear') {
-      pile.length = 0;
-      lastTaken = null;
-      savePile(pile);
-      return drawPile();
-    }
-    if (act === 'addall') return addPile();
-    if (entry && (act === 'more' || act === 'less')) {
-      entry.qty += act === 'more' ? 1 : -1;
-      if (entry.qty <= 0) pile.splice(pile.indexOf(entry), 1);
-      savePile(pile);
-      return drawPile();
-    }
-    if (entry && act === 'alts') {
-      openEntry = openEntry === entry ? null : entry;
-      return drawPile();
-    }
-    if (entry && act === 'swap') {
-      const id = Number(button.dataset.id);
-      entry.others = [entry.id, ...entry.others.filter((o) => o !== id)];
-      entry.id = id;
-      entry.picked = true;
-      entry.check = null;
-      openEntry = null;
-      mergeDuplicate(entry);
-      savePile(pile);
-      return drawPile();
-    }
+    if (pile.act(button.dataset)) return;
     if (act === 'pick') {
       // La carte choisie prend la place de la proposition principale, qui passe dans les autres possibilités.
       const card = current.others.find((c) => c.id === Number(button.dataset.id));
@@ -935,6 +821,7 @@ export async function render(root, { catalog, snapshot, store, param }) {
     image.src = URL.createObjectURL(file);
     const before = pill.textContent;
     pill.textContent = 'Lecture de la photo…';
+    if (photoOnly && prefs.mode === 'one') resultBox.innerHTML = '<div class="muted" style="text-align:center">Lecture de la photo…</div>';
     try {
       await image.decode();
       await indexReady;
@@ -971,9 +858,9 @@ export async function render(root, { catalog, snapshot, store, param }) {
     }
   };
 
-  if (prefs.mode === 'burst') drawPile(); else resultBox.innerHTML = HINT;
+  if (prefs.mode === 'burst') pile.draw(); else resultBox.innerHTML = photoOnly ? '' : HINT;
 
-  root._start = () => { prepare().catch(() => {}); startCamera(); };
+  root._start = () => { prepare().catch(() => {}); if (!photoOnly) startCamera(); };
 }
 
 export function mounted(root) {

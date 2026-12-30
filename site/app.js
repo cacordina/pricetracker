@@ -5,7 +5,7 @@ import * as store from './lib/store.js';
 import { beginNavigation, placePage, endNavigation, addingPage } from './lib/nav.js';
 import { wireLongPress, openQuickSheet } from './lib/quick.js';
 import { wireCardList } from './lib/cardnav.js';
-import './lib/native.js'; // tout de suite : l'application Android envoie son port dès la page chargée
+import { appVersion, APP_SCANNER } from './lib/native.js'; // tout de suite : l'application Android envoie son port dès la page chargée
 import { applyTheme } from './lib/theme.js';
 import { skeleton, refreshWishDot, refreshStale, refreshOffline, registerServiceWorker } from './lib/shell.js';
 
@@ -27,6 +27,22 @@ const ROUTES = {
 };
 // Onglet de la barre du bas allumé pour chaque écran (null : aucun).
 const TAB_OF = { live: 'scan', marche: 'explorer', extensions: 'explorer', extension: 'explorer', album: 'explorer', recherche: null, carte: null, connexion: null };
+
+// Dans l'application Android, le scanner est le sien : le lien, touché, ouvre son écran (Site.java).
+if (appVersion() >= APP_SCANNER) {
+  document.addEventListener('click', (event) => {
+    const link = event.target.closest('a[href="#/scan"]');
+    if (!link) return;
+    link.setAttribute('href', 'carnet:scan');
+    setTimeout(() => link.setAttribute('href', '#/scan'));
+    // Au retour, l'écran montre les cartes ajoutées pendant ce temps.
+    document.addEventListener('visibilitychange', function back() {
+      if (document.hidden) return;
+      document.removeEventListener('visibilitychange', back);
+      if (!/^#\/(scan|live)/.test(location.hash)) redraw();
+    });
+  }, true);
+}
 
 const view = document.getElementById('view');
 let renderId = 0;
@@ -70,6 +86,12 @@ async function render() {
   }
 }
 
+/** Quantités changées : extension et album se mettent à jour sur place, sans recréer les images ; les autres écrans sont redessinés. */
+function redraw() {
+  const refresh = view.firstElementChild?._refresh;
+  if (refresh) refresh().catch(render); else render();
+}
+
 // Appui long sur une carte, dans n'importe quel écran : ajout rapide à la collection ou aux envies.
 // Le scanner et le live ne sont pas redessinés (ils perdraient la caméra ou le partage d'écran).
 wireLongPress(view, async (id) => {
@@ -80,9 +102,7 @@ wireLongPress(view, async (id) => {
       if (!changed) return;
       window.dispatchEvent(new Event('wishes-changed'));
       if (/^#\/(scan|live|natif)/.test(location.hash)) return;
-      // Extension et album se mettent à jour sur place, sans recréer les images ; les autres écrans sont redessinés.
-      const refresh = view.firstElementChild?._refresh;
-      if (refresh) refresh().catch(render); else render();
+      redraw();
     },
   });
 });

@@ -37,7 +37,7 @@ import org.json.JSONException;
 import org.json.JSONObject;
 
 /**
- * Essai : le scanner avec la caméra de l'application (Lens) au lieu de celle du site. En haut l'aperçu ; en dessous la page
+ * Le scanner, avec la caméra de l'application (Lens) : ouvert par l'onglet Scanner du site. En haut l'aperçu ; en dessous la page
  * #/natif du site, qui demande les images, reconnaît la carte et l'affiche (voir site/views/natif.js).
  */
 public class ScanActivity extends Activity implements TextureView.SurfaceTextureListener {
@@ -202,6 +202,10 @@ public class ScanActivity extends Activity implements TextureView.SurfaceTexture
                 break;
             case "open":
                 startActivity(new Intent(this, MainActivity.class).putExtra(MainActivity.EXTRA_CARD, message.getLong("id")));
+                finish();
+                break;
+            case "page":
+                startActivity(new Intent(this, MainActivity.class).putExtra(MainActivity.EXTRA_PAGE, message.getString("page")));
                 finish();
                 break;
             case "settings":

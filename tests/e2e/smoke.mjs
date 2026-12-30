@@ -644,6 +644,23 @@ await check('caméra de l’application : cartes à la suite sans rien toucher, 
   await tab.click(`#result [data-act=open]`);
   await tab.waitForFunction(() => window.__sent.some((m) => m.t === 'open'), null, { timeout: 5000 });
   await scene('green'); await shown(5); // carte que seul le renfort reconnaît
+  // rafale : chaque carte rejoint la pile une fois, la réédition y est corrigée aussi, et tout s'ajoute d'un coup
+  await tab.evaluate((text) => { window.__text = text; }, `${twin.s} ${twin.n}/${catalog.sets[twin.s].official}`);
+  await tab.click('#modes [data-value=burst]');
+  const piled = (n) => tab.waitForFunction((n) => document.querySelectorAll('#result .pile-row').length === n, n, { timeout: 5000 });
+  await scene('blue'); await piled(1);
+  await tab.locator('#result .pile-row', { hasText: 'corrigée' }).waitFor({ timeout: 9000 });
+  await tab.evaluate(() => { window.__text = ''; });
+  await scene('red'); await piled(2);
+  await scene('black'); await tab.waitForTimeout(2200);
+  await scene('red'); await tab.waitForTimeout(1500);
+  expect(await tab.locator('.pile-head b').innerText() === '2 cartes', 'carte représentée comptée deux fois');
+  await tab.locator('[data-act=more]').first().click();
+  expect(await tab.locator('.pile-head b').innerText() === '3 cartes', 'exemplaire de plus non compté');
+  await tab.click('[data-act=addall]');
+  await tab.locator('.banner', { hasText: '3 cartes ajoutées' }).waitFor({ timeout: 5000 });
+  await tab.click('a[href="#/scan/photo"]');
+  await tab.waitForFunction(() => window.__sent.some((m) => m.t === 'page' && m.page === 'scan/photo'), null, { timeout: 5000 });
   await tab.evaluate(() => { window.__off = 'refused'; });
   await tab.locator('#settings').waitFor({ timeout: 5000 });
   await done();
@@ -659,6 +676,27 @@ await check('scanner : l’essai de la caméra de l’application n’est propos
   expect(await tab.evaluate(() => window.__track.readyState) === 'ended', 'caméra gardée par la page');
   await tab.evaluate(() => document.dispatchEvent(new Event('visibilitychange'))); // retour sur l'écran
   await scene('red'); await shown(0);
+  await done();
+});
+
+await check('scanner : dans l’application, l’onglet ouvre sa caméra ; une photo se choisit sans ouvrir celle de la page', async () => {
+  const { tab, shown, done } = await scannerPage();
+  await tab.addInitScript(() => { const ua = `${navigator.userAgent} CarnetLive/65`; Object.defineProperty(navigator, 'userAgent', { get: () => ua }); });
+  await tab.goto(`${base}#/marche`); await tab.reload();
+  await tab.waitForTimeout(500);
+  const opened = await tab.evaluate(() => new Promise((resolve) => {
+    window.addEventListener('click', (e) => { e.preventDefault(); resolve(e.target.closest('a').getAttribute('href')); }, { once: true });
+    document.querySelector('.tabs [data-tab=scan] *').dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+  }));
+  expect(opened === 'carnet:scan', `lien suivi : ${opened}`);
+  await tab.waitForTimeout(50);
+  expect(await tab.getAttribute('.tabs [data-tab=scan]', 'href') === '#/scan', 'lien non rétabli');
+  await tab.goto(`${base}#/scan/photo`);
+  await tab.locator('h1', { hasText: 'Carte sur une photo' }).waitFor({ timeout: 5000 });
+  const data = await tab.evaluate(() => { const c = Object.assign(document.createElement('canvas'), { width: 63, height: 88 }), x = c.getContext('2d'); x.fillStyle = 'blue'; x.fillRect(0, 0, 63, 88); return c.toDataURL().split(',')[1]; });
+  await tab.setInputFiles('#file', { name: 'carte.png', mimeType: 'image/png', buffer: Buffer.from(data, 'base64') });
+  await shown(1);
+  expect(!await tab.evaluate(() => window.__cameras), 'caméra de la page ouverte');
   await done();
 });
 
