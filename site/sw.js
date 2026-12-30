@@ -2,7 +2,9 @@
 // - Code du site : copie complète par version, servie depuis le cache. À la publication, scripts/build-sw.mjs
 //   remplace VERSION et PRECACHE ; une nouvelle version s'installe d'un bloc et le site se recharge au
 //   changement d'écran suivant (app.js), pour ne jamais mélanger deux versions.
-// - Données (prix, catalogue, historiques) : réseau d'abord, dernière copie reçue si le réseau manque.
+// - Données (prix, historiques) : réseau d'abord, dernière copie reçue si le réseau manque.
+// - Catalogue (data/catalog.json, change une fois par semaine) : la copie gardée tout de suite, mise à jour en arrière-plan
+//   pour l'ouverture suivante ; le réseau seulement s'il n'y a pas encore de copie.
 // - Modèle du scanner (data/cardcorpus/…?v=…, 25 Mo) : laissé au scanner, qui garde sa propre copie (lib/deep.js).
 // - Tout le reste (Supabase, images des cartes, polices, Tesseract) passe sans être touché.
 // - Notifications : alertes de prix cible envoyées par la tâche quotidienne (scripts/notify.mjs).
@@ -12,6 +14,7 @@ const PRECACHE = [];
 const SHELL = `shell-${VERSION}`;
 const DATA = 'data';
 const DATA_TIMEOUT_MS = 6000;
+const CATALOG = 'data/catalog.json';
 
 const isModelFile = (url) => url.pathname.includes('/data/cardcorpus/') && url.searchParams.has('v');
 
@@ -24,7 +27,7 @@ self.addEventListener('install', (event) => {
     // Les données de la première visite ont été chargées avant le service worker : on en garde une copie
     // tout de suite, pour que le site s'ouvre hors connexion dès la visite suivante. Sans réseau, tant pis.
     const data = await caches.open(DATA);
-    await Promise.all(['data/catalog.json', 'data/snapshot.json'].map(async (path) => {
+    await Promise.all([CATALOG, 'data/snapshot.json'].map(async (path) => {
       if (await data.match(path)) return;
       const response = await fetch(path, { cache: 'no-cache' }).catch(() => null);
       if (response?.ok) await data.put(path, response);
@@ -49,7 +52,8 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(request.url);
   if (url.origin !== location.origin || isModelFile(url)) return;
   const path = url.pathname.slice(new URL(self.registration.scope).pathname.length);
-  if (path.startsWith('data/')) event.respondWith(networkFirst(request, DATA, DATA_TIMEOUT_MS));
+  if (path === CATALOG) event.respondWith(cacheThenRefresh(event, request, DATA));
+  else if (path.startsWith('data/')) event.respondWith(networkFirst(request, DATA, DATA_TIMEOUT_MS));
   else if (request.mode === 'navigate') event.respondWith(shell(new Request('index.html'), request));
   else event.respondWith(shell(request, request));
 });
@@ -59,6 +63,15 @@ async function shell(key, request) {
   if (!PRECACHE.length) return networkFirst(request, SHELL, 0, key);
   const hit = await caches.match(key, { cacheName: SHELL, ignoreSearch: true });
   return hit ?? fetch(request);
+}
+
+/** La copie gardée tout de suite, rafraîchie depuis le réseau sans faire attendre ; le réseau s'il n'y a pas de copie. */
+async function cacheThenRefresh(event, request, cacheName) {
+  const cache = await caches.open(cacheName);
+  const hit = await cache.match(request, { ignoreSearch: true });
+  if (!hit) return networkFirst(request, cacheName, 0);
+  event.waitUntil(fetch(request).then((response) => (response.ok ? cache.put(request, response) : null)).catch(() => {}));
+  return hit;
 }
 
 /** Réseau d'abord ; la dernière copie si le réseau échoue ou tarde (au-delà de `timeout` ms, 0 = attendre). */

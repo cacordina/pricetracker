@@ -1,5 +1,7 @@
 // Fausse sauvegarde (à la place de site/lib/store.js) pour les tests des écrans : un utilisateur connecté,
 // qui possède les trois premières AR du catalogue et en a une en envie. Tout reste en mémoire.
+import { unpackCatalog } from './catalog-format.js'; // servie à la place de lib/store.js
+
 export class StoreError extends Error {}
 export const isConfigured = () => true;
 export const configProblem = () => '';
@@ -11,7 +13,7 @@ export const signOut = async () => {};
 
 const holdings = new Map();
 const wishes = new Map();
-const ready = fetch('./data/catalog.json').then((r) => r.json()).then((catalog) => {
+const ready = fetch('./data/catalog.json').then((r) => r.json()).then(unpackCatalog).then((catalog) => {
   const ar = catalog.cards.filter((c) => c.r === 'AR');
   ar.slice(0, 3).forEach((c, i) => holdings.set(c.id, { id_product: c.id, qty: i + 1, paid_cents: i ? null : 500, bought_on: null }));
   wishes.set(ar[5].id, { id_product: ar[5].id, target_cents: 1 });

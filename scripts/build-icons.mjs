@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Icônes de l'application (PNG) tirées du logo vectoriel site/icons/logo.svg.
-// Usage : node scripts/build-icons.mjs  (demande Playwright et Chromium ; à relancer après chaque retouche du logo).
+// Usage : node scripts/build-icons.mjs  (demande Playwright et Chromium ; à relancer après chaque retouche du logo),
+// puis python3 scripts/shrink-icons.py pour les alléger.
 import { readFile, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 
