@@ -2,6 +2,7 @@
 // défait avec « Annuler » pendant quelques secondes. Carte déjà possédée : le bouton ouvre la feuille d'ajout rapide
 // (quantité, achat), pour ne rien retirer par erreur.
 import { displayName } from './model.js';
+import { formatEuro } from './format.js';
 import { esc } from './ui.js';
 import { toast } from './toast.js';
 
@@ -78,6 +79,8 @@ export function wireActions(root, { mine, store, cardOf, onChange = () => {} }) 
     },
     failed,
   });
+  // Prix cibles des envies retirées sur cet écran : une étoile touchée deux fois, même sans « Annuler », garde sa cible.
+  const dropped = new Map();
   root.addEventListener('click', (event) => {
     const button = event.target.closest('[data-do]');
     if (!button || !mine()) return;
@@ -85,8 +88,17 @@ export function wireActions(root, { mine, store, cardOf, onChange = () => {} }) 
     const id = Number(button.closest('.acts').dataset.of), name = displayName(cardOf(id));
     if (button.dataset.do === 'wish') {
       const { wished, targets } = mine(), before = wished.has(id) ? targets.get(id) ?? null : undefined;
-      setWish(id, before === undefined ? null : undefined);
-      toast(before === undefined ? `${name} ajoutée à vos envies` : `${name} retirée de vos envies`, { undo: () => setWish(id, before) });
+      const adding = before === undefined, target = adding ? dropped.get(id) ?? null : undefined;
+      dropped.delete(id);
+      if (before) dropped.set(id, before);
+      setWish(id, target);
+      const added = target ? `${name} remise dans vos envies, cible ${formatEuro(target)}` : `${name} ajoutée à vos envies`;
+      toast(adding ? added : `${name} retirée de vos envies`, {
+        undo() {
+          if (target) dropped.set(id, target); // retirée de nouveau : sa cible reste connue
+          setWish(id, before);
+        },
+      });
     } else if (mine().owned.has(id)) {
       window.dispatchEvent(new CustomEvent('card-sheet', { detail: id }));
     } else {

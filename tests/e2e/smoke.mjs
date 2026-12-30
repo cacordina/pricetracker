@@ -300,6 +300,14 @@ await check('envie depuis une liste : retirée puis annulée, le prix cible revi
   expect(await wish() === null && await star.getAttribute('aria-pressed') === 'false', 'envie non retirée');
   await page.click('.toast button'); await page.waitForTimeout(200);
   expect((await wish())?.target_cents === before.target_cents, `prix cible perdu : ${JSON.stringify(await wish())}`);
+  // Sans « Annuler » : l'étoile touchée une seconde fois rend aussi le prix cible, et ne le perd pas si on se ravise encore.
+  await star.click(); await star.click(); await page.waitForTimeout(200);
+  expect((await wish())?.target_cents === before.target_cents, `prix cible perdu en touchant deux fois l'étoile : ${JSON.stringify(await wish())}`);
+  expect(/remise dans vos envies, cible/.test(await page.locator('.toast').innerText()), 'le message ne dit pas que la cible est remise');
+  await page.click('.toast button'); await page.waitForTimeout(200);
+  expect(await wish() === null, 'ajout non annulé');
+  await star.click(); await page.waitForTimeout(200);
+  expect((await wish())?.target_cents === before.target_cents, `prix cible perdu après « Annuler » : ${JSON.stringify(await wish())}`);
 });
 
 await check('recherche : recherches et cartes récentes, effacées à la demande', async () => {
@@ -714,7 +722,7 @@ await check('caméra de l’application : cartes à la suite sans rien toucher, 
   await tab.waitForFunction(() => window.__sent.some((m) => m.t === 'open'), null, { timeout: 5000 });
   // récapitulatif : plein écran, replié par la touche Retour ; la caméra n'est plus lue pendant ce temps
   await tab.click('#open');
-  expect(await tab.evaluate(() => window.__sent.filter((m) => m.t === 'panel').at(-1).full) === true, 'récapitulatif non annoncé');
+  await tab.waitForFunction(() => window.__sent.filter((m) => m.t === 'panel').at(-1).full === true, null, { timeout: 5000 }); // annoncé un instant après l'appui
   await tab.waitForTimeout(700);
   const asked = () => tab.evaluate(() => window.__sent.filter((m) => m.t === 'frame').length), before = await asked();
   await tab.waitForTimeout(700);
