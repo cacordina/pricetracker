@@ -2,7 +2,7 @@
 // triée par pertinence, prix ou variation.
 import { COL, priceOf } from '../lib/model.js';
 import { searchCards, refineSearch } from '../lib/market.js';
-import { cardRow, chips, onChip, esc, loadPrefs, savePrefs, loadMine, OWN_CHIPS, ownFilter, MAX_CHIPS, maxCents } from '../lib/ui.js';
+import { cardRow, chips, onChip, esc, loadPrefs, savePrefs, mineSoon, OWN_CHIPS, ownFilter, MAX_CHIPS, maxCents } from '../lib/ui.js';
 import { filterPanel, trackPanel } from '../lib/cardgrid.js';
 
 const LIMIT = 60;
@@ -12,7 +12,8 @@ const RARITY_CHIPS = [{ value: 'AR', label: 'AR' }, { value: 'SAR', label: 'SAR'
 let lastQuery = '';
 
 export async function render(root, { catalog, snapshot, store }) {
-  const mine = await loadMine(store);
+  const prefs = loadPrefs('search', { rarities: null, sort: 'relevance', maxEuros: 0, own: 'all' }); // rarities null = toutes
+  let mine = await mineSoon(store, (late) => { mine = late; draw(); }, { required: prefs.own !== 'all' });
   root.innerHTML = `
     <h1>Recherche</h1>
     <input type="search" id="q" placeholder="Nom, extension, numéro — ex. « 212/187 »" value="${esc(lastQuery)}" autocomplete="off" enterkeyhint="search" aria-label="Rechercher une carte">
@@ -22,13 +23,11 @@ export async function render(root, { catalog, snapshot, store }) {
   const input = root.querySelector('#q');
   const filters = root.querySelector('#filters');
   const results = root.querySelector('#results');
-  const prefs = loadPrefs('search', { rarities: null, sort: 'relevance', maxEuros: 0, own: 'all' }); // rarities null = toutes
   if (!mine) prefs.own = 'all'; // hors connexion : pas de filtre sur la collection
   const panel = { open: false };
   trackPanel(root, panel);
 
   function draw() {
-    lastQuery = input.value;
     filters.innerHTML = chips('rarity', RARITY_CHIPS, prefs.rarities ?? 'all') + filterPanel([
       { key: 'sort', label: 'Trier', options: SORT_CHIPS, value: prefs.sort },
       { key: 'max', label: 'Prix maximum', options: MAX_CHIPS, value: String(prefs.maxEuros) },
@@ -53,7 +52,7 @@ export async function render(root, { catalog, snapshot, store }) {
       }).join('') + (all.length > LIMIT ? `<p class="muted" style="text-align:center;margin-top:12px">${LIMIT} premiers résultats : précisez la recherche ou les filtres.</p>` : '')
       : `<p class="state">Aucune carte trouvée${filtered ? ' avec ces filtres' : ''}.</p>`;
   }
-  input.addEventListener('input', draw);
+  input.addEventListener('input', () => { lastQuery = input.value; draw(); });
   onChip(root, (group, value) => {
     if (group === 'sort') prefs.sort = value;
     else if (group === 'max') prefs.maxEuros = Number(value);

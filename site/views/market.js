@@ -2,7 +2,7 @@
 import { formatEuro } from '../lib/format.js';
 import { marketList, cheaperInEurope } from '../lib/market.js';
 import { loadUsSnapshot } from '../lib/data.js';
-import { cardRow, chips, onChip, loadPrefs, savePrefs, esc, exploreTabs, loadMine, OWN_CHIPS, ownFilter, MAX_CHIPS, maxCents } from '../lib/ui.js';
+import { cardRow, chips, onChip, loadPrefs, savePrefs, esc, exploreTabs, mineSoon, OWN_CHIPS, ownFilter, MAX_CHIPS, maxCents } from '../lib/ui.js';
 import { frDate } from '../lib/chart.js';
 import { filterPanel, trackPanel } from '../lib/cardgrid.js';
 
@@ -18,7 +18,9 @@ const DEAL_CHIPS = [10, 15, 25].map((v) => ({ value: String(v), label: `−${v} 
 
 export async function render(root, { catalog, snapshot, store }) {
   const prefs = loadPrefs('market', DEFAULTS);
-  const [us, mine] = await Promise.all([loadUsSnapshot(), loadMine(store)]);
+  let mine = null;
+  const [us, first] = await Promise.all([loadUsSnapshot(), mineSoon(store, (late) => { mine = late; draw(); }, { required: prefs.own !== 'all' })]);
+  mine ??= first;
   if (prefs.tab === 'us' && !us?.rate) prefs.tab = 'up'; // prix TCGplayer pas encore publiés
   if (!mine) prefs.own = 'all'; // hors connexion : pas de filtre sur la collection
   const panel = { open: false };

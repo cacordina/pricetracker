@@ -101,6 +101,26 @@ await check('recherche', async () => {
   await go('#/recherche'); await page.fill('#q', someSet); await page.waitForTimeout(200);
   expect(await page.locator('#results .row').count() > 0, 'aucun résultat pour une extension existante');
 });
+await check('marché et recherche : utilisables avant la réponse de la collection, puis cartes possédées signalées', async () => {
+  const owned = catalog.cards.find((c) => c.r === 'AR'); // la première carte de tests/e2e/fake-store.js
+  await go('#/marche');
+  await page.evaluate(() => localStorage.setItem('slowStore', '6000'));
+  try {
+    for (const hash of ['#/marche', '#/recherche']) {
+      await page.goto('about:blank');
+      const start = Date.now();
+      await page.goto(base + hash);
+      await page.locator(hash === '#/marche' ? '#view .row' : '#q').first().waitFor({ timeout: 10000 });
+      expect(Date.now() - start < 5500, `${hash} attend la collection`);
+    }
+    await page.fill('#q', `${owned.s} ${owned.n}`);
+    await page.locator('#results .row').first().waitFor();
+    await page.locator('#results .mine.own').first().waitFor({ timeout: 9000 });
+    expect(await page.inputValue('#q') === `${owned.s} ${owned.n}`, 'saisie perdue');
+  } finally {
+    await page.evaluate(() => localStorage.removeItem('slowStore'));
+  }
+});
 await check('liste des extensions (onglet Explorer)', async () => {
   await go('#/extensions');
   expect(await page.locator('#list .row').count() > 5, 'liste trop courte');
