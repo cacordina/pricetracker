@@ -32,6 +32,7 @@ import java.util.Arrays;
 /** Le site, avec un bouton rond, au-dessus de son menu, qui lance la bulle : autorisation d'affichage par-dessus, puis lecture de l'écran. */
 public class MainActivity extends Activity {
     static final String EXTRA_CARD = "card";
+    static final String EXTRA_PAGE = "page";
     private static final int CAPTURE = 1;
     private static final int PHOTO = 2;
     private static final int CAMERA = 3;
@@ -121,16 +122,18 @@ public class MainActivity extends Activity {
         cameraAsked = null;
     }
 
-    /** Fiche demandée depuis la bulle, sinon `fallback`. */
+    /** Fiche ou page demandée depuis la bulle ou le scanner, sinon `fallback`. */
     private static String address(Intent intent, String fallback) {
         long card = intent.getLongExtra(EXTRA_CARD, 0);
+        String page = intent.getStringExtra(EXTRA_PAGE);
+        if (page != null && page.matches("[a-z]+(/[a-z]+)?")) return Site.URL + "#/" + page;
         return Site.URL + (card > 0 ? "#/carte/" + card : fallback);
     }
 
     @Override
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
-        if (intent.getLongExtra(EXTRA_CARD, 0) > 0) web.loadUrl(address(intent, ""));
+        if (intent.getLongExtra(EXTRA_CARD, 0) > 0 || intent.hasExtra(EXTRA_PAGE)) web.loadUrl(address(intent, ""));
     }
 
     @Override

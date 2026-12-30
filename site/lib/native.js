@@ -6,7 +6,10 @@ const LOAD_MS = 90000; // la première fois, elle télécharge le réseau
 const RUN_MS = 8000;
 
 // ---------- Page : relais entre l'application et les workers ----------
-const inApp = / CarnetLive\/\d/.test(globalThis.navigator?.userAgent ?? '') && typeof window !== 'undefined';
+/** Version de l'application Android qui affiche cette page ; 0 ailleurs. */
+export const appVersion = () => Number((globalThis.navigator?.userAgent ?? '').match(/ CarnetLive\/(\d+)/)?.[1] ?? 0);
+export const APP_SCANNER = 65; // depuis cette version, l'onglet Scanner ouvre la caméra de l'application (views/natif.js)
+const inApp = appVersion() > 0 && typeof window !== 'undefined';
 let app = null; // port de l'application
 let count = 0;
 const waiting = new Map(); // numéro envoyé à l'application → { port, id } du worker

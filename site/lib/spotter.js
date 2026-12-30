@@ -3,12 +3,13 @@
 // à part : la caméra et le scanner continuent pendant ce temps. Mesure : scripts/measure-deep.mjs.
 import { createAnalyzer } from './analyzer.js';
 import { judge, LIVE_SIDES } from './live.js';
+import { engineText } from './engine.js';
 import { hamming, SCAN_BYTES } from './fingerprint.js';
 
-export const SPOT_AFTER_MS = 400; // rien de reconnu depuis ce temps : le renfort commence
+export const SPOT_AFTER_MS = 200; // rien de reconnu depuis ce temps : le renfort commence
 const NEW_SCENE_BITS = 90; // empreintes plus éloignées que cela : l'image a changé, l'attente repart de zéro
-const REST_MS = 300, SLOWEST_MS = 3000; // carte vue sans être reconnue : attente entre deux essais, doublée à chaque fois
-const EMPTY_MS = 1000, EMPTIEST_MS = 5000; // de même quand aucune carte n'est vue
+const REST_MS = 150, SLOWEST_MS = 3000, SLOWER = 1.5; // carte vue sans être reconnue (souvent floue, le temps de la poser) : attente entre deux essais, allongée peu à peu
+const EMPTY_MS = 1000, EMPTIEST_MS = 5000; // aucune carte vue : attente doublée à chaque fois
 const MODEL_MS = 2500, MODEL_SLOWEST_MS = 20000; // de même pour le modèle, plus lent
 
 /**
@@ -21,8 +22,8 @@ export function createSpotter(index, { liveBase, nameOf, recognise = async () =>
   let rest = REST_MS, empty = EMPTY_MS, modelAt = -Infinity, modelRest = MODEL_MS;
   const fresh = () => { nextAt = 0; rest = REST_MS; empty = EMPTY_MS; modelAt = -Infinity; modelRest = MODEL_MS; };
   return {
-    /** Pour le diagnostic : { ready, ms (durée du dernier essai), seeing (une carte y était vue), found (cartes reconnues) }. */
-    get state() { return { ready: analyzer.liveReady, ms, seeing, found }; },
+    /** Pour le diagnostic : { ready, ms (durée du dernier essai), seeing (une carte y était vue), found (cartes reconnues), engine (voir engineText) }. */
+    get state() { return { ready: analyzer.liveReady, ms, seeing, found, engine: analyzer.engine }; },
     /** Est-ce le moment de lui donner une image ? `hash` : l'empreinte de l'image actuelle. */
     due(hash) {
       if (!analyzer.liveReady || busy) return false;
@@ -63,18 +64,18 @@ export function createSpotter(index, { liveBase, nameOf, recognise = async () =>
       } finally {
         busy = false;
         if (maybe) nextAt = 0;
-        else if (seeing) { nextAt = now() + rest; rest = Math.min(SLOWEST_MS, rest * 2); } else { nextAt = now() + empty; empty = Math.min(EMPTIEST_MS, empty * 2); }
+        else if (seeing) { nextAt = now() + rest; rest = Math.min(SLOWEST_MS, rest * SLOWER); } else { nextAt = now() + empty; empty = Math.min(EMPTIEST_MS, empty * 2); }
       }
     },
     /** Carte reconnue autrement : la prochaine sera cherchée sans attendre. */
-    reset() { maybe = null; scene = null; },
+    reset() { maybe = null; scene = null; seeing = false; },
     close() { analyzer.close(); },
   };
 }
 
 /** L'état du renfort en une phrase, pour le diagnostic. */
-export function spotterText({ ready, ms, seeing, found }) {
+export function spotterText({ ready, ms, seeing, found, engine }) {
   if (!ready) return 'Renfort (détecteur du live) : pas chargé';
   if (ms === null) return 'Renfort (détecteur du live) : prêt';
-  return `Renfort (détecteur du live) : ${Math.round(ms)} ms, ${seeing ? 'carte vue' : 'aucune carte vue'}, ${found} reconnue${found > 1 ? 's' : ''} grâce à lui`;
+  return `Renfort (détecteur du live) : ${Math.round(ms)} ms, ${seeing ? 'carte vue' : 'aucune carte vue'}, ${found} reconnue${found > 1 ? 's' : ''} grâce à lui${engine ? ` ; ${engineText(engine)}` : ''}`;
 }

@@ -1,4 +1,4 @@
-// Essai du scanner avec la caméra de l'application Android (ScanActivity, android/) : l'aperçu est dessiné par
+// Scanner de l'application Android, avec sa caméra (ScanActivity, android/) : l'aperçu est dessiné par
 // l'application, au-dessus de cette page, qui lui demande les images, reconnaît la carte comme le scanner (scan.js) et
 // l'affiche. La caméra ne s'arrête jamais : la carte suivante remplace celle affichée, sans rien toucher.
 // Hors de l'application, la page ne reçoit rien.
@@ -6,6 +6,7 @@
 //   → { t: 'frame', n, w }   ← { t: 'frame', n, jpeg, refused } (base64 ; null : pas d'image ; `refused` : caméra non autorisée)
 //   → { t: 'hit', on }       cadre vert et vibration, ou cadre doré
 //   → { t: 'open', id }      ouvre la fiche dans l'application
+//   → { t: 'page', page }    ouvre une autre page du site dans l'application (scan/photo, live, connexion)
 //   → { t: 'settings' }      réglages de l'application
 import { createImageTracker, acceptMatch, checkWithNumber, ownedNow, UPRIGHT, GUIDE } from '../lib/scan.js';
 import { nearest, hamming, SCAN_BYTES, SCAN_MAX_DISTANCE_WITH_NUMBER, SCAN_FAST, SCAN_MIN_GAP, SCAN_RULE } from '../lib/fingerprint.js';
@@ -20,7 +21,8 @@ import { createScanClock, addScanTime, scanTimeLines, NATIVE } from '../lib/scan
 import { DATA_URL } from '../config.js';
 import { displayName, priceOf } from '../lib/model.js';
 import { formatEuro, delay } from '../lib/format.js';
-import { cardImg, esc } from '../lib/ui.js';
+import { cardImg, chips, esc, loadPrefs, onChip, savePrefs } from '../lib/ui.js';
+import { createPile } from './pile.js';
 import { readNumber } from './scan.js';
 
 const LOOK_WIDTH = 375, READ_WIDTH = 1080; // image analysée, et image où le numéro est lu
@@ -54,8 +56,14 @@ const connected = new Promise((resolve) => {
 });
 const send = (message) => port?.postMessage(JSON.stringify(message));
 
-/** La prochaine image de la caméra, d'au plus `w` de large : { image: ImageBitmap | null, refused }. */
-async function grab(w) {
+/** La prochaine image de la caméra, d'au plus `w` de large : { image: ImageBitmap | null, refused }. Une demande à la fois, dans l'ordre. */
+let turn = Promise.resolve();
+function grab(w) {
+  const done = turn.then(() => ask(w));
+  turn = done.catch(() => {});
+  return done;
+}
+async function ask(w) {
   const n = ++count;
   const { jpeg, refused } = await new Promise((resolve) => {
     asked = { n, resolve };
@@ -75,10 +83,13 @@ export async function render(root, { catalog, snapshot, store }) {
   document.body.classList.add('in-native');
   dark();
   window.addEventListener('theme-changed', dark);
-  root.innerHTML = `<div class="native-say" id="say" aria-live="polite">Chargement…</div><div id="result"></div>
+  const prefs = loadPrefs('scan', { mode: 'one' });
+  root.innerHTML = `<div class="native-say" id="say" aria-live="polite">Chargement…</div>
+    <div class="modes" id="modes">${chips('mode', [{ value: 'one', label: 'Une carte' }, { value: 'burst', label: 'En rafale' }], prefs.mode)}</div>
+    <div id="result"></div>
+    <p style="text-align:center"><a class="link" href="#/scan/photo">Choisir une photo ›</a> · <a class="link" href="#/live">Carte vue dans un live ›</a></p>
     <details class="filters"><summary>Diagnostic</summary><div class="frow muted" style="font-size:13px">
-      <div id="times"></div><div id="now"></div><div id="spot"></div><canvas class="native-last" id="last"></canvas></div></details>
-    <p class="muted" style="text-align:center;font-size:12px">Essai : le scanner habituel reste dans l’onglet Scanner.</p>`;
+      <div id="times"></div><div id="now"></div><div id="spot"></div><canvas class="native-last" id="last"></canvas></div></details>`;
   const say = (text) => { const el = root.querySelector('#say'); if (el.textContent !== text) el.textContent = text; };
   const resultBox = root.querySelector('#result'), last = root.querySelector('#last'), details = root.querySelector('details');
   stop();
@@ -87,10 +98,33 @@ export async function render(root, { catalog, snapshot, store }) {
   window.addEventListener('hashchange', () => { stop(); document.body.classList.remove('in-native'); }, { once: true });
 
   let owned = new Map(), connectedUser = false;
-  ownedNow(store).then((now) => { owned = now; connectedUser = true; if (shown) draw(); }, () => {});
+  ownedNow(store).then((now) => { owned = now; connectedUser = true; if (burst()) pile.draw(); else if (shown) draw(); }, () => {});
   const nameOf = nameOfCard(catalog);
   const price = (card) => priceOf(snapshot.cards[card.id]);
   const cardsOf = (ids) => ids.map((id) => catalog.byId.get(id)).filter(Boolean);
+
+  const burst = () => prefs.mode === 'burst';
+  const pile = createPile({ box: resultBox, catalog, price, store, owned: () => owned, connected: () => connectedUser, active: () => alive && burst(), onClear: () => { lastTaken = null; } });
+  let lastTaken = null; // rafale : dernière carte prise et ses autres possibilités, à ne pas reprendre aussitôt (deuxième exemplaire : + dans la pile)
+  if (burst()) pile.draw();
+  onChip(root.querySelector('#modes'), (group, value) => {
+    if (value === prefs.mode) return;
+    prefs.mode = value;
+    savePrefs('scan', prefs);
+    for (const chip of root.querySelectorAll('#modes .chip')) {
+      chip.classList.toggle('on', chip.dataset.value === value);
+      chip.setAttribute('aria-pressed', String(chip.dataset.value === value));
+    }
+    lastTaken = null;
+    if (burst()) pile.draw(); else if (shown) draw(); else resultBox.innerHTML = '';
+  });
+  // Autres pages du site : dans l'écran principal de l'application, celui-ci garde la caméra.
+  root.addEventListener('click', (event) => {
+    const page = event.target.closest('a[href^="#/"]')?.getAttribute('href').slice(2);
+    if (!page) return;
+    event.preventDefault();
+    send({ t: 'page', page });
+  });
 
   // ---------- Carte affichée ----------
   let shown = null; // { card, others, ms, check, read, group : ids que la même image peut désigner, hash : son image, gone : elle a quitté le cadre, hard : trouvée par un second recours }
@@ -105,7 +139,7 @@ export async function render(root, { catalog, snapshot, store }) {
           <div class="${check === 'checking' ? 'muted' : 'up'}">${status}</div></div>
         <div class="price"><span class="big" style="font-size:22px">${formatEuro(price(card))}</span></div></a>
       ${message ? `<div class="banner">${esc(message)}</div>` : ''}
-      ${connectedUser ? `<button type="button" class="btn" data-act="add" data-id="${card.id}">${have ? 'Ajouter un exemplaire de plus' : 'Ajouter à ma collection'}</button>` : ''}
+      ${connectedUser ? `<button type="button" class="btn" data-act="add" data-id="${card.id}">${have ? 'Ajouter un exemplaire de plus' : 'Ajouter à ma collection'}</button>` : '<a class="btn" href="#/connexion">Se connecter pour l’ajouter à ma collection</a>'}
       ${others.length ? `<div class="box" style="margin-top:12px"><b>Pas la bonne ?</b>
         <div class="grid" style="margin-top:8px">${others.map((c) => `<button type="button" class="tile choice" data-act="pick" data-id="${c.id}">
           ${cardImg(c, catalog.sets)}<div class="muted"><b>${esc(c.s)} ${esc(c.n)}</b></div><div class="muted">${formatEuro(price(c))}</div></button>`).join('')}</div></div>` : ''}`;
@@ -115,10 +149,10 @@ export async function render(root, { catalog, snapshot, store }) {
   let pressed = null;
   resultBox.addEventListener('pointerdown', (event) => { pressed = event.target.closest('[data-act]')?.dataset ?? null; });
   resultBox.addEventListener('click', async (event) => {
-    event.preventDefault();
+    if (event.target.closest('a[data-act]')) event.preventDefault();
     const target = pressed ?? event.target.closest('[data-act]')?.dataset;
     pressed = null;
-    if (!target) return;
+    if (!target || pile.act(target)) return;
     const { act } = target, id = Number(target.id);
     if (act === 'open') send({ t: 'open', id });
     if (act === 'pick' && shown?.others.some((c) => c.id === id)) {
@@ -136,7 +170,7 @@ export async function render(root, { catalog, snapshot, store }) {
         owned.set(id, next);
         message = `✓ ${displayName(catalog.byId.get(id))} ajoutée à votre collection (×${next}).`;
       } catch (err) { message = `Non enregistré : ${err.message}`; }
-      if (alive && shown) draw(message);
+      if (alive && shown && !burst()) draw(message);
     }
   });
 
@@ -187,8 +221,10 @@ export async function render(root, { catalog, snapshot, store }) {
     const mine = shown = { card, others: others.slice(0, ALTERNATIVES), ms, hash: lastHash, gone: false, hard, check: 'checking', read: null, group: [card, ...others.slice(0, ALTERNATIVES)].map((c) => c.id) };
     seenAt = performance.now();
     console.info(`Scanner natif : ${card.s} ${card.n}, ${card.id}`);
-    send({ t: 'hit', on: true });
-    draw();
+    if (!burst()) draw();
+    else if (!lastTaken?.includes(card.id)) mine.entry = pile.take(card, mine.others, 'checking');
+    if (!burst() || mine.entry) send({ t: 'hit', on: true }); // vibre : la carte est affichée, ou prise
+    if (mine.entry) lastTaken = mine.group;
     const hash = lastHash;
     const { image } = await grab(READ_WIDTH);
     checkNumber(mine, image, hash, pose, corners); // sans attendre : la lecture prend 1 à 2 s
@@ -198,13 +234,18 @@ export async function render(root, { catalog, snapshot, store }) {
   async function checkNumber(mine, image, hash, pose, corners) {
     const result = image && await readNumber(image, catalog, { rect: GUIDE, pose, corners }).catch(() => null);
     image?.close();
-    if (!alive || shown !== mine) return; // autre carte entre-temps, ou choix fait à la main
+    if (!alive) return;
     const read = result?.candidates ?? [];
     const ranked = read.length ? nearest(index, hash, { limit: 12, only: new Set(read.map((c) => c.id)) }) : [];
     const out = checkWithNumber([mine.card, ...mine.others].map((c) => c.id), read.map((c) => c.id), ranked, { maxDistance: SCAN_MAX_DISTANCE_WITH_NUMBER });
+    if (mine.entry && pile.untouched(mine.entry)) {
+      pile.checked(mine.entry, out);
+      if (lastTaken === mine.group) lastTaken = [...mine.group, out.ids[0]];
+    }
+    if (shown !== mine) return; // autre carte entre-temps, ou choix fait à la main
     const [card, ...others] = cardsOf(out.ids);
     shown = { ...mine, card, others: others.slice(0, ALTERNATIVES), check: out.status, read: result?.number ? `${result.number}${result.official ? `/${result.official}` : ''}` : null, group: [...new Set([...mine.group, card.id])] };
-    draw();
+    if (!burst()) draw();
   }
 
   let canvas = null;
@@ -219,16 +260,18 @@ export async function render(root, { catalog, snapshot, store }) {
 
   async function loop() {
     const frames = [];
-    let shownAt = 0;
+    let shownAt = 0, grabMs = 0;
+    let ahead = null; // image suivante, demandée pendant l'analyse de celle-ci : la recevoir prend plus de temps que l'analyser
     while (alive) {
       if (document.hidden) { await sleep(300); continue; }
       const t0 = performance.now();
-      const { image, refused } = await grab(LOOK_WIDTH);
+      const { image, refused } = await (ahead ?? grab(LOOK_WIDTH));
+      ahead = null;
       if (!alive) return;
       if (!image) {
         say(refused ? 'Caméra non autorisée' : 'Démarrage de la caméra…');
         if (refused && !resultBox.querySelector('#settings')) {
-          resultBox.innerHTML = '<button type="button" class="btn" id="settings">Autoriser la caméra dans les réglages</button>';
+          resultBox.insertAdjacentHTML('afterbegin', '<button type="button" class="btn" id="settings">Autoriser la caméra dans les réglages</button>');
           resultBox.querySelector('#settings').onclick = () => send({ t: 'settings' });
         }
         await sleep(200);
@@ -237,6 +280,11 @@ export async function render(root, { catalog, snapshot, store }) {
       resultBox.querySelector('#settings')?.remove();
       const grabbed = performance.now(), { width, height } = image;
       if (details.open) { last.width = width; last.height = height; last.getContext('2d').drawImage(image, 0, 0); }
+      if (grabbed - busy <= REST_AFTER_MS) {
+        const asked = performance.now();
+        ahead = grab(LOOK_WIDTH).then((r) => { grabMs = performance.now() - asked; return r; });
+        ahead.catch(() => {}); // l'erreur est levée à l'image suivante
+      } else grabMs = grabbed - t0;
       const spare = missing !== null && t0 - missing >= SPOT_AFTER_MS && !found && spotter.due(lastHash) ? pixels(image) : null;
       const look = analyzer.bitmaps ? await analyzer.lookBitmap(image) : await analyzer.look(pixels(image), width, height);
       if (!alive) return;
@@ -272,7 +320,7 @@ export async function render(root, { catalog, snapshot, store }) {
       if (details.open && now - shownAt > 500) {
         shownAt = now;
         root.querySelector('#times').innerHTML = scanTimeLines().map((line) => `<div>${esc(line)}</div>`).join('') || 'Pas encore de carte reconnue.';
-        root.querySelector('#now').textContent = `Image ${width}×${height} reçue en ${Math.round(grabbed - t0)} ms, analysée en ${Math.round(now - grabbed)} ms, ${(frames.length / 2).toFixed(1).replace('.', ',')} images par seconde`;
+        root.querySelector('#now').textContent = `Image ${width}×${height} reçue en ${Math.round(grabMs)} ms, analysée en ${Math.round(now - grabbed)} ms, ${(frames.length / 2).toFixed(1).replace('.', ',')} images par seconde`;
         root.querySelector('#spot').textContent = spotterText(spotter.state);
       }
       await sleep(now - busy > REST_AFTER_MS ? REST_MS : PAUSE_MS);

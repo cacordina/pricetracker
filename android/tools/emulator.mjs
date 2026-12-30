@@ -75,6 +75,16 @@ async function consent(what, name) {
   }
   tapNode(await until('le bouton d’accord', () => nodes().find((n) => /^(start( now)?|share screen|next)$/i.test(n.text)), 20000));
 }
+/** Onglet Scanner, jusqu'à ce que `ready` soit vrai. Sur une machine lente, un toucher peut se perdre pendant l'ouverture : on recommence tant que l'accueil reste affiché. */
+async function openScanner(x, y, ready) {
+  tap(x, y);
+  let tapped = Date.now();
+  await until('le scanner', () => {
+    if (ready()) return true;
+    if (Date.now() - tapped > 8000 && nodes().some((n) => /^Votre collection$/.test(n.text))) { tap(x, y); tapped = Date.now(); }
+    return false;
+  }, 120000);
+}
 const running = () => sh(`dumpsys activity services ${PKG}`).includes('LiveService');
 
 // ---------- Site de test : l'écran principal montre la carte en grand, la bulle est la vraie page ----------
@@ -193,37 +203,30 @@ try {
   console.log('ok   une seule application partagée');
   sh(`am force-stop ${PKG}`);
 
-  step = 'caméra du scanner';
+  step = 'scanner';
   sh(`am start -n ${PKG}/.MainActivity`);
   const [, , right, bottom] = (await until('la page', () => nodes().find((n) => n.cls === 'android.webkit.WebView'), 20000)).box;
-  tap(right / 2, bottom - 40 * dp); // onglet Scanner
-  tapNode(await until('la demande d’accès à la caméra', () => nodes().find((n) => /^while using the app$/i.test(n.text)), 30000));
-  await until('l’image de la caméra', () => nodes().some((n) => /Recherche d’une carte|Reflet sur la carte/.test(n.text)), 60000);
-  await shot('4-camera');
-  console.log('ok   caméra du scanner');
-
-  step = 'caméra de l’application';
-  const scanner = () => until('l’image de la caméra', () => nodes().some((n) => /Recherche d’une carte|Reflet sur la carte/.test(n.text)), 60000);
-  sh(`input swipe ${right / 2} ${bottom * 0.7} ${right / 2} ${bottom * 0.2} 300`);
-  await sleep(1500);
-  tapNode(await until('« Essayer la caméra de l’application »', () => nodes().find((n) => /^essayer la caméra de l’application/i.test(n.text)), 20000));
-  // ce texte n'est écrit qu'après l'analyse d'une première image de la caméra
-  const analysed = () => until('une image analysée', () => nodes().some((n) => /^(Présentez une carte|Reflet sur la carte|Carte vue)/.test(n.text)), 90000);
-  await analysed();
+  // l'onglet Scanner ouvre la caméra de l'application ; ce texte n'est écrit qu'après l'analyse d'une première image
+  const analysed = () => nodes().some((n) => /^(Présentez une carte|Reflet sur la carte|Carte vue)/.test(n.text));
+  await openScanner(right / 2, bottom - 40 * dp, () => {
+    const allow = nodes().find((n) => /^while using the app$/i.test(n.text));
+    if (allow) tapNode(allow);
+    return !allow && analysed();
+  });
   tapNode(await until('« Diagnostic »', () => nodes().find((n) => /^diagnostic/i.test(n.text)), 20000));
   console.log(`     ${(await until('les mesures', () => nodes().find((n) => /images par seconde/.test(n.text)), 20000)).text}`);
   sh(`input swipe ${right / 2} ${bottom * 0.9} ${right / 2} ${bottom * 0.65} 300`);
   await sleep(1500);
-  await shot('4-camera-application');
+  await shot('4-scanner');
   sh('input keyevent KEYCODE_SLEEP'); // écran éteint : Android reprend la caméra
   await sleep(4000);
   sh('input keyevent KEYCODE_WAKEUP');
   sh('wm dismiss-keyguard');
   await sleep(4000);
-  await analysed();
+  await until('une image analysée', analysed, 90000);
   sh('input keyevent KEYCODE_BACK');
-  await scanner();
-  console.log('ok   caméra de l’application, quittée et reprise, puis rendue au scanner du site');
+  await until('l’accueil', () => nodes().some((n) => /^Votre collection$/.test(n.text)), 30000);
+  console.log('ok   scanner : caméra de l’application, quittée et reprise');
 
   step = 'choix d’une photo';
   const file = join(shots, 'carte.webp');
@@ -235,10 +238,8 @@ try {
     sh('content call --uri content://media --method scan_volume --arg external_primary');
     sh(`am start -n ${PKG}/.MainActivity`);
     await until('la page', () => nodes().some((n) => /^scanner$/i.test(n.text)), 60000);
-    tap(right / 2, bottom - 40 * dp);
-    await until('l’image de la caméra', () => nodes().some((n) => /Recherche d’une carte|Reflet sur la carte/.test(n.text)), 60000);
-    sh(`input swipe ${right / 2} ${bottom * 0.7} ${right / 2} ${bottom * 0.2} 300`);
-    await sleep(1500);
+    await openScanner(right / 2, bottom - 40 * dp, analysed);
+    tapNode(await until('le lien « Choisir une photo › »', () => nodes().find((n) => /^choisir une photo ›$/i.test(n.text)), 20000));
     tapNode(await until('« Choisir une photo »', () => nodes().find((n) => /^choisir une photo$/i.test(n.text)), 20000));
     await sleep(4000);
     await shot('5-choix');
@@ -253,16 +254,6 @@ try {
   }
   await rm(file);
   console.log('ok   photo choisie et reconnue');
-
-  step = 'carte suivante';
-  // Carte affichée, application quittée puis rouverte (Android coupe alors la caméra) : « Recherche… » n'est écrit que si de nouvelles images arrivent.
-  sh('input keyevent KEYCODE_HOME');
-  await sleep(8000);
-  sh(`am start -n ${PKG}/.MainActivity`);
-  tapNode(await until('« Scanner une autre carte »', () => nodes().find((n) => /^scanner une autre carte$/i.test(n.text)), 30000));
-  await until('l’image de la caméra', () => nodes().some((n) => /Recherche d’une carte|Reflet sur la carte/.test(n.text)), 60000);
-  await shot('6-suivante');
-  console.log('ok   carte suivante après un retour dans l’application');
 
   step = 'mise à jour';
   const updated = () => sh(`dumpsys package ${PKG}`).match(/lastUpdateTime=(.*)/)[1];
