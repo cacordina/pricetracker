@@ -37,3 +37,5 @@ export async function setWish(id, target) { wishes.set(id, { id_product: id, tar
 export async function removeWish(id) { wishes.delete(id); }
 export async function savePushSubscription() {}
 export async function removePushSubscription() {}
+// `localStorage.lastKnown` : une copie de la collection existe sur l'appareil.
+export const lastKnown = () => JSON.parse(localStorage.getItem('lastKnown') ?? 'null');

@@ -10,6 +10,7 @@ let silent = false; // le réseau ne répond jamais
 const reply = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
 globalThis.fetch = async (input, init = {}) => {
   const url = new URL(input.url ?? input);
+  if (url.pathname.endsWith('/rest/v1/wishes') && !silent) return new Response('[]', { status: 200, headers: { 'content-type': 'application/json', 'content-range': '*/0' } });
   if (!url.pathname.endsWith('/rest/v1/holdings')) return reply({});
   if (down) throw new TypeError('hors ligne');
   if (silent) return new Promise(() => {});
@@ -44,7 +45,7 @@ window.supabase = {
     return client;
   },
 };
-const { setHolding, listHoldings, getSession, signOut } = await import('../site/lib/store.js');
+const { setHolding, listHoldings, listWishes, lastKnown, getSession, signOut } = await import('../site/lib/store.js');
 const purchase = () => [table.get(1)?.paid_cents, table.get(1)?.bought_on];
 const reset = () => { table.clear(); table.set(1, { ...row }); };
 
@@ -74,6 +75,22 @@ test('collection : bien plus tard, ou sur un autre compte, l’ancien achat ne r
   await signOut();
   await setHolding(1, 1);
   assert.deepEqual(purchase(), [null, null]);
+});
+
+test('dernière collection connue : rendue sans réseau, pour ce compte seulement', async () => {
+  const key = 'sb-nwxocmjgqdaawwhyzgon-auth-token';
+  reset();
+  saved.set(key, JSON.stringify({ access_token: 'x', user: { id: 'test' } }));
+  try {
+    const holdings = await listHoldings(), wishes = await listWishes();
+    silent = true;
+    assert.deepEqual(lastKnown(), { holdings, wishes });
+    saved.set(key, JSON.stringify({ access_token: 'x', user: { id: 'autre' } }));
+    assert.equal(lastKnown(), null);
+  } finally {
+    silent = false;
+    saved.delete(key);
+  }
 });
 
 test('collection : sans réponse du réseau, la copie de l’appareil s’affiche, en lecture seule jusqu’à la lecture suivante', async () => {

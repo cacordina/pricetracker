@@ -6,6 +6,9 @@ import { collectionValue, completion, wishStatus, sortWishes, topOwned, collecti
 import { cardImg, cardRow, listChange, esc, loadPrefs, savePrefs } from '../lib/ui.js';
 import { actionButtons, wireActions } from '../lib/actions.js';
 import { frDate } from '../lib/chart.js';
+import { patchHtml } from '../lib/patch.js';
+
+const WAIT_MS = 300; // au-delà, l'accueil s'affiche sans attendre la sauvegarde
 
 const ICON = {
   add: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="3.500" width="14" height="17" rx="2"/><path d="M12 8.500v7M8.500 12h7"/></svg>',
@@ -15,13 +18,25 @@ const ICON = {
 };
 
 export async function render(root, { catalog, snapshot, store }) {
-  // Sans connexion, l'accueil reste utile : seules les parties « ma collection » changent.
-  let holdings = null;
-  let wishes = [];
-  try {
-    [holdings, wishes] = await Promise.all([store.listHoldings(), store.listWishes()]);
-  } catch { /* non connecté ou service indisponible */ }
-  const mine = holdings ? { owned: new Map(holdings.map((h) => [h.id_product, h.qty])), wished: new Set(wishes.map((w) => w.id_product)), targets: new Map(wishes.map((w) => [w.id_product, w.target_cents ?? null])) } : null;
+  // Sans connexion, l'accueil reste utile : seules les parties « ma collection » changent. `mine` : pour les boutons des cartes.
+  let holdings = null, wishes = [], mine = null, waiting = false;
+  const loading = Promise.all([store.listHoldings(), store.listWishes()]).catch(() => null); // non connecté ou service indisponible
+  function received(answer) {
+    waiting = false;
+    [holdings, wishes] = answer ?? [null, []];
+    mine = holdings && { owned: new Map(holdings.map((h) => [h.id_product, h.qty])), wished: new Set(wishes.map((w) => w.id_product)), targets: new Map(wishes.map((w) => [w.id_product, w.target_cents ?? null])) };
+  }
+  let timer;
+  const late = new Promise((resolve) => { timer = setTimeout(resolve, WAIT_MS, 'late'); });
+  const first = await Promise.race([loading, late]);
+  clearTimeout(timer);
+  if (first !== 'late') received(first);
+  else {
+    // La réponse tarde : la dernière collection connue, sans boutons car elle peut dater, sinon une place réservée.
+    waiting = true;
+    ({ holdings, wishes } = store.lastKnown() ?? { holdings, wishes });
+    loading.then((answer) => { received(answer); draw(); });
+  }
 
   const movers = (tab) => marketList(catalog, snapshot, { rarities: ['AR', 'SAR'], tab, window: 7, minCents: 500, limit: 12 });
   const ups = movers('up');
@@ -29,24 +44,28 @@ export async function render(root, { catalog, snapshot, store }) {
   const lowReady = Boolean(snapshot.lowReady?.[30]);
   const deals = marketList(catalog, snapshot, { rarities: ['AR', 'SAR'], tab: 'deals', deal: lowReady ? 'low30' : 'avg', minCents: 500, limit: 12 });
 
-  root.innerHTML = `
+  // Repérées par une clé : une partie qui apparaît plus tard ne fait pas recréer les autres (voir patch.js).
+  const block = (key, html) => (html ? `<section data-key="${key}">${html}</section>` : '');
+  const draw = () => patchHtml(root, `
     <a class="searchbox" href="#/recherche">${ICON.search}Nom, extension ou numéro</a>
-    ${hero()}
+    ${block('hero', hero())}
     <div class="quick">
       <a href="#/ajout">${ICON.add}Ajouter des cartes</a>
       <a href="#/extensions">${ICON.sets}Extensions</a>
       <a href="#/marche" id="to-deals">${ICON.deals}Bonnes affaires</a>
     </div>
-    ${wishBlock()}
-    ${movesBlock()}
-    ${strip('Hausses AR et SAR sur 7 jours', ups, 'Aucune hausse notable aujourd’hui.')}
-    ${strip(lowReady ? 'Au plus bas depuis 30 jours' : 'Sous leur moyenne 30 jours', deals, 'Aucune bonne affaire aujourd’hui.')}
-    ${doneBlock()}
-    <p class="muted" style="text-align:center;margin-top:26px">Prix Cardmarket du ${esc(frDate(snapshot.date))}</p>`;
+    ${block('wishes', wishBlock())}
+    ${block('moves', movesBlock())}
+    ${block('ups', strip('Hausses AR et SAR sur 7 jours', ups, 'Aucune hausse notable aujourd’hui.'))}
+    ${block('deals', strip(lowReady ? 'Au plus bas depuis 30 jours' : 'Sous leur moyenne 30 jours', deals, 'Aucune bonne affaire aujourd’hui.'))}
+    ${block('done', doneBlock())}
+    <p class="muted" style="text-align:center;margin-top:26px">Prix Cardmarket du ${esc(frDate(snapshot.date))}</p>`);
 
   // « Bonnes affaires » ouvre le Marché directement sur cet onglet ; « Voir tout » la collection triée par variation.
-  root.querySelector('#to-deals').addEventListener('click', () => savePrefs('market', { ...loadPrefs('market', {}), tab: 'deals' }));
-  root.querySelector('#to-moves')?.addEventListener('click', () => savePrefs('collection', { ...loadPrefs('collection', {}), sort: 'change' }));
+  root.addEventListener('click', (event) => {
+    if (event.target.closest('#to-deals')) savePrefs('market', { ...loadPrefs('market', {}), tab: 'deals' });
+    if (event.target.closest('#to-moves')) savePrefs('collection', { ...loadPrefs('collection', {}), sort: 'change' });
+  });
 
   wireActions(root, { mine: () => mine, store, cardOf: (id) => catalog.byId.get(id) });
 
@@ -55,6 +74,12 @@ export async function render(root, { catalog, snapshot, store }) {
   }
 
   function hero() {
+    if (holdings === null && waiting) {
+      return `<a class="hero" href="#/collection" id="hero">
+        <div class="txt"><div class="muted">Ma collection</div>
+          <div class="big">…</div>
+          <div id="hero-change" class="muted">Chargement…</div></div></a>`;
+    }
     if (holdings === null) {
       return `<a class="hero" href="#/connexion">
         <div class="txt"><div class="muted">Votre collection</div>
@@ -127,4 +152,6 @@ export async function render(root, { catalog, snapshot, store }) {
         <div class="line"><span>${esc(s.set)} <span class="muted">${esc(s.name)}</span></span><span>${s.owned}/${s.total}</span></div>
         <div class="meter${s.owned === s.total ? ' full' : ''}"><i style="width:${s.pct}%"></i></div></a>`).join('')}`;
   }
+
+  draw();
 }

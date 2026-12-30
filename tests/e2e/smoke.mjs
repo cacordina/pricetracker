@@ -123,6 +123,31 @@ await check('marché et recherche : utilisables avant la réponse de la collecti
     await page.evaluate(() => localStorage.removeItem('slowStore'));
   }
 });
+await check('accueil : affiché avant la réponse de la collection, avec la dernière connue, puis mis à jour sur place', async () => {
+  await go('#/accueil');
+  const value = await page.innerText('#hero .big');
+  const copy = await page.evaluate(() => JSON.stringify({ holdings: [...window.__store.holdings.values()].slice(0, 1), wishes: [] }));
+  await page.evaluate(() => localStorage.setItem('slowStore', '6000'));
+  try {
+    for (const known of [null, copy]) {
+      await page.evaluate((known) => (known ? localStorage.setItem('lastKnown', known) : localStorage.removeItem('lastKnown')), known);
+      await page.goto('about:blank');
+      const start = Date.now();
+      await page.goto(`${base}#/accueil`);
+      await page.locator('#hero').waitFor({ timeout: 10000 });
+      expect(Date.now() - start < 5500, 'l’accueil attend la collection');
+      const text = await page.innerText('#hero');
+      expect(known ? /1 carte\b/.test(text) : /Chargement/.test(text), `en attendant : ${text}`);
+      expect(await page.locator('.acts').count() === 0, 'boutons proposés sur une collection peut-être ancienne');
+      await page.evaluate(() => { document.querySelector('.strip .tile').__same = true; });
+      await page.locator('.strip .acts').first().waitFor({ timeout: 9000 });
+      expect(await page.innerText('#hero .big') === value, 'valeur non mise à jour');
+      expect(await page.evaluate(() => document.querySelector('.strip .tile').__same === true), 'vignettes recréées');
+    }
+  } finally {
+    await page.evaluate(() => { localStorage.removeItem('slowStore'); localStorage.removeItem('lastKnown'); });
+  }
+});
 await check('liste des extensions (onglet Explorer)', async () => {
   await go('#/extensions');
   expect(await page.locator('#list .row').count() > 5, 'liste trop courte');
