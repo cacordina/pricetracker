@@ -8,16 +8,25 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildSw } from './build-sw.mjs';
 import { historyYears, readHistory, writeHistory } from './lib/history-store.mjs';
+import { packCatalog } from '../site/lib/catalog-format.js';
 
 const exists = (path) => stat(path).then(() => true, () => false);
 
 // Champs du catalogue qui ne servent qu'à le construire (identifiant TCGdex, raretés d'origine) : le site s'en passe.
 export const BUILD_ONLY = ['t', 'q', 'q2'];
 
-/** Catalogue publié : sans les champs de construction (environ un quart du poids en moins). */
+// Attaques ajoutées au nom anglais par TCGdex pour distinguer deux cartes (« Koffing [Tackle | Double-edge] ») : le site
+// ne les affiche jamais (englishName, model.js) ; elles pesaient environ un quart du catalogue publié.
+const ATTACKS = /\s*\[.*\]\s*$/;
+
+/** Catalogue publié : sans les champs de construction ni les attaques du nom anglais. */
 export const slimCatalog = (catalog) => ({
   ...catalog,
-  cards: catalog.cards.map((card) => Object.fromEntries(Object.entries(card).filter(([key]) => !BUILD_ONLY.includes(key)))),
+  cards: catalog.cards.map((card) => {
+    const slim = Object.fromEntries(Object.entries(card).filter(([key]) => !BUILD_ONLY.includes(key)));
+    if (slim.en) slim.en = slim.en.replace(ATTACKS, '').trim();
+    return slim;
+  }),
 });
 
 /**
@@ -57,7 +66,7 @@ export async function assembleSite(dataDir, outDir, { alertsReady = true } = {})
   }
   await mkdir(join(outDir, 'data'), { recursive: true });
   const catalog = JSON.parse(await readFile(join(dataDir, 'catalog.json'), 'utf8'));
-  await writeFile(join(outDir, 'data', 'catalog.json'), JSON.stringify(slimCatalog(catalog)));
+  await writeFile(join(outDir, 'data', 'catalog.json'), JSON.stringify(packCatalog(slimCatalog(catalog))));
   await cp(join(dataDir, 'snapshot.json'), join(outDir, 'data', 'snapshot.json'));
   const setIds = [...new Set(catalog.cards.map((c) => c.s))];
   await copyHistories(join(dataDir, 'history'), join(outDir, 'data', 'history'), setIds);

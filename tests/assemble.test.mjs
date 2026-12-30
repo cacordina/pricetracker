@@ -4,11 +4,16 @@ import { mkdtemp, mkdir, readFile, writeFile, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { assembleSite, slimCatalog } from '../scripts/assemble-site.mjs';
+import { unpackCatalog } from '../site/lib/catalog-format.js';
 
-test('catalogue publié : sans les champs qui ne servent qu’à le construire', () => {
-  const catalog = { builtAt: 'x', sets: {}, cards: [{ id: 1, t: 'SV8a-001', s: 'SV8a', n: '001', q: 'Common', q2: 'Common', r: 'regular', g: 5 }] };
-  assert.deepEqual(slimCatalog(catalog).cards, [{ id: 1, s: 'SV8a', n: '001', r: 'regular', g: 5 }]);
+test('catalogue publié : sans les champs qui ne servent qu’à le construire ni les attaques du nom anglais', () => {
+  const catalog = { builtAt: 'x', sets: {}, cards: [
+    { id: 1, t: 'SV8a-001', s: 'SV8a', n: '001', q: 'Common', q2: 'Common', r: 'regular', g: 5, en: 'Koffing [Tackle | Double-edge]' },
+    { id: 2, s: 'SV8a', n: '002', en: 'Pikachu ex' },
+  ] };
+  assert.deepEqual(slimCatalog(catalog).cards, [{ id: 1, s: 'SV8a', n: '001', r: 'regular', g: 5, en: 'Koffing' }, { id: 2, s: 'SV8a', n: '002', en: 'Pikachu ex' }]);
   assert.equal(catalog.cards[0].t, 'SV8a-001'); // l'original n'est pas modifié
+  assert.equal(catalog.cards[0].en, 'Koffing [Tackle | Double-edge]');
 });
 
 test('assemblage : historiques de l’ancien format publiés par année', async () => {
@@ -28,7 +33,9 @@ test('assemblage : historiques de l’ancien format publiés par année', async 
   assert.deepEqual((await read('history', '2026', 'SV8a.json')).dates, ['2026-12-31']);
   assert.deepEqual((await read('history', '2027', 'SV8a.json')).dates, ['2027-01-01']);
   assert.deepEqual(await read('us', 'history', '2027', 'SV8a.json'), us);
-  assert.equal((await read('catalog.json')).cards[0].t, undefined);
+  const published = await read('catalog.json');
+  assert.equal(published.cards, undefined); // publié en colonnes
+  assert.deepEqual(unpackCatalog(published).cards, [{ id: 1, s: 'SV8a', n: '001' }]);
   await assert.rejects(stat(join(out, 'data', 'history', 'SV8a.json')));
 });
 

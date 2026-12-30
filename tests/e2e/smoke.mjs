@@ -8,6 +8,7 @@ import { readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { extname, join, normalize } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { unpackCatalog } from '../../site/lib/catalog-format.js';
 
 const siteDir = process.argv[2];
 if (!siteDir) { console.error('Usage : node tests/e2e/smoke.mjs <dossier du site>'); process.exit(2); }
@@ -61,7 +62,7 @@ const go = async (hash) => { await page.goto(base + hash); await page.locator('#
 const hash = () => new URL(page.url()).hash;
 const expect = (cond, message) => { if (!cond) throw new Error(message); };
 
-const catalog = JSON.parse(await readFile(join(siteDir, 'data/catalog.json'), 'utf8'));
+const catalog = unpackCatalog(JSON.parse(await readFile(join(siteDir, 'data/catalog.json'), 'utf8')));
 const someSet = Object.keys(catalog.sets).find((s) => catalog.cards.some((c) => c.s === s && c.r === 'AR'));
 const someCard = catalog.cards.find((c) => c.s === someSet && c.r === 'AR');
 

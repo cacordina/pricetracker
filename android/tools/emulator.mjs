@@ -8,6 +8,7 @@ import { createServer } from 'node:http';
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { extname, join, normalize } from 'node:path';
 import { imageUrls } from '../../site/lib/links.js';
+import { unpackCatalog } from '../../site/lib/catalog-format.js';
 
 const [apk, siteDir, shots] = process.argv.slice(2);
 const PKG = 'io.github.cacordina.carnet';
@@ -77,7 +78,7 @@ async function consent(what, name) {
 const running = () => sh(`dumpsys activity services ${PKG}`).includes('LiveService');
 
 // ---------- Site de test : l'écran principal montre la carte en grand, la bulle est la vraie page ----------
-const catalog = JSON.parse(await readFile(join(siteDir, 'data/catalog.json'), 'utf8'));
+const catalog = unpackCatalog(JSON.parse(await readFile(join(siteDir, 'data/catalog.json'), 'utf8')));
 const card = catalog.cards.find((c) => c.s === WANTED.s && c.n === WANTED.n);
 let picture = null;
 for (const url of imageUrls(card, catalog.sets, 'high')) {

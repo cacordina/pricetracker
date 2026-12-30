@@ -1,16 +1,17 @@
 // Chargement des fichiers de données publiés (catalogue, instantané, historiques).
 import { DATA_URL } from '../config.js';
 import { historyFile } from './model.js';
+import { unpackCatalog } from './catalog-format.js';
 import { mergeYears, yearsBetween } from './years.js';
 
 const cache = new Map();
 
-function getJson(path, { optional = false } = {}) {
+function getJson(path, { optional = false, then = (data) => data } = {}) {
   if (!cache.has(path)) {
     const promise = fetch(`${DATA_URL}/${path}`, { cache: 'no-cache' }).then((res) => {
       if (res.status === 404 && optional) return null;
       if (!res.ok) throw new Error(`Données indisponibles (${path} : HTTP ${res.status})`);
-      return res.json();
+      return res.json().then(then);
     });
     promise.catch(() => cache.delete(path)); // un échec ne doit pas rester en cache
     cache.set(path, promise);
@@ -18,9 +19,9 @@ function getJson(path, { optional = false } = {}) {
   return cache.get(path);
 }
 
-/** Catalogue des cartes japonaises, avec un index `byId`. */
+/** Catalogue des cartes japonaises (publié en colonnes, voir catalog-format.js), avec un index `byId`. */
 export async function loadCatalog() {
-  const catalog = await getJson('catalog.json');
+  const catalog = await getJson('catalog.json', { then: unpackCatalog });
   catalog.byId ??= new Map(catalog.cards.map((c) => [c.id, c]));
   return catalog;
 }
