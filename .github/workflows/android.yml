@@ -1,6 +1,7 @@
 name: Application Android
 
-# Construit l'application (android/), l'essaie dans l'émulateur, et la publie dans les « Releases » quand elle change sur main.
+# Construit l'application (android/), l'essaie dans l'émulateur, et la publie dans les « Releases » quand elle change sur main
+# (seulement son code ou ses réglages : voir « L'application a-t-elle changé ? »).
 on:
   push:
     branches: [main]
@@ -152,8 +153,25 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh release create android-signature carnet.jks --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --latest=false --title "Clé de signature (chiffrée)" --notes "Ne pas supprimer - sert à signer les versions de Carnet Live pour qu'elles s'installent par-dessus la précédente."
-      - name: Publier
+      # Une nouvelle version n'est publiée que si l'application elle-même change (android/app, réglages Gradle) : l'outil
+      # d'essai (android/tools) ou ce fichier seuls ne la changent pas. Chaque version publiée est proposée sur le téléphone,
+      # et Google Play Protect peut bloquer son installation (bulle, capture d'écran et installation d'applis réunies).
+      # Lancement à la main : toujours publiée. Comparaison impossible : publiée, par prudence.
+      - name: L'application a-t-elle changé ?
+        id: app
         if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          changed=true
+          if [ "$GITHUB_EVENT_NAME" = push ] && files="$(gh api "repos/$GITHUB_REPOSITORY/compare/$BEFORE...$GITHUB_SHA" --jq '.files[].filename')"; then
+            echo "$files" | grep -Eq '^android/(app/|[^/]+\.gradle$|gradle\.properties$)' || changed=false
+          fi
+          echo "Application changée : $changed"
+          echo "changed=$changed" >> "$GITHUB_OUTPUT"
+      - name: Publier
+        if: github.ref == 'refs/heads/main' && steps.app.outputs.changed == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           NOTES: ${{ needs.build.outputs.key == 'fixe' && 'Elle remplace la version précédente.' || 'Retirer d’abord la version précédente, s’il y en a une.' }}
