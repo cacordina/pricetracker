@@ -75,6 +75,16 @@ async function consent(what, name) {
   }
   tapNode(await until('le bouton d’accord', () => nodes().find((n) => /^(start( now)?|share screen|next)$/i.test(n.text)), 20000));
 }
+/** Onglet Scanner, jusqu'à l'image de la caméra. Sur une machine lente, un toucher peut se perdre pendant l'ouverture : on recommence tant que l'accueil reste affiché. */
+async function openScanner(x, y) {
+  tap(x, y);
+  let tapped = Date.now();
+  await until('l’image de la caméra', () => {
+    const all = nodes();
+    if (Date.now() - tapped > 8000 && all.some((n) => /^Votre collection$/.test(n.text))) { tap(x, y); tapped = Date.now(); }
+    return all.some((n) => /Recherche d’une carte|Reflet sur la carte/.test(n.text));
+  }, 90000);
+}
 const running = () => sh(`dumpsys activity services ${PKG}`).includes('LiveService');
 
 // ---------- Site de test : l'écran principal montre la carte en grand, la bulle est la vraie page ----------
@@ -235,8 +245,7 @@ try {
     sh('content call --uri content://media --method scan_volume --arg external_primary');
     sh(`am start -n ${PKG}/.MainActivity`);
     await until('la page', () => nodes().some((n) => /^scanner$/i.test(n.text)), 60000);
-    tap(right / 2, bottom - 40 * dp);
-    await until('l’image de la caméra', () => nodes().some((n) => /Recherche d’une carte|Reflet sur la carte/.test(n.text)), 60000);
+    await openScanner(right / 2, bottom - 40 * dp);
     sh(`input swipe ${right / 2} ${bottom * 0.7} ${right / 2} ${bottom * 0.2} 300`);
     await sleep(1500);
     tapNode(await until('« Choisir une photo »', () => nodes().find((n) => /^choisir une photo$/i.test(n.text)), 20000));
