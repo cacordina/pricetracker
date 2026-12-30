@@ -19,6 +19,7 @@ import { DATA_URL } from '../config.js';
 import { displayName, priceOf } from '../lib/model.js';
 import { formatEuro } from '../lib/format.js';
 import { cardImg, esc, chips, onChip, loadPrefs, savePrefs } from '../lib/ui.js';
+import { createScanClock, addScanTime, SITE } from '../lib/scan-times.js';
 
 const CARD_RATIO = 63 / 88;
 
@@ -150,6 +151,24 @@ function cardCanvas(source, box, corners) {
 /** Les cartes `cards` (qui portent le numéro lu) classées par ressemblance avec l'empreinte : [{ id, distance }]. */
 const rankByImage = (index, hash, cards) => nearest(index, hash, { limit: 12, only: new Set(cards.map((c) => c.id)) });
 
+/**
+ * Série et numéro lus sur la carte montrée par `source` (OCR). `rect` : la carte dans l'image (le cadre de visée pour la
+ * caméra) ; `quick` : une seule passe de lecture ; `pose` : sens de la carte (le numéro est lu sur la carte redressée) ;
+ * `corners` : ses coins, en fractions de l'aperçu (ou de la photo entière, `whole`) : le numéro est alors lu là où il est
+ * vraiment, même si la carte est petite ou décalée.
+ */
+export async function readNumber(source, catalog, { rect = null, quick = false, pose = UPRIGHT, corners = null, whole = false } = {}) {
+  const side = pose.turn % 2;
+  const passes = quick ? PASSES.slice(0, 1) : PASSES;
+  const parse = async (canvas, list) => mergeScans((await readCardPasses(canvas, { cardTop: 0, passes: list })).map((text) => parseScan(text, catalog)));
+  const byFrame = () => orient(frameCanvas(source, null, rect && side ? sideways(rect) : rect, side && !rect ? 1 / CARD_RATIO : CARD_RATIO), pose);
+  if (!corners) return parse(byFrame(), passes);
+  const box = whole ? { x: 0, y: 0, w: source.naturalWidth, h: source.naturalHeight } : cropBox(source);
+  const fallback = quick ? null : byFrame(); // découpé maintenant : la caméra peut repartir pendant la lecture
+  const result = await parse(cardCanvas(source, box, corners), passes);
+  return result.candidates.length || !fallback ? result : parse(fallback, passes.slice(0, 1));
+}
+
 const HINT = '<div class="muted" style="text-align:center">Placez la carte dans le cadre, bord à bord et bien à plat : elle est reconnue toute seule, sans appuyer.</div>';
 
 export async function render(root, { catalog, snapshot, store, param }) {
@@ -171,6 +190,7 @@ export async function render(root, { catalog, snapshot, store, param }) {
     ${diag ? '<p class="muted" id="diag" style="font-size:12px"></p>' : ''}
     <div id="result"></div>
     <p style="text-align:center"><a class="link" href="#/live">Carte vue dans un live ›</a></p>
+    ${/ CarnetLive\/\d/.test(navigator.userAgent) ? '<p style="text-align:center"><a class="link" id="native" href="carnet:scan">Essayer la caméra de l’application ›</a></p>' : ''}
     <p style="text-align:center"><label class="link" style="cursor:pointer">Choisir une photo<input type="file" id="file" accept="image/*" hidden></label></p>
     <p class="muted" style="text-align:center;font-size:12px">Second recours : modèle de reconnaissance <a href="https://github.com/cardcorpus/pokemon-card-scanner" target="_blank" rel="noopener">CardCorpus</a> (Apache 2.0, poids sous licence DINOv3). Built with DINOv3.</p>`;
 
@@ -224,6 +244,7 @@ export async function render(root, { catalog, snapshot, store, param }) {
     }, (err) => console.warn('Second recours :', err)).finally(() => { deepBusy = false; deepAt = performance.now(); });
   }
   let round = 0; // change à chaque reprise : une analyse commencée avant (carte précédente) est ignorée
+  const clock = createScanClock(); // temps mis pour reconnaître chaque carte, comparé à celui du scanner de l'application
   let same = null; // carte unitaire affichée à l'instant : { ids, hash, id, at (dernière fois qu'elle a été vue) }
   let roundAt = 0;
   let frameAt = 0; // dernière image arrivée de la caméra
@@ -336,6 +357,14 @@ export async function render(root, { catalog, snapshot, store, param }) {
   }
   document.addEventListener('visibilitychange', onVisible);
 
+  // Essai du scanner de l'application (views/natif.js) : elle ne peut ouvrir la caméra que si cette page la rend. Au retour, onVisible la rouvre.
+  root.querySelector('#native')?.addEventListener('click', () => {
+    stream?.getTracks().forEach((t) => t.stop());
+    stream = null;
+    round += 1;
+    watchFrom = performance.now();
+  });
+
   let looping = false;
   async function startCamera() {
     const mine = opening = { at: performance.now() };
@@ -408,20 +437,7 @@ export async function render(root, { catalog, snapshot, store, param }) {
   }
 
   // ---------- Lecture en continu ----------
-  // `rect` : la carte dans l'image (le cadre de visée pour la caméra) ; `quick` : une seule passe de lecture ;
-  // `pose` : sens de la carte (le numéro est lu sur la carte redressée) ; `corners` : ses coins, en fractions de l'aperçu
-  // (ou de la photo entière, `whole`) : le numéro est alors lu là où il est vraiment, même si la carte est petite ou décalée.
-  async function read(source, { rect = null, quick = false, pose = UPRIGHT, corners = null, whole = false } = {}) {
-    const side = pose.turn % 2;
-    const passes = quick ? PASSES.slice(0, 1) : PASSES;
-    const parse = async (canvas, list) => mergeScans((await readCardPasses(canvas, { cardTop: 0, passes: list })).map((text) => parseScan(text, catalog)));
-    const byFrame = () => orient(frameCanvas(source, null, rect && side ? sideways(rect) : rect, side && !rect ? 1 / CARD_RATIO : CARD_RATIO), pose);
-    if (!corners) return parse(byFrame(), passes);
-    const box = whole ? { x: 0, y: 0, w: source.naturalWidth, h: source.naturalHeight } : cropBox(source);
-    const fallback = quick ? null : byFrame(); // découpé maintenant : la caméra peut repartir pendant la lecture
-    const result = await parse(cardCanvas(source, box, corners), passes);
-    return result.candidates.length || !fallback ? result : parse(fallback, passes.slice(0, 1));
-  }
+  const read = (source, options) => readNumber(source, catalog, options);
 
   // Texte (OCR) : lent, en continu tant que la caméra cherche.
   async function loop() {
@@ -485,6 +501,7 @@ export async function render(root, { catalog, snapshot, store, param }) {
       const accepted = acceptMatch(top, RULE);
       const standsOut = top.length > 4 && top[4].distance - top[0].distance >= SCAN_MIN_GAP;
       if (look.seen || accepted || standsOut) lastSeen = performance.now();
+      if (same) clock.reset(); else clock.see(!!look.seen || accepted || standsOut);
       drawOutline(accepted || standsOut ? look : { ...look, contour: null }, accepted);
       if (diag) showDiag(top, look, grabMs, performance.now() - t0);
       // Grand reflet sur la carte : en l'inclinant un peu, le reflet se déplace et l'image suivante passe.
@@ -596,6 +613,7 @@ export async function render(root, { catalog, snapshot, store, param }) {
     if (!cards.length || (paused && !(fromPhoto && prefs.mode === 'one'))) return; // une photo choisie remplace la carte affichée
     if (prefs.mode === 'burst') return burstDetected(cards, alternatives, check);
     if (!fromPhoto && stillThere(cards[0].id)) return;
+    if (!fromPhoto) addScanTime(SITE, clock.hit());
     navigator.vibrate?.(60);
     paused = true;
     freezeImage();
@@ -611,6 +629,7 @@ export async function render(root, { catalog, snapshot, store, param }) {
 
   /** Relance la recherche pour une autre carte. */
   function resetReading() {
+    clock.reset();
     tracker.reset();
     imageTracker.reset();
     evidence.clear();

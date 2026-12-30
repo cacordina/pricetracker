@@ -322,6 +322,13 @@ p .link, .muted .link { text-decoration: underline; text-underline-offset: 3px; 
 .live-price { font: 700 30px var(--num); font-variant-numeric: tabular-nums; }
 
 /* Bulle de l'application Android (android/) : la carte reconnue, seule, dans une petite fenêtre par-dessus Whatnot. */
+/* Essai de la caméra de l'application (views/natif.js) : l'aperçu est au-dessus de la page, dessiné par l'application */
+body.in-native { padding: 0; }
+body.in-native > .top, body.in-native > .tabs, body.in-native > .banner { display: none; }
+body.in-native #view { padding: 8px 14px 20px; margin: 0 auto; }
+.native-say { margin: 2px 0 8px; text-align: center; font-weight: 700; }
+.native-last { width: 120px; border-radius: 6px; display: block; margin: 8px 0; }
+
 body.in-bubble { padding: 0; background: var(--panel); overflow: hidden; }
 body.in-bubble > .top, body.in-bubble > .tabs, body.in-bubble > .banner { display: none; }
 body.in-bubble #view { padding: 0; margin: 0; max-width: none; }

@@ -18,6 +18,7 @@ const ROUTES = {
   scan: () => import('./views/scan.js'),
   live: () => import('./views/live.js'),
   bulle: () => import('./views/bubble.js'),
+  natif: () => import('./views/natif.js'),
   carte: () => import('./views/card.js'),
   extensions: () => import('./views/sets.js'),
   extension: () => import('./views/set.js'),
@@ -77,7 +78,7 @@ wireLongPress(view, async (id) => {
     onClose: (changed) => {
       if (!changed) return;
       window.dispatchEvent(new Event('wishes-changed'));
-      if (/^#\/(scan|live)/.test(location.hash)) return;
+      if (/^#\/(scan|live|natif)/.test(location.hash)) return;
       // Extension et album se mettent à jour sur place, sans recréer les images ; les autres écrans sont redessinés.
       const refresh = view.firstElementChild?._refresh;
       if (refresh) refresh().catch(render); else render();
@@ -93,7 +94,7 @@ window.addEventListener('online', () => { refreshOffline(); refreshWishDot(store
 window.addEventListener('offline', refreshOffline);
 window.addEventListener('wishes-changed', () => refreshWishDot(store));
 // Thème changé (réglage ou appareil) : l'écran est redessiné pour les courbes, sauf le scanner et le live (image en cours).
-window.addEventListener('theme-changed', () => { if (!/^#\/(scan|live|bulle)/.test(location.hash)) render(); });
+window.addEventListener('theme-changed', () => { if (!/^#\/(scan|live|bulle|natif)/.test(location.hash)) render(); });
 applyTheme();
 store.onAuthChange(() => { render(); refreshWishDot(store); });
 render();

@@ -14,6 +14,8 @@ final class Site {
     static final String ORIGIN = BuildConfig.ORIGIN;
     static final String URL = ORIGIN + "/pricetracker/";
 
+    private static final String SCAN = "carnet:scan"; // lien du scanner du site (site/views/scan.js)
+
     private Site() {}
 
     static boolean isSite(Uri uri) {
@@ -29,10 +31,15 @@ final class Site {
         settings.setDomStorageEnabled(true); // session et cadre du site
         settings.setAllowFileAccess(false);
         settings.setAllowContentAccess(false);
+        settings.setUserAgentString(settings.getUserAgentString() + " CarnetLive/" + BuildConfig.VERSION_CODE); // le site propose alors l'essai de la caméra
         web.setWebViewClient(new WebViewClient() {
             @Override
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                 if (isSite(request.getUrl())) return false;
+                if (SCAN.equals(request.getUrl().toString())) {
+                    if (request.hasGesture()) view.getContext().startActivity(new Intent(view.getContext(), ScanActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                    return true;
+                }
                 if ("https".equals(request.getUrl().getScheme())) {
                     try {
                         view.getContext().startActivity(new Intent(Intent.ACTION_VIEW, request.getUrl()).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));

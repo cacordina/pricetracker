@@ -71,7 +71,7 @@ export function registerServiceWorker() {
     navigator.serviceWorker.addEventListener('controllerchange', () => {
       if (!hadController) return;
       updateReady = true;
-      if (location.hash === '#/bulle') location.reload();
+      if (location.hash === '#/bulle' || location.hash === '#/natif') location.reload();
     });
     // Notification touchée alors que le site était ouvert : le service worker demande d'aller à la carte.
     navigator.serviceWorker.addEventListener('message', (event) => {
