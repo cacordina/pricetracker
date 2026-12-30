@@ -54,8 +54,14 @@ const connected = new Promise((resolve) => {
 });
 const send = (message) => port?.postMessage(JSON.stringify(message));
 
-/** La prochaine image de la caméra, d'au plus `w` de large : { image: ImageBitmap | null, refused }. */
-async function grab(w) {
+/** La prochaine image de la caméra, d'au plus `w` de large : { image: ImageBitmap | null, refused }. Une demande à la fois, dans l'ordre. */
+let turn = Promise.resolve();
+function grab(w) {
+  const done = turn.then(() => ask(w));
+  turn = done.catch(() => {});
+  return done;
+}
+async function ask(w) {
   const n = ++count;
   const { jpeg, refused } = await new Promise((resolve) => {
     asked = { n, resolve };
@@ -219,11 +225,13 @@ export async function render(root, { catalog, snapshot, store }) {
 
   async function loop() {
     const frames = [];
-    let shownAt = 0;
+    let shownAt = 0, grabMs = 0;
+    let ahead = null; // image suivante, demandée pendant l'analyse de celle-ci : la recevoir prend plus de temps que l'analyser
     while (alive) {
       if (document.hidden) { await sleep(300); continue; }
       const t0 = performance.now();
-      const { image, refused } = await grab(LOOK_WIDTH);
+      const { image, refused } = await (ahead ?? grab(LOOK_WIDTH));
+      ahead = null;
       if (!alive) return;
       if (!image) {
         say(refused ? 'Caméra non autorisée' : 'Démarrage de la caméra…');
@@ -237,6 +245,11 @@ export async function render(root, { catalog, snapshot, store }) {
       resultBox.querySelector('#settings')?.remove();
       const grabbed = performance.now(), { width, height } = image;
       if (details.open) { last.width = width; last.height = height; last.getContext('2d').drawImage(image, 0, 0); }
+      if (grabbed - busy <= REST_AFTER_MS) {
+        const asked = performance.now();
+        ahead = grab(LOOK_WIDTH).then((r) => { grabMs = performance.now() - asked; return r; });
+        ahead.catch(() => {}); // l'erreur est levée à l'image suivante
+      } else grabMs = grabbed - t0;
       const spare = missing !== null && t0 - missing >= SPOT_AFTER_MS && !found && spotter.due(lastHash) ? pixels(image) : null;
       const look = analyzer.bitmaps ? await analyzer.lookBitmap(image) : await analyzer.look(pixels(image), width, height);
       if (!alive) return;
@@ -272,7 +285,7 @@ export async function render(root, { catalog, snapshot, store }) {
       if (details.open && now - shownAt > 500) {
         shownAt = now;
         root.querySelector('#times').innerHTML = scanTimeLines().map((line) => `<div>${esc(line)}</div>`).join('') || 'Pas encore de carte reconnue.';
-        root.querySelector('#now').textContent = `Image ${width}×${height} reçue en ${Math.round(grabbed - t0)} ms, analysée en ${Math.round(now - grabbed)} ms, ${(frames.length / 2).toFixed(1).replace('.', ',')} images par seconde`;
+        root.querySelector('#now').textContent = `Image ${width}×${height} reçue en ${Math.round(grabMs)} ms, analysée en ${Math.round(now - grabbed)} ms, ${(frames.length / 2).toFixed(1).replace('.', ',')} images par seconde`;
         root.querySelector('#spot').textContent = spotterText(spotter.state);
       }
       await sleep(now - busy > REST_AFTER_MS ? REST_MS : PAUSE_MS);
