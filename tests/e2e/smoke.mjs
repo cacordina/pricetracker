@@ -842,6 +842,41 @@ await check('scanner : dans l’application, l’onglet ouvre sa caméra ; une p
   await done();
 });
 
+await check('site laissé ouvert : au retour, les prix du nouveau relevé remplacent ceux de la veille, sans interrompre une saisie', async () => {
+  const visitor = await browser.newContext({ viewport: { width: 400, height: 860 }, serviceWorkers: 'block' });
+  await visitor.route('**/lib/store.js', (route) => route.fulfill({ path: fakeStore, contentType: 'text/javascript' }));
+  await visitor.route(/^https?:\/\/(?!127\.0\.0\.1)/, (route) => route.abort());
+  let nextDay = false, asked = 0;
+  await visitor.route('**/data/snapshot.json', async (route) => {
+    asked += 1;
+    const response = await route.fetch(), snapshot = await response.json();
+    if (nextDay) { snapshot.date = '2099-01-02'; for (const row of Object.values(snapshot.cards)) if (row[3]) row[3] = 123456; }
+    await route.fulfill({ response, json: snapshot });
+  });
+  const tab = await visitor.newPage();
+  await tab.clock.install();
+  const back = async (minutes) => { await tab.clock.fastForward(minutes * 60000); await tab.evaluate(() => document.dispatchEvent(new Event('visibilitychange'))); await tab.waitForTimeout(700); };
+  const text = () => tab.innerText('#view');
+  await tab.goto(`${base}#/carte/${catalog.cards.find((c) => c.r === 'AR').id}`);
+  await tab.locator('#target').waitFor();
+  const before = asked;
+  await back(1);
+  expect(asked === before, 'demandé de nouveau après une minute');
+  await back(60);
+  expect(asked === before + 1 && !(await text()).includes('1 234,56'), 'écran changé sans nouveau relevé');
+  nextDay = true;
+  await tab.fill('#target', '12');
+  await back(60);
+  expect(await tab.inputValue('#target') === '12', 'saisie perdue');
+  await tab.click('.tabs a[data-tab=accueil]'); await tab.locator('#hero').waitFor();
+  expect((await text()).includes('2 janvier 2099'), 'écran suivant avec les anciens prix');
+  nextDay = false; await tab.reload(); await tab.locator('#hero').waitFor();
+  expect(!(await text()).includes('2099'), 'essai mal préparé');
+  nextDay = true; await back(60);
+  await tab.locator('#hero').waitFor();
+  expect((await text()).includes('2 janvier 2099'), 'accueil resté sur les anciens prix');
+  await visitor.close();
+});
 await check('bulle : une nouvelle version du site la recharge toute seule', async () => {
   const visitor = await browser.newContext(); // avec le service worker
   await visitor.route(/^https?:\/\/(?!127\.0\.0\.1)/, (route) => route.abort());
