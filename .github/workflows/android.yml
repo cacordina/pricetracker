@@ -155,7 +155,7 @@ jobs:
         run: gh release create android-signature carnet.jks --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --latest=false --title "Clé de signature (chiffrée)" --notes "Ne pas supprimer - sert à signer les versions de Carnet Live pour qu'elles s'installent par-dessus la précédente."
       # Une nouvelle version n'est publiée que si l'application elle-même change (android/app, réglages Gradle) : l'outil
       # d'essai (android/tools) ou ce fichier seuls ne la changent pas. Chaque version publiée est proposée sur le téléphone,
-      # et Google Play Protect peut bloquer son installation (bulle, capture d'écran et installation d'applis réunies).
+      # et Google Play Protect peut bloquer son installation (bulle et capture d'écran).
       # Lancement à la main : toujours publiée. Comparaison impossible : publiée, par prudence.
       - name: L'application a-t-elle changé ?
         id: app
