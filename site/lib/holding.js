@@ -1,6 +1,6 @@
 // Bloc « ma collection / mes envies » d'une carte : quantité, prix et date d'achat, envie et prix cible.
 // Sur la fiche carte, et dans la feuille d'ajout rapide (appui long sur une carte dans une liste).
-import { formatEuro, formatPct } from './format.js';
+import { formatEuro, formatPct, localDay } from './format.js';
 import { esc } from './ui.js';
 
 /**
@@ -38,7 +38,7 @@ export async function renderMine(box, id, store, trend, { onChange = () => {} } 
       </div>
       <div class="line" style="margin-top:8px">
         <span class="muted">Date d’achat</span>
-        <input class="small date" type="date" id="bought" max="${new Date().toISOString().slice(0, 10)}" value="${esc(bought ?? '')}" aria-label="Date d’achat">
+        <input class="small date" type="date" id="bought" max="${localDay()}" value="${esc(bought ?? '')}" aria-label="Date d’achat">
       </div>
       <div class="line" style="margin-top:8px">
         <button type="button" class="link" data-act="purchase">Enregistrer l’achat</button>
@@ -98,7 +98,7 @@ export async function renderMine(box, id, store, trend, { onChange = () => {} } 
       const cents = centsOf('#paid');
       if (cents !== null && !(cents >= 0)) { draw('Le prix d’achat doit être un montant positif.'); return null; }
       const date = box.querySelector('#bought').value || null;
-      if (date && date > new Date().toISOString().slice(0, 10)) { draw('La date d’achat ne peut pas être dans le futur.'); return null; }
+      if (date && date > localDay()) { draw('La date d’achat ne peut pas être dans le futur.'); return null; }
       return async () => {
         if (!qty) return []; // carte retirée entre-temps
         await store.setPurchase(id, { paidCents: cents, boughtOn: date });
