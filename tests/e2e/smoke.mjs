@@ -68,8 +68,10 @@ const someCard = catalog.cards.find((c) => c.s === someSet && c.r === 'AR');
 
 await check('accueil', async () => {
   await go('#/accueil');
-  expect(await page.locator('.quick a').count() === 4, 'tuiles de l’accueil');
+  expect(await page.locator('.quick a').count() === 3, 'tuiles de l’accueil');
   expect(await page.locator('#to-moves').count() === 1, 'section « Ma collection sur 7 jours » absente');
+  await page.click('.searchbox'); await page.locator('#q').waitFor();
+  expect(await page.evaluate(() => document.activeElement?.id) === 'q', 'champ de recherche non actif');
 });
 await check('polices hébergées avec le site, chargées', async () => {
   await go('#/accueil');
@@ -115,7 +117,7 @@ await check('marché et recherche : utilisables avant la réponse de la collecti
     }
     await page.fill('#q', `${owned.s} ${owned.n}`);
     await page.locator('#results .row').first().waitFor();
-    await page.locator('#results .mine.own').first().waitFor({ timeout: 9000 });
+    await page.locator('#results .act.own.on').first().waitFor({ timeout: 9000 });
     expect(await page.inputValue('#q') === `${owned.s} ${owned.n}`, 'saisie perdue');
   } finally {
     await page.evaluate(() => localStorage.removeItem('slowStore'));
@@ -216,19 +218,36 @@ await check('live : capture d’écran affichée avec son cadre, réduit par le 
 });
 await check('connexion', async () => { await go('#/connexion'); });
 
-await check('ajouter des cartes : page d’extension en mode ajout, ajout en un geste', async () => {
+await check('ajouter des cartes : dernière extension, ajout en un geste, « Annuler »', async () => {
   await go('#/accueil'); await page.click('.quick a[href="#/ajout"]'); await page.waitForTimeout(1500);
   expect(hash().startsWith('#/extension/'), `redirigé vers ${hash()}`);
-  expect((await page.locator('[data-group=mode] .chip.on').innerText()).startsWith('Ajouter'), 'mode ajout');
-  const before = await page.evaluate(() => window.__store.holdings.size);
-  await page.locator('.grid .tile.pick:not(.owned)').first().click(); await page.waitForTimeout(300);
-  expect(await page.evaluate(() => window.__store.holdings.size) === before + 1, 'carte non ajoutée');
-  const sizes = await page.locator('.grid .tile.owned .stepper button').evaluateAll((bs) => bs.map((b) => [Math.round(b.getBoundingClientRect().width), Math.round(b.getBoundingClientRect().height)]));
-  expect(sizes.length && sizes.every(([w, h]) => w >= 40 && h >= 44), `boutons − et + trop petits : ${JSON.stringify(sizes.slice(0, 2))}`);
-  await page.click('[data-group=mode] [data-value=browse]'); // remettre le mode Parcourir pour la suite
+  const size = () => page.evaluate(() => window.__store.holdings.size), before = await size(), here = hash();
+  const tile = page.locator('.grid .tile.pick:not(.owned)').first();
+  const box = await tile.locator('.act.own').boundingBox();
+  expect(box.width >= 44 && box.height >= 44, `bouton trop petit : ${box.width} × ${box.height}`);
+  await tile.locator('.act.own').click(); await page.waitForTimeout(300);
+  expect(await size() === before + 1, 'carte non ajoutée');
+  expect(hash() === here, 'le bouton a ouvert la fiche');
+  await page.click('.toast button'); await page.waitForTimeout(300);
+  expect(await size() === before && await page.locator('.toast').count() === 0, 'ajout non annulé');
 });
 
-await check('ajout à la collection : les images déjà affichées restent en place', async () => {
+await check('en-tête d’extension : compteurs par rareté, qui filtrent et suivent les ajouts', async () => {
+  const set = Object.keys(catalog.sets).find((s) => ['AR', 'SAR'].every((r) => catalog.cards.some((c) => c.s === s && c.r === r)));
+  const total = catalog.cards.filter((c) => c.s === set && c.r === 'SAR').length;
+  await go(`#/extension/${encodeURIComponent(set)}`);
+  const chip = page.locator('[data-group=rarity] [data-value=SAR]'), counted = async () => Number((await chip.locator('.n').innerText()).split('/')[0]);
+  await chip.click(); await page.waitForTimeout(200);
+  expect(await page.locator('.grid .tile').count() === total, 'filtre par rareté');
+  const before = await counted();
+  await page.locator('.grid .tile:not(.owned) .act.own').first().click(); await page.waitForTimeout(200);
+  expect(await counted() === before + 1, 'compteur non mis à jour');
+  await page.click('.toast button'); await page.waitForTimeout(200);
+  expect(await counted() === before, 'compteur après « Annuler »');
+  await page.click('[data-group=rarity] [data-value=all]');
+});
+
+await check('boutons des vignettes : les images déjà affichées restent en place', async () => {
   // Une image retirée puis remise, ou recréée, disparaît un instant à l'écran : aucune ne doit bouger.
   const watch = () => page.evaluate(() => {
     window.__moved = 0;
@@ -241,38 +260,71 @@ await check('ajout à la collection : les images déjà affichées restent en pl
   const still = async (what) => { await page.waitForTimeout(300); const n = await page.evaluate(() => window.__moved); expect(n === 0, `${what} : ${n} images recréées ou déplacées`); };
   const open = async (hash) => { await go(hash); await page.waitForTimeout(1000); await watch(); }; // images introuvables ici : replis déjà posés
   await open(`#/extension/${encodeURIComponent(someSet)}`);
-  await page.click('[data-group=mode] [data-value=add]'); await still('passage en mode ajout');
-  const id = await page.locator('.grid .tile.pick:not(.owned)').first().getAttribute('data-id');
-  const tile = page.locator(`.grid .tile[data-id="${id}"]`);
+  const id = await page.locator('.grid .tile.pick:not(.owned) .acts').first().getAttribute('data-of');
+  const tile = page.locator('.grid .tile', { has: page.locator(`.acts[data-of="${id}"]`) });
   const qty = () => page.evaluate((id) => window.__store.holdings.get(Number(id))?.qty ?? 0, id);
-  await tile.click(); await still('ajout');
-  expect(await qty() === 1 && await tile.locator('.stepper').count() === 1, 'carte non ajoutée');
-  await tile.locator('[data-step="1"]').click(); await still('+');
-  expect(await qty() === 2 && await tile.locator('.stepper b').innerText() === '2', 'quantité après +');
-  await tile.locator('[data-step="-1"]').click(); await tile.locator('[data-step="-1"]').click(); await still('−');
-  expect(await qty() === 0 && await tile.locator('.stepper').count() === 0, 'carte non retirée');
-  await tile.click({ button: 'right' }); await page.click('dialog.sheet [data-act=plus]'); await page.waitForTimeout(200);
-  await page.click('dialog.sheet button.btn[data-close]'); await still('ajout rapide');
-  expect(await tile.locator('.stepper b').innerText() === '1', 'quantité après l’ajout rapide');
-  await tile.locator('[data-step="-1"]').click(); await page.waitForTimeout(200);
+  await tile.locator('.act.own').click(); await still('ajout');
+  expect(await qty() === 1 && await tile.evaluate((t) => t.classList.contains('owned')), 'carte non ajoutée');
+  await tile.locator('.act.own').click(); // déjà possédée : la feuille règle la quantité
+  await page.click('dialog.sheet [data-act=plus]'); await page.waitForTimeout(200);
+  await page.click('dialog.sheet button.btn[data-close]'); await still('quantité dans la feuille');
+  expect(await qty() === 2 && await tile.locator('.act.own').innerText() === '×2', 'quantité après la feuille');
+  await page.evaluate((id) => window.__store.holdings.delete(Number(id)), id);
   // Filtre « Manquantes » : seule la carte ajoutée quitte la grille.
+  await open(`#/extension/${encodeURIComponent(someSet)}`); await page.reload(); await page.waitForTimeout(1500);
   await page.click('details.filters summary'); await page.click('[data-group=show] [data-value=missing]'); await page.waitForTimeout(200);
   const count = await page.locator('.grid .tile').count();
-  await watch(); await tile.click(); await page.waitForTimeout(300);
+  await watch(); await tile.locator('.act.own').click(); await page.waitForTimeout(300);
   expect(await page.locator('.grid .tile').count() === count - 1 && await tile.count() === 0, 'la carte ajoutée reste dans les manquantes');
   expect(await page.evaluate(() => window.__moved) === 1, 'les autres cartes ont été recréées');
-  await page.evaluate((id) => window.__store.holdings.delete(Number(id)), id);
+  await page.click('.toast button'); await page.waitForTimeout(300);
+  expect(await tile.count() === 1, '« Annuler » ne la ramène pas');
   await page.click('[data-group=show] [data-value=all]');
-  await page.click('[data-group=mode] [data-value=browse]');
   // Album : même grille.
-  await go('#/album'); await page.click('[data-group=mode] [data-value=add]');
+  await go('#/album');
   if (await page.locator('details.setgroup[open]').count() === 0) await page.locator('details.setgroup summary').first().click();
   await page.waitForTimeout(1000); await watch();
-  const other = await page.locator('details.setgroup[open] .tile.pick:not(.owned)').first().getAttribute('data-id');
-  await page.click(`.tile[data-id="${other}"]`); await still('ajout dans l’album');
-  expect(await page.locator(`.tile[data-id="${other}"].owned`).count() === 1, 'carte non ajoutée dans l’album');
-  await page.evaluate((id) => { window.__watch.disconnect(); window.__store.holdings.delete(Number(id)); }, other);
-  await page.click('[data-group=mode] [data-value=browse]');
+  const other = page.locator('details.setgroup[open] .tile.pick:not(.owned) .acts').first(), otherId = await other.getAttribute('data-of');
+  await other.locator('.act.own').click(); await still('ajout dans l’album');
+  expect(await page.locator(`.tile.owned .acts[data-of="${otherId}"]`).count() === 1, 'carte non ajoutée dans l’album');
+  await page.click('.toast button'); await page.waitForTimeout(200);
+  await page.evaluate(() => window.__watch.disconnect());
+});
+
+await check('envie depuis une liste : retirée puis annulée, le prix cible revient', async () => {
+  await go('#/envies');
+  const id = await page.evaluate(() => [...window.__store.wishes.keys()][0]);
+  const wish = () => page.evaluate((id) => window.__store.wishes.get(id) ?? null, id), before = await wish();
+  const star = page.locator(`.acts[data-of="${id}"] .act.wish`);
+  await star.click(); await page.waitForTimeout(200);
+  expect(await wish() === null && await star.getAttribute('aria-pressed') === 'false', 'envie non retirée');
+  await page.click('.toast button'); await page.waitForTimeout(200);
+  expect((await wish())?.target_cents === before.target_cents, `prix cible perdu : ${JSON.stringify(await wish())}`);
+});
+
+await check('recherche : recherches et cartes récentes, effacées à la demande', async () => {
+  await go('#/recherche'); await page.fill('#q', `${someCard.s} ${someCard.n}`); await page.waitForTimeout(200);
+  await page.locator('#results .row').first().click(); await page.waitForTimeout(800);
+  const opened = hash();
+  expect(opened.startsWith('#/carte/'), 'fiche non ouverte');
+  await page.click('#back'); await page.locator('#q').waitFor(); await page.fill('#q', '');
+  expect(await page.locator('.strip .tile').first().getAttribute('href') === opened, 'carte ouverte absente des récentes');
+  await page.locator('[data-group=again] .chip').first().click();
+  expect(await page.inputValue('#q') === `${someCard.s} ${someCard.n}` && await page.locator('#results .row').count() > 0, 'recherche non relancée');
+  await page.fill('#q', ''); await page.click('#forget');
+  expect(await page.locator('[data-group=again], .strip').count() === 0, 'historique non effacé');
+});
+
+await check('fiche : prix et date d’achat repliés, résumés une fois enregistrés', async () => {
+  const id = await page.evaluate(() => [...window.__store.holdings.keys()][1]);
+  await go(`#/carte/${id}`);
+  const summary = page.locator('#buying summary');
+  await summary.waitFor();
+  expect(!await page.locator('#paid').isVisible() && (await summary.innerText()).includes('+ Prix, date d’achat'), 'achat non replié');
+  await summary.click(); await page.fill('#paid', '3'); await page.click('[data-act=plus]'); await page.waitForTimeout(200);
+  expect(await page.inputValue('#paid') === '3' && await page.locator('#paid').isVisible(), 'saisie perdue ou repliée par +');
+  await page.click('[data-act=purchase]'); await page.waitForTimeout(200);
+  expect(!await page.locator('#paid').isVisible() && /Payé 3,00/.test(await summary.innerText()), `résumé : ${await summary.innerText()}`);
 });
 
 await check('retour arrière au même endroit de la liste, puis bouton retour', async () => {
@@ -321,11 +373,11 @@ await check('cartes possédées et envies signalées dans le marché et la reche
   await go('#/recherche'); await page.fill('#q', someSet); await page.waitForTimeout(200);
   const ids = await page.locator('#results .row').evaluateAll((rows) => rows.map((r) => Number(r.getAttribute('href').split('/').pop())));
   const mine = ids.filter((id) => owned.includes(id));
-  if (mine.length) expect(await page.locator(`#results .row[href="#/carte/${mine[0]}"] .mine.own`).count() === 1, 'pastille « possédée » absente');
+  if (mine.length) expect(await page.locator(`#results .row[href="#/carte/${mine[0]}"] .act.own.on`).count() === 1, 'carte possédée non signalée');
   const other = ids.find((id) => !owned.includes(id));
-  if (other) expect(await page.locator(`#results .row[href="#/carte/${other}"] .mine.own`).count() === 0, 'pastille sur une carte non possédée');
+  if (other) expect(await page.locator(`#results .row[href="#/carte/${other}"] .act.own.on`).count() === 0, 'carte non possédée signalée');
   await go('#/envies');
-  expect(await page.locator('#view .row .mine.wish').count() === 0, 'étoile « envie » inutile dans la liste des envies');
+  expect(await page.locator('#view .row .act.wish.on').count() === await page.locator('#view .row').count(), 'envie sans son étoile');
 });
 
 await check('appui long sur une carte : ajout rapide sans ouvrir la fiche', async () => {
@@ -385,6 +437,10 @@ await check('scanner en rafale : la pile s’affiche et s’ajoute d’un coup',
   // Collection modifiée depuis l'ouverture du scanner (ajout rapide, autre appareil) : la pile s'ajoute à la quantité actuelle.
   await page.evaluate((id) => { window.__store.holdings.set(id, { paid_cents: null, bought_on: null, ...window.__store.holdings.get(id), id_product: id, qty: 5 }); }, ids[0]);
   const before = await page.evaluate((ids) => ids.map((id) => window.__store.holdings.get(id)?.qty ?? 0), ids);
+  await page.click('[data-act=clear]');
+  expect(await page.locator('.pile-row').count() === 0, 'pile non vidée');
+  await page.click('.toast button');
+  expect(await page.locator('.pile-row').count() === 2, '« Annuler » ne rend pas la pile');
   await page.click('[data-act=addall]'); await page.waitForTimeout(300);
   const after = await page.evaluate((ids) => ids.map((id) => window.__store.holdings.get(id)?.qty ?? 0), ids);
   expect(after[0] === before[0] + 2 && after[1] === before[1] + 2, `quantités : ${before} → ${after}`);
@@ -607,13 +663,14 @@ await check('scan unitaire : photo choisie alors qu’une carte est affichée', 
 });
 
 // Application factice : la page demande les images par son port, comme à ScanActivity ; une couleur par carte.
-await check('caméra de l’application : cartes à la suite sans rien toucher, réédition corrigée par le numéro, ajout', async () => {
+await check('caméra de l’application : cartes à la suite sans rien toucher, réédition corrigée par le numéro, récapitulatif, ajout', async () => {
   const { tab, ids, done } = await scannerPage();
   await tab.goto(`${base}#/natif`);
   await tab.waitForFunction(() => document.title === 'carnet-scan-pret');
   await tab.evaluate(() => {
     const { port1, port2 } = new MessageChannel();
     window.__sent = [];
+    window.__app = port2;
     port2.onmessage = ({ data }) => {
       const m = JSON.parse(data);
       window.__sent.push(m);
@@ -625,42 +682,56 @@ await check('caméra de l’application : cartes à la suite sans rien toucher, 
     window.postMessage('carnet', '*', [port1]);
   });
   const scene = (color) => tab.evaluate((c) => { window.__scene = c; }, color);
-  const shown = (k, timeout = 5000) => tab.locator(`#result a.row[data-id="${ids[k]}"]`).waitFor({ timeout });
+  const first = (k, timeout = 5000) => tab.locator(`#strip .native-card:first-child[data-key="${ids[k]}"]`).waitFor({ timeout });
+  const count = async () => (await tab.locator('#sum').innerText()).split(' · ')[0];
   await tab.locator('#say', { hasText: 'Présentez une carte' }).waitFor({ timeout: 5000 });
-  await scene('red'); await shown(0);
-  // numéro d'une autre édition proposée : elle passe en tête
+  const panel = await tab.evaluate(() => window.__sent.filter((m) => m.t === 'panel').at(-1));
+  expect(panel?.h > 100 && panel.full === false, `hauteur du panneau : ${JSON.stringify(panel)}`);
+  await scene('red'); await first(0);
+  // numéro d'une autre édition proposée : la carte est corrigée
   const twin = catalog.cards.find((c) => c.id === ids[2]);
   await tab.evaluate((text) => { window.__text = text; }, `${twin.s} ${twin.n}/${catalog.sets[twin.s].official}`);
-  await scene('blue'); await shown(1); await shown(2, 9000);
+  await scene('blue'); await first(1); await first(2, 9000);
   await tab.evaluate(() => { window.__text = ''; });
   await tab.waitForTimeout(1200);
-  await shown(2); // la même image ne ramène pas la première proposition
-  await tab.click('[data-act=add]');
-  await tab.locator('.banner', { hasText: 'ajoutée à votre collection' }).waitFor({ timeout: 5000 });
+  await first(2); // la même image ne ramène pas la première proposition
   await scene('black'); await tab.waitForTimeout(2200);
-  await scene('blue'); await shown(1); // retirée puis représentée
+  await scene('blue'); await tab.waitForTimeout(1500);
+  expect(await count() === '2 cartes', `carte représentée comptée deux fois : ${await count()}`);
+  await scene('green'); await first(5); // carte que seul le renfort reconnaît
+  expect(await tab.evaluate(() => document.querySelector('#low').offsetHeight) === panel.h, 'le panneau change de hauteur avec son contenu');
+  // une seule carte ajoutée, puis annulée
+  const owned = (k) => tab.evaluate((id) => window.__store.holdings.get(id)?.qty ?? 0, ids[k]);
+  await scene('black');
+  await tab.click(`[data-act=addone][data-of="${ids[5]}"]`);
+  await tab.locator('.toast', { hasText: 'ajoutée à votre collection' }).waitFor({ timeout: 5000 });
+  expect(await owned(5) === 1 && await count() === '2 cartes', 'carte seule non ajoutée');
+  await tab.click('.toast button'); await tab.locator(`#strip [data-key="${ids[5]}"]`).waitFor({ timeout: 5000 });
+  expect(await owned(5) === 0 && await count() === '3 cartes', 'ajout non annulé');
+  await tab.click(`[data-act=drop][data-of="${ids[5]}"]`);
+  expect(await count() === '2 cartes', 'carte non retirée');
+  await tab.click('#strip [data-act=open]');
+  await tab.waitForFunction(() => window.__sent.some((m) => m.t === 'open'), null, { timeout: 5000 });
+  // récapitulatif : plein écran, replié par la touche Retour ; la caméra n'est plus lue pendant ce temps
+  await tab.click('#open');
+  expect(await tab.evaluate(() => window.__sent.filter((m) => m.t === 'panel').at(-1).full) === true, 'récapitulatif non annoncé');
+  await tab.waitForTimeout(700);
+  const asked = () => tab.evaluate(() => window.__sent.filter((m) => m.t === 'frame').length), before = await asked();
+  await tab.waitForTimeout(700);
+  expect(await asked() === before, 'images demandées pendant le récapitulatif');
+  await tab.evaluate(() => window.__app.postMessage(JSON.stringify({ t: 'back' })));
+  await tab.locator('#low').waitFor({ timeout: 5000 });
+  await tab.click('#open');
+  await tab.locator('#recap .pile-row', { hasText: 'corrigée' }).waitFor({ timeout: 5000 });
   await tab.click('summary');
   await tab.locator('#times', { hasText: 'Caméra de l’application : 3 cartes' }).waitFor({ timeout: 5000 });
-  await tab.click(`#result [data-act=open]`);
-  await tab.waitForFunction(() => window.__sent.some((m) => m.t === 'open'), null, { timeout: 5000 });
-  await scene('green'); await shown(5); // carte que seul le renfort reconnaît
-  // rafale : chaque carte rejoint la pile une fois, la réédition y est corrigée aussi, et tout s'ajoute d'un coup
-  await tab.evaluate((text) => { window.__text = text; }, `${twin.s} ${twin.n}/${catalog.sets[twin.s].official}`);
-  await tab.click('#modes [data-value=burst]');
-  const piled = (n) => tab.waitForFunction((n) => document.querySelectorAll('#result .pile-row').length === n, n, { timeout: 5000 });
-  await scene('blue'); await piled(1);
-  await tab.locator('#result .pile-row', { hasText: 'corrigée' }).waitFor({ timeout: 9000 });
-  await tab.evaluate(() => { window.__text = ''; });
-  await scene('red'); await piled(2);
-  await scene('black'); await tab.waitForTimeout(2200);
-  await scene('red'); await tab.waitForTimeout(1500);
-  expect(await tab.locator('.pile-head b').innerText() === '2 cartes', 'carte représentée comptée deux fois');
-  await tab.locator('[data-act=more]').first().click();
+  await tab.locator('#recap [data-act=more]').first().click();
   expect(await tab.locator('.pile-head b').innerText() === '3 cartes', 'exemplaire de plus non compté');
-  await tab.click('[data-act=addall]');
-  await tab.locator('.banner', { hasText: '3 cartes ajoutées' }).waitFor({ timeout: 5000 });
+  await tab.click('#recap [data-act=addall]');
+  await tab.locator('.toast', { hasText: '3 cartes ajoutées' }).waitFor({ timeout: 5000 });
   await tab.click('a[href="#/scan/photo"]');
   await tab.waitForFunction(() => window.__sent.some((m) => m.t === 'page' && m.page === 'scan/photo'), null, { timeout: 5000 });
+  await tab.click('#close');
   await tab.evaluate(() => { window.__off = 'refused'; });
   await tab.locator('#settings').waitFor({ timeout: 5000 });
   await done();

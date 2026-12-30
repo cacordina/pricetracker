@@ -8,6 +8,7 @@ import { usdToEur, usGap } from '../lib/market.js';
 import { cardImg, chips, onChip, pctSpan, rarityTag, esc, RANGES, loadPrefs, savePrefs } from '../lib/ui.js';
 import { renderPriceChart, frDate } from '../lib/chart.js';
 import { renderMine } from '../lib/holding.js';
+import { rememberCard } from '../lib/recent.js';
 import { neighbours, cardNavBar, wireCardNav, takeArrival } from '../lib/cardnav.js';
 import { CARDMARKET_FILTERS } from '../config.js';
 
@@ -26,6 +27,7 @@ export async function render(root, { catalog, snapshot, store, param }) {
       <a class="btn sec" href="${esc(cardmarketUrl(id, CARDMARKET_FILTERS))}" target="_blank" rel="noopener">Voir sur Cardmarket ↗</a>`;
     return;
   }
+  rememberCard(id);
   const row = snapshot.cards[id];
   const set = catalog.sets[card.s];
   const prefs = loadPrefs('card', { range: '30' });

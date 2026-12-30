@@ -66,12 +66,12 @@ export function exploreTabs(active) {
 
 /**
  * Ce que l'utilisateur possède et convoite, pour le signaler dans les listes : { owned: Map id → quantité,
- * wished: Set id }. null hors connexion ou si le service ne répond pas : les listes s'affichent sans.
+ * wished: Set id, targets: Map id → prix cible (centimes ou null) }. null hors connexion ou si le service ne répond pas : les listes s'affichent sans.
  */
 export async function loadMine(store) {
   try {
     const [holdings, wishes] = await Promise.all([store.listHoldings(), store.listWishes()]);
-    return { owned: new Map(holdings.map((h) => [h.id_product, h.qty])), wished: new Set(wishes.map((w) => w.id_product)) };
+    return { owned: new Map(holdings.map((h) => [h.id_product, h.qty])), wished: new Set(wishes.map((w) => w.id_product)), targets: new Map(wishes.map((w) => [w.id_product, w.target_cents ?? null])) };
   } catch {
     return null;
   }
@@ -133,27 +133,28 @@ export const MAX_CHIPS = [{ value: '0', label: 'Pas de maximum', quiet: true }, 
 export const maxCents = (euros) => (euros > 0 ? euros * 100 : null);
 
 /** Pastilles « possédée ×N » et « envie » d'une carte (rien sans `mine`, voir loadMine). */
-export function mineTags(id, mine, { wish = true } = {}) {
+export function mineTags(id, mine) {
   if (!mine) return '';
   const qty = mine.owned.get(id) ?? 0;
   return [
     qty ? `<span class="mine own" title="Dans ma collection" aria-label="Dans ma collection${qty > 1 ? `, ${qty} exemplaires` : ''}">✓${qty > 1 ? ` ×${qty}` : ''}</span>` : '',
-    wish && mine.wished.has(id) ? '<span class="mine wish" title="Dans mes envies" aria-label="Dans mes envies">★</span>' : '',
+    mine.wished.has(id) ? '<span class="mine wish" title="Dans mes envies" aria-label="Dans mes envies">★</span>' : '',
   ].join('');
 }
 
 /**
  * Ligne d'une carte (liste du marché, recherche, envies) : image, nom, extension · numéro, prix et variation.
  * `sub` est du texte, échappé ici ; `tagsHtml` est du HTML déjà construit (pastilles), à ne remplir qu'avec
- * des valeurs sûres. `mine` (voir loadMine) ajoute les pastilles « possédée » et « envie ».
+ * des valeurs sûres. `mine` (voir loadMine) ajoute les pastilles « possédée » et « envie » ; `acts` : les boutons
+ * « envie » et « je l'ai » de la carte à la place (voir actions.js).
  */
-export function cardRow(card, sets, { trend, change, sub = '', tagsHtml = '', mine = null, wishTag = true }) {
+export function cardRow(card, sets, { trend, change, sub = '', tagsHtml = '', mine = null, acts = '' }) {
   return `<a class="row" href="#/carte/${card.id}">
     ${cardImg(card, sets)}
     <div class="name"><b>${esc(displayName(card))}</b>
-      <div class="muted">${esc(card.s)} ${esc(card.n)}${rarityTag(card)} ${mineTags(card.id, mine, { wish: wishTag })} ${tagsHtml}</div>
+      <div class="muted">${esc(card.s)} ${esc(card.n)}${rarityTag(card)} ${mineTags(card.id, mine)} ${tagsHtml}</div>
       ${sub ? `<div class="muted">${esc(sub)}</div>` : ''}</div>
-    <div class="price">${formatEuro(trend)}<div>${listChange(change)}</div></div>
+    <div class="price">${formatEuro(trend)}<div>${listChange(change)}</div></div>${acts}
   </a>`;
 }
 

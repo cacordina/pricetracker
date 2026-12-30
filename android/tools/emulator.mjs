@@ -85,6 +85,8 @@ async function openScanner(x, y, ready) {
     return false;
   }, 120000);
 }
+/** Bouton du panneau du scanner qui ouvre le récapitulatif : corrections, photo, Diagnostic. */
+const recap = () => nodes().find((n) => /^Récapitulatif :/.test(n.text));
 const running = () => sh(`dumpsys activity services ${PKG}`).includes('LiveService');
 
 // ---------- Site de test : l'écran principal montre la carte en grand, la bulle est la vraie page ----------
@@ -213,11 +215,15 @@ try {
     if (allow) tapNode(allow);
     return !allow && analysed();
   });
+  await shot('4-scanner');
+  tapNode(await until('le récapitulatif', recap, 20000));
   tapNode(await until('« Diagnostic »', () => nodes().find((n) => /^diagnostic/i.test(n.text)), 20000));
   console.log(`     ${(await until('les mesures', () => nodes().find((n) => /images par seconde/.test(n.text)), 20000)).text}`);
   sh(`input swipe ${right / 2} ${bottom * 0.9} ${right / 2} ${bottom * 0.65} 300`);
   await sleep(1500);
-  await shot('4-scanner');
+  await shot('5-recapitulatif');
+  sh('input keyevent KEYCODE_BACK'); // replie le récapitulatif, sans quitter le scanner
+  await until('le panneau replié', () => recap() && analysed(), 60000);
   sh('input keyevent KEYCODE_SLEEP'); // écran éteint : Android reprend la caméra
   await sleep(4000);
   sh('input keyevent KEYCODE_WAKEUP');
@@ -239,6 +245,7 @@ try {
     sh(`am start -n ${PKG}/.MainActivity`);
     await until('la page', () => nodes().some((n) => /^scanner$/i.test(n.text)), 60000);
     await openScanner(right / 2, bottom - 40 * dp, analysed);
+    tapNode(await until('le récapitulatif', recap, 20000));
     tapNode(await until('le lien « Choisir une photo › »', () => nodes().find((n) => /^choisir une photo ›$/i.test(n.text)), 20000));
     tapNode(await until('« Choisir une photo »', () => nodes().find((n) => /^choisir une photo$/i.test(n.text)), 20000));
     await sleep(4000);

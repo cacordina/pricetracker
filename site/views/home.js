@@ -3,7 +3,8 @@ import { COL, displayName, priceOf } from '../lib/model.js';
 import { formatEuro, formatPct } from '../lib/format.js';
 import { marketList } from '../lib/market.js';
 import { collectionValue, completion, wishStatus, sortWishes, topOwned, collectionMovers } from '../lib/collection.js';
-import { cardImg, cardRow, listChange, esc, loadPrefs, savePrefs, mineTags } from '../lib/ui.js';
+import { cardImg, cardRow, listChange, esc, loadPrefs, savePrefs } from '../lib/ui.js';
+import { actionButtons, wireActions } from '../lib/actions.js';
 import { frDate } from '../lib/chart.js';
 
 const ICON = {
@@ -20,7 +21,7 @@ export async function render(root, { catalog, snapshot, store }) {
   try {
     [holdings, wishes] = await Promise.all([store.listHoldings(), store.listWishes()]);
   } catch { /* non connecté ou service indisponible */ }
-  const mine = holdings ? { owned: new Map(holdings.map((h) => [h.id_product, h.qty])), wished: new Set(wishes.map((w) => w.id_product)) } : null;
+  const mine = holdings ? { owned: new Map(holdings.map((h) => [h.id_product, h.qty])), wished: new Set(wishes.map((w) => w.id_product)), targets: new Map(wishes.map((w) => [w.id_product, w.target_cents ?? null])) } : null;
 
   const movers = (tab) => marketList(catalog, snapshot, { rarities: ['AR', 'SAR'], tab, window: 7, minCents: 500, limit: 12 });
   const ups = movers('up');
@@ -29,12 +30,12 @@ export async function render(root, { catalog, snapshot, store }) {
   const deals = marketList(catalog, snapshot, { rarities: ['AR', 'SAR'], tab: 'deals', deal: lowReady ? 'low30' : 'avg', minCents: 500, limit: 12 });
 
   root.innerHTML = `
+    <a class="searchbox" href="#/recherche">${ICON.search}Nom, extension ou numéro</a>
     ${hero()}
     <div class="quick">
       <a href="#/ajout">${ICON.add}Ajouter des cartes</a>
       <a href="#/extensions">${ICON.sets}Extensions</a>
       <a href="#/marche" id="to-deals">${ICON.deals}Bonnes affaires</a>
-      <a href="#/recherche">${ICON.search}Chercher une carte</a>
     </div>
     ${wishBlock()}
     ${movesBlock()}
@@ -46,6 +47,8 @@ export async function render(root, { catalog, snapshot, store }) {
   // « Bonnes affaires » ouvre le Marché directement sur cet onglet ; « Voir tout » la collection triée par variation.
   root.querySelector('#to-deals').addEventListener('click', () => savePrefs('market', { ...loadPrefs('market', {}), tab: 'deals' }));
   root.querySelector('#to-moves')?.addEventListener('click', () => savePrefs('collection', { ...loadPrefs('collection', {}), sort: 'change' }));
+
+  wireActions(root, { mine: () => mine, store, cardOf: (id) => catalog.byId.get(id) });
 
   function fan(cards) {
     return cards.length ? `<div class="fan" aria-hidden="true">${cards.map((c) => cardImg(c, catalog.sets)).join('')}</div>` : '';
@@ -89,7 +92,7 @@ export async function render(root, { catalog, snapshot, store }) {
     return `<div class="section-head"><h2>Sous votre prix cible</h2><a class="link" href="#/envies">Mes envies</a></div>
       ${under.slice(0, 3).map((i) => cardRow(i.card, catalog.sets, {
         trend: priceOf(i.row), change: i.row?.[COL.d7] ?? null,
-        sub: `Cible ${formatEuro(i.wish.target_cents)}`, tagsHtml: '<span class="tag">Sous la cible</span>', mine, wishTag: false,
+        sub: `Cible ${formatEuro(i.wish.target_cents)}`, tagsHtml: '<span class="tag">Sous la cible</span>', acts: actionButtons(i.card, mine),
       })).join('')}`;
   }
 
@@ -108,7 +111,7 @@ export async function render(root, { catalog, snapshot, store }) {
   function strip(title, list, empty) {
     return `<div class="section-head"><h2>${esc(title)}</h2><a class="link" href="#/marche">Tout le marché</a></div>
       ${list.length ? `<div class="strip">${list.map(({ card, trend, change }) => `
-        <a class="tile" href="#/carte/${card.id}">${cardImg(card, catalog.sets)}${mineTags(card.id, mine)}
+        <a class="tile" href="#/carte/${card.id}"><span class="pic">${cardImg(card, catalog.sets)}${actionButtons(card, mine)}</span>
           <b>${esc(displayName(card))}</b>${formatEuro(trend)} ${listChange(change)}</a>`).join('')}</div>`
         : `<p class="muted">${esc(empty)}</p>`}`;
   }

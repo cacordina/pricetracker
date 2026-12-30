@@ -3,6 +3,7 @@ import { COL, priceOf } from '../lib/model.js';
 import { formatEuro } from '../lib/format.js';
 import { wishStatus, sortWishes } from '../lib/collection.js';
 import { cardRow, cardImg, esc, storeProblem, loadMine } from '../lib/ui.js';
+import { actionButtons, wireActions } from '../lib/actions.js';
 import { staleBanner, wireStale } from '../lib/migrate.js';
 import { ALERTS_READY } from '../config.js';
 import { pushSupport, currentSubscription, enablePush, disablePush } from '../lib/push.js';
@@ -17,7 +18,7 @@ export async function render(root, { catalog, snapshot, store, refresh }) {
   }
   if (!wishes.length) {
     root.innerHTML = `<h1>Mes envies</h1>
-      <p class="state">Aucune envie pour l’instant.<br>Ouvrez une carte depuis le marché ou la recherche, puis « Ajouter à mes envies » avec un prix cible.</p>
+      <p class="state">Aucune envie pour l’instant.<br>Ouvrez une carte depuis le marché ou la recherche, ou touchez l’étoile d’une carte dans une liste.</p>
       <a class="btn" href="#/marche">Voir le marché</a>`;
     return;
   }
@@ -40,6 +41,7 @@ export async function render(root, { catalog, snapshot, store, refresh }) {
     ${items.map(line).join('')}`;
   wireStale(root, wishes, catalog.aliases, 'wishes', store, refresh);
   renderAlerts(root.querySelector('#alerts'), store);
+  wireActions(root, { mine: () => mine, store, cardOf: (id) => catalog.byId.get(id) });
 
   function line({ wish, card, row, status }) {
     if (!card) {
@@ -54,7 +56,7 @@ export async function render(root, { catalog, snapshot, store, refresh }) {
     const sub = wish.target_cents === null
       ? 'Pas de prix cible'
       : `Cible ${formatEuro(wish.target_cents)}${status.gapCents > 0 ? ` · encore ${formatEuro(status.gapCents)} au-dessus` : ''}`;
-    return cardRow(card, catalog.sets, { trend: priceOf(row), change: row?.[COL.d7] ?? null, sub, tagsHtml: tags, mine, wishTag: false });
+    return cardRow(card, catalog.sets, { trend: priceOf(row), change: row?.[COL.d7] ?? null, sub, tagsHtml: tags, acts: actionButtons(card, mine) });
   }
 }
 

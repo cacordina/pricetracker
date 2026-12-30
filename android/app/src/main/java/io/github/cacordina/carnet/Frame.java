@@ -2,7 +2,7 @@ package io.github.cacordina.carnet;
 
 /**
  * Une image de la caméra (YUV 4:2:0, dans le sens du capteur) remise droite, coupée aux proportions d'une carte et réduite :
- * exactement ce que montre l'aperçu. Sans rien d'Android : se teste avec Java seul.
+ * exactement ce que montre l'aperçu autour du cadre (voir ScanActivity). Sans rien d'Android : se teste avec Java seul.
  */
 final class Frame {
     static final float CARD_RATIO = 63f / 88f;
@@ -10,6 +10,7 @@ final class Frame {
     byte[] y = {}, u = {}, v = {};
     int yStride, uvStride, uvStep; // octets d'une ligne, et entre deux valeurs de couleur
     int width, height;
+    float share = 1, down = 0.5f; // partie rendue : part de la largeur de l'image droite, et place de son milieu en hauteur
 
     /** Taille { largeur, hauteur } de l'image rendue, au plus `max` de large. `rotation` : quart de tour, sens des aiguilles, qui remet l'image droite. */
     int[] size(int rotation, int max) {
@@ -18,13 +19,13 @@ final class Frame {
         return new int[] {w, Math.max(1, Math.round(w * crop[3] / (float) crop[2]))};
     }
 
-    /** Partie centrale de l'image droite, aux proportions d'une carte : { x, y, largeur, hauteur }. */
+    /** Partie rendue de l'image droite, aux proportions d'une carte, au milieu en largeur : { x, y, largeur, hauteur }. */
     private int[] crop(int rotation) {
         boolean side = rotation % 180 != 0;
         int fullW = side ? height : width, fullH = side ? width : height;
-        int w = fullW, h = Math.round(fullW / CARD_RATIO);
+        int w = Math.max(1, Math.min(fullW, Math.round(fullW * share))), h = Math.round(w / CARD_RATIO);
         if (h > fullH) { h = fullH; w = Math.round(fullH * CARD_RATIO); }
-        return new int[] {(fullW - w) / 2, (fullH - h) / 2, w, h};
+        return new int[] {(fullW - w) / 2, Math.max(0, Math.min(fullH - h, Math.round(fullH * down - h / 2f))), w, h};
     }
 
     /** Pixels ARGB de l'image droite, de taille size(rotation, max). La lumière est moyennée, pour ne pas perdre les détails fins. */

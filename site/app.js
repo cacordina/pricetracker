@@ -6,6 +6,7 @@ import { beginNavigation, placePage, endNavigation, addingPage } from './lib/nav
 import { wireLongPress, openQuickSheet } from './lib/quick.js';
 import { wireCardList } from './lib/cardnav.js';
 import { appVersion, APP_SCANNER } from './lib/native.js'; // tout de suite : l'application Android envoie son port dès la page chargée
+import { hideToast } from './lib/toast.js';
 import { applyTheme } from './lib/theme.js';
 import { skeleton, refreshWishDot, refreshStale, refreshOffline, registerServiceWorker } from './lib/shell.js';
 
@@ -50,7 +51,7 @@ let renderId = 0;
 async function render() {
   // Les liens de confirmation Supabase reviennent avec un hash qui n'est pas une route : on l'ignore.
   const [, name = 'accueil', param] = location.hash.match(/^#\/([a-z]+)(?:\/(.+))?$/) ?? [];
-  // « Ajouter des cartes » n'est pas un écran : c'est la page d'une extension en mode ajout.
+  // « Ajouter des cartes » n'est pas un écran : c'est la page d'une extension.
   if (name === 'ajout') {
     location.replace(addingPage(await loadCatalog()));
     return;
@@ -92,9 +93,9 @@ function redraw() {
   if (refresh) refresh().catch(render); else render();
 }
 
-// Appui long sur une carte, dans n'importe quel écran : ajout rapide à la collection ou aux envies.
-// Le scanner et le live ne sont pas redessinés (ils perdraient la caméra ou le partage d'écran).
-wireLongPress(view, async (id) => {
+// Appui long sur une carte, dans n'importe quel écran, ou bouton d'une carte déjà possédée : ajout rapide à la collection ou
+// aux envies. Le scanner et le live ne sont pas redessinés (ils perdraient la caméra ou le partage d'écran).
+async function openSheet(id) {
   const [catalog, snapshot] = await Promise.all([loadCatalog(), loadSnapshot()]);
   openQuickSheet({
     id, catalog, snapshot, store,
@@ -105,11 +106,14 @@ wireLongPress(view, async (id) => {
       redraw();
     },
   });
-});
+}
+wireLongPress(view, openSheet);
+window.addEventListener('card-sheet', (event) => openSheet(event.detail));
 
 wireCardList(view);
 
 const updateReady = registerServiceWorker();
+window.addEventListener('hashchange', hideToast); // « Annuler » ne vaut que pour l'écran où le geste a été fait
 window.addEventListener('hashchange', () => (updateReady() ? location.reload() : render()));
 window.addEventListener('online', () => { refreshOffline(); refreshWishDot(store); });
 window.addEventListener('offline', refreshOffline);
