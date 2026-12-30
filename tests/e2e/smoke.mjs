@@ -714,7 +714,7 @@ await check('caméra de l’application : cartes à la suite sans rien toucher, 
   await tab.waitForFunction(() => window.__sent.some((m) => m.t === 'open'), null, { timeout: 5000 });
   // récapitulatif : plein écran, replié par la touche Retour ; la caméra n'est plus lue pendant ce temps
   await tab.click('#open');
-  expect(await tab.evaluate(() => window.__sent.filter((m) => m.t === 'panel').at(-1).full) === true, 'récapitulatif non annoncé');
+  await tab.waitForFunction(() => window.__sent.filter((m) => m.t === 'panel').at(-1).full === true, null, { timeout: 5000 }); // annoncé un instant après l'appui
   await tab.waitForTimeout(700);
   const asked = () => tab.evaluate(() => window.__sent.filter((m) => m.t === 'frame').length), before = await asked();
   await tab.waitForTimeout(700);
