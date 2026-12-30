@@ -215,9 +215,10 @@ try {
   sh(`input swipe ${right / 2} ${bottom * 0.9} ${right / 2} ${bottom * 0.65} 300`);
   await sleep(1500);
   await shot('4-camera-application');
-  sh('input keyevent KEYCODE_HOME'); // Android reprend la caméra
+  sh('input keyevent KEYCODE_SLEEP'); // écran éteint : Android reprend la caméra
   await sleep(4000);
-  sh(`am start -n ${PKG}/.ScanActivity`);
+  sh('input keyevent KEYCODE_WAKEUP');
+  sh('wm dismiss-keyguard');
   await sleep(4000);
   await analysed();
   sh('input keyevent KEYCODE_BACK');
