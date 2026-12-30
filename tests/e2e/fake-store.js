@@ -20,7 +20,9 @@ const ready = fetch('./data/catalog.json').then((r) => r.json()).then(unpackCata
 });
 window.__store = { holdings, wishes };
 
-export const listHoldings = async () => { await ready; return [...holdings.values()].map((h) => ({ ...h })); };
+// `localStorage.slowStore` : le service répond après ce délai (ms).
+const answered = async () => { await ready; await new Promise((resolve) => setTimeout(resolve, Number(localStorage.getItem('slowStore') ?? 0))); };
+export const listHoldings = async () => { await answered(); return [...holdings.values()].map((h) => ({ ...h })); };
 const removed = new Map();
 export async function setHolding(id, qty) {
   if (qty <= 0) { removed.set(id, holdings.get(id)); holdings.delete(id); return null; }
@@ -30,7 +32,7 @@ export async function setHolding(id, qty) {
   return back ? { paid_cents: back.paid_cents, bought_on: back.bought_on } : null;
 }
 export async function setPurchase(id, { paidCents, boughtOn }) { Object.assign(holdings.get(id), { paid_cents: paidCents, bought_on: boughtOn }); }
-export const listWishes = async () => { await ready; return [...wishes.values()].map((w) => ({ ...w })); };
+export const listWishes = async () => { await answered(); return [...wishes.values()].map((w) => ({ ...w })); };
 export async function setWish(id, target) { wishes.set(id, { id_product: id, target_cents: target }); }
 export async function removeWish(id) { wishes.delete(id); }
 export async function savePushSubscription() {}

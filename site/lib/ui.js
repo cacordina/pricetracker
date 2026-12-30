@@ -78,6 +78,22 @@ export async function loadMine(store) {
 }
 
 /**
+ * La même chose pour une liste qui se passe de la collection : si elle n'arrive pas en `waitMs`, rend null pour afficher la liste
+ * sans attendre, puis `onLate(mine)` quand elle est là. `required` : l'écran en a besoin (filtre « possédées »), attendre.
+ */
+export async function mineSoon(store, onLate, { waitMs = 300, required = false } = {}) {
+  const loading = loadMine(store);
+  if (required) return loading;
+  let timer;
+  const late = new Promise((resolve) => { timer = setTimeout(resolve, waitMs, 'late'); });
+  const first = await Promise.race([loading, late]);
+  clearTimeout(timer);
+  if (first !== 'late') return first;
+  loading.then((mine) => { if (mine) onLate(mine); });
+  return null;
+}
+
+/**
  * La même chose pour un écran qui reste ouvert longtemps (live, bulle) : `refresh()`, appelé à chaque carte montrée, relit la
  * collection si la dernière lecture a plus de `maxAgeMs`, et `onChange` est appelé si elle a changé. Une lecture qui échoue
  * garde ce qui était connu. `edited()` : `value` vient d'être modifié sur place, une lecture partie avant est ignorée.
