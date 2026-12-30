@@ -624,7 +624,7 @@ await check('caméra de l’application : cartes à la suite sans rien toucher, 
   await tab.click('summary');
   await tab.locator('#times', { hasText: 'Caméra de l’application : 3 cartes' }).waitFor({ timeout: 5000 });
   await tab.click(`#result [data-act=open]`);
-  expect(await tab.evaluate(() => window.__sent.some((m) => m.t === 'open')), 'fiche non demandée');
+  await tab.waitForFunction(() => window.__sent.some((m) => m.t === 'open'), null, { timeout: 5000 });
   await tab.evaluate(() => { window.__off = 'refused'; });
   await tab.locator('#settings').waitFor({ timeout: 5000 });
   await done();
