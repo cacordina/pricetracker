@@ -165,9 +165,9 @@ test('diagnostic : médiane par étape, gardée sur l’appareil', () => {
 test('diagnostic : temps des cartes vues en live, par réglage, 200 au plus', () => {
   const kept = {}, store = { setItem: (k, v) => { kept[k] = v; }, getItem: (k) => kept[k] ?? null };
   assert.deepEqual(delayLines(store), []);
-  for (let k = 0; k < 210; k++) addDelay(9000, false, store);
-  for (let k = 1; k <= 200; k++) addDelay(k * 10, false, store);
-  addDelay(500, true, store);
+  for (let k = 0; k < 210; k++) addDelay(9000, 'principal', store);
+  for (let k = 1; k <= 200; k++) addDelay(k * 10, 'principal', store);
+  addDelay(500, 'graphique', store);
   assert.deepEqual(delayLines(store), [
     '200 cartes vues en live (processeur principal) : 1,0 s en général, 9 sur 10 en 1,8 s au plus',
     '1 carte vue en live (processeur graphique) : 0,5 s en général, 9 sur 10 en 0,5 s au plus',

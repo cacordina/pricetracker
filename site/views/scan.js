@@ -14,6 +14,8 @@ import { nearest, hamming, SCAN_BYTES, SCAN_MAX_DISTANCE, SCAN_MIN_GAP, SCAN_MAX
 import { loadFingerprints } from '../lib/data.js';
 import { acquireAnalyzer, releaseAnalyzer } from '../lib/analyzer.js';
 import { acceptDeep, DEEP_FRAME_RULES } from '../lib/deep.js';
+import { createSpotter, spotterText, SPOT_AFTER_MS } from '../lib/spotter.js';
+import { nameOfCard } from '../lib/live.js';
 import { cardCorners } from '../lib/contour.js';
 import { DATA_URL } from '../config.js';
 import { displayName, priceOf } from '../lib/model.js';
@@ -37,6 +39,7 @@ const ALTERNATIVES = 2; // autres possibilités affichées sous la carte reconnu
 const FRESH_MS = 2500; // caméra sans nouvelle image depuis ce temps : elle est rouverte (coupée ou bloquée par le téléphone)
 const FRESH_SLOWEST_MS = 20000; // … l'attente double à chaque essai, jusqu'à ce temps
 const OPEN_MS = 10000; // caméra rouverte qui ne répond pas depuis ce temps : nouvel essai
+const SAME_BACK_MS = 6000; // … et une carte difficile, que seul le renfort revoit, l'est encore à ce délai
 const SAME_GONE_MS = 1500; // carte affichée à l'instant : reconnue de nouveau quand elle a quitté le cadre depuis ce temps
 const BURST_PAUSE_MS = 400; // rafale : image figée un instant après chaque carte, le temps de voir qu'elle est prise
 const PILE_KEY = 'carnet:scanpile'; // pile de la rafale, gardée sur l'appareil (aller voir une fiche, app fermée par le téléphone…)
@@ -243,9 +246,29 @@ export async function render(root, { catalog, snapshot, store, param }) {
       if (!deepTry) deepWait = Math.min(DEEP_SLOWEST_MS, deepWait * 2);
     }, (err) => console.warn('Second recours :', err)).finally(() => { deepBusy = false; deepAt = performance.now(); });
   }
+  /** Renfort (spotter.js) : la carte cherchée par ses coins, pendant que le scanner continue. */
+  function maybeSpot() {
+    if (same || !spotter || missingSince === null || performance.now() - missingSince < SPOT_AFTER_MS || !spotter.due(lastHash)) return;
+    const mine = round, { rgba, width, height } = grabFrame(video);
+    spotter.look(rgba, width, height).then((r) => {
+      if (!r || !alive || paused || same || mine !== round) return;
+      if (left && nameOf(r.ids[0]) === nameOf(left.id) && performance.now() - left.at < SAME_BACK_MS) { same = { ...left, hash: lastHash, at: performance.now() }; return; }
+      pose = UPRIGHT;
+      corners = r.corners;
+      detected(cardsOf(r.ids));
+      confirmNumber();
+    }, (err) => console.warn('Renfort :', err));
+  }
+  /** Le modèle, pour une carte redressée par le renfort ; null s'il est occupé. */
+  async function recognise({ rgba, width, height }) {
+    if (deepBusy || !analyzer?.deepReady) return null;
+    deepBusy = true;
+    try { return await analyzer.recognise(rgba, width, height); } finally { deepBusy = false; deepAt = performance.now(); }
+  }
   let round = 0; // change à chaque reprise : une analyse commencée avant (carte précédente) est ignorée
   const clock = createScanClock(); // temps mis pour reconnaître chaque carte, comparé à celui du scanner de l'application
   let same = null; // carte unitaire affichée à l'instant : { ids, hash, id, at (dernière fois qu'elle a été vue) }
+  let left = null; // la même, quand elle semble avoir quitté le cadre
   let roundAt = 0;
   let frameAt = 0; // dernière image arrivée de la caméra
   let watchFrom = 0; // surveillance de la caméra : début de l'attente (ouverture, essai raté, retour sur l'écran)
@@ -254,6 +277,7 @@ export async function render(root, { catalog, snapshot, store, param }) {
   let refused = false; // accès à la caméra refusé : pas de nouvel essai sans un geste
   let useBitmaps = typeof createImageBitmap === 'function'; // capture par ImageBitmap (repli sur un canvas si elle échoue)
   let analyzer = null; // reconnaissance par l'image, dans un worker si possible (voir analyzer.js)
+  let spotter = null; // renfort : détecteur du live, dans son propre worker
   let corners = null; // coins de la carte sur la dernière image (dans son sens, en fractions de l'aperçu), si le contour l'a trouvée
   let maybe = null; // carte vue par le contour mais non retenue : { corners, pose }, lue une fois sur deux
   let readMaybe = false;
@@ -278,12 +302,19 @@ export async function render(root, { catalog, snapshot, store, param }) {
   let fromPhoto = false; // reconnaissance d'une photo choisie (et non de la caméra)
   let lastTaken = null; // rafale : ids de la dernière carte prise (et de ses rééditions), à ne pas reprendre aussitôt
   let openEntry = null; // rafale : entrée de la pile dont on affiche les autres possibilités
-  const indexReady = loadFingerprints().then((i) => { index = i; if (i && alive) analyzer = acquireAnalyzer(i, { deepBase: new URL(`${DATA_URL}/cardcorpus`, location.href).href }); }, () => {});
+  const indexReady = loadFingerprints().then((i) => {
+    index = i;
+    if (!i || !alive) return;
+    const base = new URL(`${DATA_URL}/cardcorpus`, location.href).href;
+    analyzer = acquireAnalyzer(i, { deepBase: base });
+    spotter = createSpotter(i, { liveBase: base, nameOf, recognise });
+  }, () => {});
 
   store.listHoldings()
     .then((rows) => { owned = new Map(rows.map((r) => [r.id_product, r.qty])); connected = true; if (prefs.mode === 'burst') drawPile(); else if (current) drawResult(); })
     .catch(() => {});
 
+  const nameOf = nameOfCard(catalog);
   const price = (card) => priceOf(snapshot.cards[card.id]);
 
   // ---------- Caméra ----------
@@ -294,6 +325,7 @@ export async function render(root, { catalog, snapshot, store, param }) {
     clearInterval(watchTimer);
     document.removeEventListener('visibilitychange', onVisible);
     if (analyzer) releaseAnalyzer(analyzer);
+    spotter?.close();
     stream?.getTracks().forEach((t) => t.stop());
     stream = null;
   }
@@ -518,7 +550,7 @@ export async function render(root, { catalog, snapshot, store, param }) {
         detected(cardsOf([...new Set(ids)]), ALTERNATIVES, 'confirmed');
       } else {
         const hit = imageTracker.push(top);
-        if (hit) { detected(cardsOf(hit.ids)); confirmNumber(); } else if (acceptMatch(top, RULE)) missingSince = null; else maybeDeep();
+        if (hit) { detected(cardsOf(hit.ids)); confirmNumber(); } else if (acceptMatch(top, RULE)) { missingSince = null; spotter?.reset(); } else { maybeDeep(); maybeSpot(); }
       }
     } catch (err) {
       console.warn('Reconnaissance par l’image :', err);
@@ -564,7 +596,7 @@ export async function render(root, { catalog, snapshot, store, param }) {
     const gap = top.length > 4 ? top[4].distance - top[0].distance : '—';
     const ok = acceptMatch(top, RULE) ? '✓' : '✗';
     const card = top[0] ? catalog.byId.get(top[0].id) : null;
-    root.querySelector('#diag').textContent = `${ok} d ${d}/${SCAN_MAX_DISTANCE} (${SCAN_RULE.wide.maxDistance}) · écart ${gap}/${SCAN_MIN_GAP} (${SCAN_RULE.wide.minGap}) · analyse ${Math.round(ms)} ms · ${(frames.length / 2).toFixed(1)} img/s · ${how} · reflet ${Math.round(glare * 100)} % · ${poseName(pose)}${card ? ` · ${card.s} ${card.n}` : ''} · recours ${look.deep ?? '—'}${look.deepMs ? ` (${(look.deepMs / 1000).toFixed(1)} s)` : ''}${lastDeep?.ran ? ` : ${lastDeep.best?.toFixed(2) ?? '—'} en ${Math.round(lastDeep.ms)} ms (${lastDeep.contour ? 'contour' : 'cadre'}${sure(lastDeep) ? ', sûr' : ''})` : ''}`;
+    root.querySelector('#diag').textContent = `${ok} d ${d}/${SCAN_MAX_DISTANCE} (${SCAN_RULE.wide.maxDistance}) · écart ${gap}/${SCAN_MIN_GAP} (${SCAN_RULE.wide.minGap}) · analyse ${Math.round(ms)} ms · ${(frames.length / 2).toFixed(1)} img/s · ${how} · reflet ${Math.round(glare * 100)} % · ${poseName(pose)}${card ? ` · ${card.s} ${card.n}` : ''} · recours ${look.deep ?? '—'}${look.deepMs ? ` (${(look.deepMs / 1000).toFixed(1)} s)` : ''}${lastDeep?.ran ? ` : ${lastDeep.best?.toFixed(2) ?? '—'} en ${Math.round(lastDeep.ms)} ms (${lastDeep.contour ? 'contour' : 'cadre'}${sure(lastDeep) ? ', sûr' : ''})` : ''} · ${spotter ? spotterText(spotter.state) : ''}`;
   }
 
   const cardsOf = (ids) => ids.map((id) => catalog.byId.get(id)).filter(Boolean);
@@ -601,7 +633,7 @@ export async function render(root, { catalog, snapshot, store, param }) {
     if (!same) return;
     const now = performance.now();
     if ((acceptMatch(top, RULE) && isSame(top[0].id)) || sameScene(hash)) same.at = now;
-    else if (now - same.at > SAME_GONE_MS) same = null;
+    else if (now - same.at > SAME_GONE_MS) { left = same; same = null; }
   }
   const sameScene = (hash) => !!same?.hash && !!hash && hamming(same.hash, hash, 0, SCAN_BYTES) <= SCENE_BITS;
   /** La carte affichée à l'instant, encore devant la caméra, ou une de ses rééditions sur la même image. */
@@ -636,6 +668,7 @@ export async function render(root, { catalog, snapshot, store, param }) {
     lastRead = [];
     lastNumber = null;
     missingSince = null;
+    spotter?.reset();
     deepHash = null;
     deepTry = 0;
   }
@@ -643,6 +676,7 @@ export async function render(root, { catalog, snapshot, store, param }) {
   function resume() {
     // La carte affichée est souvent encore devant la caméra : elle n'est pas reprise tant qu'elle y reste.
     same = current && currentSeen && index && prefs.mode === 'one' ? { ids: [current.card, ...current.others].map((c) => c.id), ...currentSeen, at: performance.now() } : null;
+    left = null;
     current = null;
     outline.hidden = true;
     shownOutline = null;

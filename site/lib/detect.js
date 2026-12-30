@@ -6,6 +6,7 @@ import { CARD_RATIO } from './fingerprint.js';
 
 const STRIDE = 4; // une case de la sortie = 4 × 4 pixels
 const GREY = 114 / 255; // remplissage autour de l'image
+const SCALE = { low: [0, 0, 0], step: [1 / 255, 1 / 255, 1 / 255] }; // d'un niveau de couleur à l'entrée du réseau (voir pack, native.js)
 const MULTIPLE = 32; // côtés acceptés par le réseau
 export const DETECT_SIDE = 640; // grand côté de l'image analysée
 
@@ -164,7 +165,7 @@ export function createDetector(run, options) {
     engine,
     async find(rgba, width, height, { side = DETECT_SIDE, ...decode } = {}) {
       const { x, w, h, gain } = detectorInput(rgba, width, height, side);
-      const out = await engine.run({ x, dims: [1, 3, h, w] });
+      const out = await engine.run({ x, dims: [1, 3, h, w], scale: SCALE });
       return decodeCards(out, w / STRIDE, h / STRIDE, decode).map(({ score, quad }) => ({ score, quad: quad.map(([px, py]) => [px / gain, py / gain]) }));
     },
   };

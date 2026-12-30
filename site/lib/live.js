@@ -401,7 +401,7 @@ export function createTimes(where, store = globalThis.localStorage) {
     /** `engine` : moteur de cette étape (voir engine.js) ; les temps repartent de zéro quand il change. */
     add(step, ms, engine) {
       if (engine) {
-        if (engines[step] && engines[step].gpu !== engine.gpu) kept[step] = [];
+        if (engines[step] && (engines[step].gpu !== engine.gpu || engines[step].native !== engine.native)) kept[step] = [];
         engines[step] = engine;
       }
       (kept[step] ??= []).push(ms);
@@ -420,11 +420,11 @@ export function readTimes(store = globalThis.localStorage) {
 const DELAYS_KEY = 'carnet:live-delais-3'; // à changer avec la détection : les temps d'avant ne se comparent plus
 /**
  * Garde le temps mis par chaque carte à s'afficher dans un vrai live, d'un live à l'autre (200 au plus), à part pour chaque
- * moteur (`gpu` : le processeur graphique servait vraiment) : de quoi les comparer sur beaucoup de cartes. Une carte jamais reconnue n'y est pas.
+ * moteur (`mode` : voir createLiveAnalyzer) : de quoi les comparer sur beaucoup de cartes. Une carte jamais reconnue n'y est pas.
  */
-export function addDelay(ms, gpu, store = globalThis.localStorage) {
+export function addDelay(ms, mode = 'principal', store = globalThis.localStorage) {
   try {
-    const all = readDelays(store), mode = gpu ? 'graphique' : 'principal';
+    const all = readDelays(store);
     all[mode] = [...(all[mode] ?? []), Math.round(ms)].slice(-200);
     store.setItem(DELAYS_KEY, JSON.stringify(all));
   } catch { /* stockage plein ou refusé */ }
@@ -435,7 +435,7 @@ export function delayLines(store = globalThis.localStorage) {
   const seconds = (ms) => `${(ms / 1000).toFixed(1).replace('.', ',')} s`;
   return Object.entries(readDelays(store)).filter(([, list]) => list.length).map(([mode, list]) => {
     const { median, slow } = spread(list);
-    return `${list.length} carte${list.length > 1 ? 's' : ''} vue${list.length > 1 ? 's' : ''} en live (processeur ${mode}) : ${seconds(median)} en général, 9 sur 10 en ${seconds(slow)} au plus`;
+    return `${list.length} carte${list.length > 1 ? 's' : ''} vue${list.length > 1 ? 's' : ''} en live (${mode === 'application' ? 'calculs dans l’application' : `processeur ${mode}`}) : ${seconds(median)} en général, 9 sur 10 en ${seconds(slow)} au plus`;
   });
 }
 /** Valeur du milieu, et celle que 9 mesures sur 10 ne dépassent pas. */

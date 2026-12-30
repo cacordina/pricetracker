@@ -7,6 +7,8 @@ import { loadOpenCV, lookAny, lookPhoto, warpCard } from './contour.js';
 import { lookLive, withDistances } from './live.js';
 import { loadDeep, loadDetector, loadGpuRunner, DETECTOR, agreeing, acceptDeep, photoWindows, windowsAround, bestWindow, DEEP_MARGINS } from './deep.js';
 
+import { nativeCalls } from './native.js';
+
 const RULE = SCAN_RULE;
 let index = null;
 let cv = null;
@@ -67,14 +69,15 @@ async function deepWindows(rgba, width, height) {
  * Propose le processeur graphique au détecteur, en arrière-plan (voir engine.js). Pas au modèle : sur le téléphone de Cac, il n'y
  * répondait pas en 30 s et ralentissait le reste.
  */
-const speedUp = ({ engine }, { gpu, live }) => gpu && loadGpuRunner(live, DETECTOR).then((run) => (run ? engine.accelerate(run) : engine.refuse('indisponible')), engine.refuse);
+const speedUp = ({ engine }, { gpu, live }) => gpu && !engine.state.native && loadGpuRunner(live, DETECTOR).then((run) => (run ? engine.accelerate(run) : engine.refuse('indisponible')), engine.refuse);
 
 self.onmessage = ({ data }) => {
   if (data.type === 'index') {
+    const options = { native: data.native ? nativeCalls(data.native) : null }; // dans l'application Android
     index = data.index;
     nearest(index, new Uint8Array(64), { limit: 1 }); // prépare l'index (recopie en mots de 32 bits) dès maintenant
     if (data.live) {
-      const find = data.liveParts.includes('detector') ? loadDetector(data.live).then(async (d) => {
+      const find = data.liveParts.includes('detector') ? loadDetector(data.live, options).then(async (d) => {
         await d.find(new Uint8ClampedArray(640 * 640 * 4), 640, 640); // la première analyse est deux fois plus lente : faite ici, à vide
         detector = d;
         self.postMessage({ type: 'live-ready' });
@@ -82,7 +85,7 @@ self.onmessage = ({ data }) => {
       },
         (err) => { console.warn('Live :', err); self.postMessage({ type: 'live-failed' }); }) : Promise.resolve();
       // le modèle ensuite, sans faire attendre : il sert aux cartes que l'empreinte ne reconnaît pas
-      if (data.liveParts.includes('model')) find.then(() => loadDeep(data.live)).then((m) => { deep = m; self.postMessage({ type: 'deep-ready' }); },
+      if (data.liveParts.includes('model')) find.then(() => loadDeep(data.live, options)).then((m) => { deep = m; self.postMessage({ type: 'deep-ready' }); },
         (err) => { console.warn('Live, modèle :', err); self.postMessage({ type: 'deep-failed' }); });
     } else if (data.opencv !== false) {
       const t0 = performance.now();
@@ -91,7 +94,7 @@ self.onmessage = ({ data }) => {
     if (data.deep) {
       deepState = 'chargement';
       const t0 = performance.now();
-      loadDeep(data.deep).then((m) => { deep = m; deepState = 'prêt'; deepMs = performance.now() - t0; self.postMessage({ type: 'deep-ready' }); },
+      loadDeep(data.deep, options).then((m) => { deep = m; deepState = 'prêt'; deepMs = performance.now() - t0; self.postMessage({ type: 'deep-ready' }); },
         (err) => { deepState = `erreur : ${String(err?.message ?? err)}`; self.postMessage({ type: 'deep-failed' }); });
     }
     // Images reçues toutes faites (ImageBitmap réduite par le navigateur) si l'on peut les lire ici.

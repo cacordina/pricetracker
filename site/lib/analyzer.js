@@ -3,6 +3,7 @@
 import { createPoseSearch, acceptMatch, lookRect, GUIDE, POSES } from './scan.js';
 import { cropRGBA, glareShare, SCAN_RULE } from './fingerprint.js';
 import { lookPhoto } from './contour.js';
+import { nativePort } from './native.js';
 
 /**
  * Adresse (absolue) du dossier des modèles, chargés en arrière-plan dans le worker : `deepBase` pour le scanner (second
@@ -72,7 +73,8 @@ export function createAnalyzer(index, { deepBase = null, liveBase = null, livePa
     waiting.delete(data.id);
     if (data.error) job.reject(new Error(data.error)); else job.resolve(data);
   };
-  worker.postMessage({ type: 'index', index, deep: deepBase, live: liveBase, liveParts, gpu });
+  const native = deepBase || liveBase ? nativePort() : null;
+  worker.postMessage({ type: 'index', index, deep: deepBase, live: liveBase, liveParts, gpu, native }, native ? [native] : []);
   return {
     get threaded() { return !fallback; },
     get bitmaps() { return !fallback && bitmaps; },

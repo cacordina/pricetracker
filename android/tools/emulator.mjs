@@ -141,6 +141,9 @@ try {
 
   step = 'reconnaissance';
   const line = await until('une carte reconnue', () => adb('logcat', '-d').match(/Bulle : (\S+ \S+, \d+)/)?.[1], 240000);
+  const log = adb('logcat', '-d');
+  if (!log.includes(`${line}, application`)) throw new Error(`calculs faits par la page et non par l'application : ${log.match(/.*Calculs.*/g)?.join(' | ')}`);
+  if (!/Calculs : detector\.onnx prêt/.test(log)) throw new Error('détecteur jamais chargé par l’application');
   await sleep(2000);
   await shot('2-reconnue');
   if (line !== `${card.s} ${card.n}, ${card.id}`) throw new Error(`carte attendue ${card.s} ${card.n}, reconnue : ${line}`);

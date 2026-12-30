@@ -32,7 +32,14 @@ final class Site {
         settings.setAllowFileAccess(false);
         settings.setAllowContentAccess(false);
         settings.setUserAgentString(settings.getUserAgentString() + " CarnetLive/" + BuildConfig.VERSION_CODE); // le site propose alors l'essai de la caméra
+        Brain brain = new Brain(context);
         web.setWebViewClient(new WebViewClient() {
+            @Override
+            public void onPageStarted(WebView view, String url, android.graphics.Bitmap icon) { brain.disconnect(); }
+
+            @Override
+            public void onPageFinished(WebView view, String url) { if (isSite(Uri.parse(url))) brain.connect(view); }
+
             @Override
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                 if (isSite(request.getUrl())) return false;

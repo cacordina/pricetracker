@@ -12,6 +12,8 @@ import { nearest, hamming, SCAN_BYTES, SCAN_MAX_DISTANCE_WITH_NUMBER, SCAN_FAST,
 import { loadFingerprints } from '../lib/data.js';
 import { acquireAnalyzer, releaseAnalyzer } from '../lib/analyzer.js';
 import { acceptDeep, DEEP_FRAME_RULES } from '../lib/deep.js';
+import { createSpotter, spotterText, SPOT_AFTER_MS } from '../lib/spotter.js';
+import { nameOfCard } from '../lib/live.js';
 import { cardCorners } from '../lib/contour.js';
 import { prepare } from '../lib/ocr.js';
 import { createScanClock, addScanTime, scanTimeLines, NATIVE } from '../lib/scan-times.js';
@@ -25,6 +27,7 @@ const LOOK_WIDTH = 375, READ_WIDTH = 1080; // image analysée, et image où le n
 const REPLY_MS = 5000; // sans réponse de l'application depuis ce temps, on redemande
 const REST_AFTER_MS = 3000, REST_MS = 200, PAUSE_MS = 30; // rien de nouveau depuis ce temps : une pause entre deux images (batterie, chaleur)
 const GONE_MS = 1500; // carte affichée : reconnue de nouveau quand elle a quitté le cadre depuis ce temps
+const HARD_GONE_MS = 4000; // … ou depuis ce temps si elle a eu besoin d'un second recours, plus lent à la revoir
 const UNCLEAR_MS = 1500; // carte non reconnue depuis ce temps : second recours
 const DEEP_EVERY_MS = 2500, DEEP_SLOWEST_MS = 20000; // second recours : attente doublée à chaque essai devant la même image
 const DEEP_TRIES = [{}, { frame: true }, { frame: true, turn: 2 }]; // la carte du contour, puis le cadre à l'endroit et à l'envers
@@ -74,22 +77,23 @@ export async function render(root, { catalog, snapshot, store }) {
   window.addEventListener('theme-changed', dark);
   root.innerHTML = `<div class="native-say" id="say" aria-live="polite">Chargement…</div><div id="result"></div>
     <details class="filters"><summary>Diagnostic</summary><div class="frow muted" style="font-size:13px">
-      <div id="times"></div><div id="now"></div><canvas class="native-last" id="last"></canvas></div></details>
+      <div id="times"></div><div id="now"></div><div id="spot"></div><canvas class="native-last" id="last"></canvas></div></details>
     <p class="muted" style="text-align:center;font-size:12px">Essai : le scanner habituel reste dans l’onglet Scanner.</p>`;
   const say = (text) => { const el = root.querySelector('#say'); if (el.textContent !== text) el.textContent = text; };
   const resultBox = root.querySelector('#result'), last = root.querySelector('#last'), details = root.querySelector('details');
   stop();
-  let alive = true, analyzer = null;
-  stop = () => { alive = false; if (analyzer) releaseAnalyzer(analyzer); };
+  let alive = true, analyzer = null, spotter = null;
+  stop = () => { alive = false; if (analyzer) releaseAnalyzer(analyzer); spotter?.close(); };
   window.addEventListener('hashchange', () => { stop(); document.body.classList.remove('in-native'); }, { once: true });
 
   let owned = new Map(), connectedUser = false;
   ownedNow(store).then((now) => { owned = now; connectedUser = true; if (shown) draw(); }, () => {});
+  const nameOf = nameOfCard(catalog);
   const price = (card) => priceOf(snapshot.cards[card.id]);
   const cardsOf = (ids) => ids.map((id) => catalog.byId.get(id)).filter(Boolean);
 
   // ---------- Carte affichée ----------
-  let shown = null; // { card, others, ms, check, read, group : ids que la même image peut désigner, hash : son image, gone : elle a quitté le cadre }
+  let shown = null; // { card, others, ms, check, read, group : ids que la même image peut désigner, hash : son image, gone : elle a quitté le cadre, hard : trouvée par un second recours }
   function draw(message = '') {
     const { card, others, ms, check, read } = shown, have = owned.get(card.id) ?? 0;
     const status = { checking: 'Lecture du numéro…', confirmed: `✓ Numéro ${esc(read ?? '')} lu sur la carte`, corrected: `✓ Corrigée grâce au numéro lu (${esc(read ?? '')})` }[check] ?? '';
@@ -143,7 +147,7 @@ export async function render(root, { catalog, snapshot, store }) {
   let seenAt = 0; // dernière image où la carte affichée était encore là
   let missing = null; // depuis quand une image n'est pas reconnue
   let deepBusy = false, deepAt = 0, deepWait = DEEP_EVERY_MS, deepHash = null, deepTry = 0;
-  let found = null; // carte trouvée par le second recours : [ids], prise à l'image suivante
+  let found = null; // carte trouvée par un second recours : { ids, corners }, prise à l'image suivante
 
   /** Second recours (modèle), comme dans scan.js : sur la dernière image, sans attendre. */
   function help(seen) {
@@ -157,18 +161,30 @@ export async function render(root, { catalog, snapshot, store }) {
     const since = missing;
     analyzer.deep(DEEP_TRIES[deepTry]).then((r) => {
       if (!r.ran || since !== missing) return; // carte reconnue ou changée entre-temps
-      if (acceptDeep(r.top, r.contour ? undefined : DEEP_FRAME_RULES)) { found = r.top.map((x) => x.id); return; }
+      if (acceptDeep(r.top, r.contour ? undefined : DEEP_FRAME_RULES)) { found = { ids: r.top.map((x) => x.id), corners: null }; return; }
       deepTry = (deepTry + 1) % DEEP_TRIES.length;
       if (!deepTry) deepWait = Math.min(DEEP_SLOWEST_MS, deepWait * 2);
     }, (err) => console.warn('Second recours :', err)).finally(() => { deepBusy = false; deepAt = performance.now(); });
   }
 
-  async function hit(ids, pose, corners) {
+  /** Renfort (spotter.js) : la carte cherchée par ses coins, sur cette image. */
+  function spot(rgba, width, height) {
+    const since = missing;
+    spotter.look(rgba, width, height).then((r) => { if (r && since === missing) found = r; }, (err) => console.warn('Renfort :', err));
+  }
+  /** Le modèle, pour une carte redressée par le renfort ; null s'il est occupé. */
+  async function recognise({ rgba, width, height }) {
+    if (deepBusy || !analyzer.deepReady) return null;
+    deepBusy = true;
+    try { return await analyzer.recognise(rgba, width, height); } finally { deepBusy = false; deepAt = performance.now(); }
+  }
+
+  async function hit(ids, pose, corners, hard) {
     const [card, ...others] = cardsOf(ids);
     if (!card) return;
     const ms = clock.hit();
     addScanTime(NATIVE, ms);
-    const mine = shown = { card, others: others.slice(0, ALTERNATIVES), ms, hash: lastHash, gone: false, check: 'checking', read: null, group: [card, ...others.slice(0, ALTERNATIVES)].map((c) => c.id) };
+    const mine = shown = { card, others: others.slice(0, ALTERNATIVES), ms, hash: lastHash, gone: false, hard, check: 'checking', read: null, group: [card, ...others.slice(0, ALTERNATIVES)].map((c) => c.id) };
     seenAt = performance.now();
     console.info(`Scanner natif : ${card.s} ${card.n}, ${card.id}`);
     send({ t: 'hit', on: true });
@@ -221,25 +237,33 @@ export async function render(root, { catalog, snapshot, store }) {
       resultBox.querySelector('#settings')?.remove();
       const grabbed = performance.now(), { width, height } = image;
       if (details.open) { last.width = width; last.height = height; last.getContext('2d').drawImage(image, 0, 0); }
+      const spare = missing !== null && t0 - missing >= SPOT_AFTER_MS && !found && spotter.due(lastHash) ? pixels(image) : null;
       const look = analyzer.bitmaps ? await analyzer.lookBitmap(image) : await analyzer.look(pixels(image), width, height);
       if (!alive) return;
+      if (spare) spot(spare, width, height);
       const now = performance.now(), { hash, top } = look;
       lastHash = hash;
       const accepted = acceptMatch(top, SCAN_RULE);
       const standsOut = top.length > 4 && top[4].distance - top[0].distance >= SCAN_MIN_GAP;
       const something = !!look.seen || accepted || standsOut;
+      // Le second recours revoit la carte affichée : elle est toujours là.
+      if (found && shown && !shown.gone && nameOf(found.ids[0]) === nameOf(shown.card.id)) { seenAt = now; shown.hash = hash; }
       // La carte affichée, ou une de ses rééditions, encore devant la caméra : rien de nouveau.
       const still = !!shown && !shown.gone && ((accepted && shown.group.includes(top[0].id)) || (!accepted && hamming(shown.hash, hash, 0, SCAN_BYTES) <= SCENE_BITS));
-      if (still) { seenAt = now; clock.reset(); missing = null; found = null; } else { clock.see(something); if (something) busy = now; }
+      if (still) { seenAt = now; clock.reset(); missing = null; found = null; spotter.reset(); } else { clock.see(something); if (something) busy = now; }
       if (still && accepted) shown.hash = hash;
-      if (shown && !shown.gone && now - seenAt >= GONE_MS) { shown.gone = true; tracker.reset(); send({ t: 'hit', on: false }); }
+      if (shown && !shown.gone && now - seenAt >= (shown.hard ? HARD_GONE_MS : GONE_MS)) { shown.gone = true; tracker.reset(); send({ t: 'hit', on: false }); }
 
       const pose = look.pose ?? UPRIGHT;
       const corners = look.contour ? cardCorners(look.contour, pose).map((p) => ({ x: p.x / width, y: p.y / height })) : null;
       const tracked = tracker.push(top);
-      const ids = still ? null : tracked?.ids ?? found;
-      if (!still) { if (accepted) missing = null; else if (!found) help(!!look.seen); }
-      if (ids) { found = null; missing = null; deepHash = null; deepTry = 0; await hit(ids, pose, corners); }
+      const ids = still ? null : tracked?.ids ?? found?.ids;
+      if (!still) { if (accepted) { missing = null; spotter.reset(); } else if (!found) help(!!look.seen); }
+      if (ids) {
+        const by = tracked ? null : found;
+        found = null; missing = null; deepHash = null; deepTry = 0;
+        await hit(ids, by?.corners ? UPRIGHT : pose, by?.corners ?? corners, !!by);
+      }
       say(still || ids ? 'Présentez la carte suivante' : look.glare > GLARE_HINT ? 'Reflet sur la carte : inclinez-la un peu'
         : look.seen && missing !== null && now - missing > UNCLEAR_MS ? 'Carte vue : analyse approfondie…' : 'Présentez une carte dans le cadre');
 
@@ -249,6 +273,7 @@ export async function render(root, { catalog, snapshot, store }) {
         shownAt = now;
         root.querySelector('#times').innerHTML = scanTimeLines().map((line) => `<div>${esc(line)}</div>`).join('') || 'Pas encore de carte reconnue.';
         root.querySelector('#now').textContent = `Image ${width}×${height} reçue en ${Math.round(grabbed - t0)} ms, analysée en ${Math.round(now - grabbed)} ms, ${(frames.length / 2).toFixed(1).replace('.', ',')} images par seconde`;
+        root.querySelector('#spot').textContent = spotterText(spotter.state);
       }
       await sleep(now - busy > REST_AFTER_MS ? REST_MS : PAUSE_MS);
     }
@@ -259,6 +284,7 @@ export async function render(root, { catalog, snapshot, store }) {
     if (!index) throw new Error('empreintes indisponibles');
     if (!alive) return;
     analyzer = acquireAnalyzer(index, { deepBase: new URL(`${DATA_URL}/cardcorpus`, location.href).href });
+    spotter = createSpotter(index, { liveBase: new URL(`${DATA_URL}/cardcorpus`, location.href).href, nameOf, recognise });
     prepare().catch(() => {}); // lecture du numéro
     await connected;
     say('Démarrage de la caméra…');

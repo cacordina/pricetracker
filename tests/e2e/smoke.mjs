@@ -488,6 +488,12 @@ async function scannerPage() {
       const top = k < 0 ? [] : [{ id: window.__ids[k], distance: 20 }, ...window.__ids.slice(2).map((id) => ({ id, distance: 130 }))];
       return { hash: new Uint8Array(38).fill([0, 255, 0x55][k < 0 ? 2 : k]), top, pose: { turn: 0, tilt: 0 }, glare: 0, width, height, contour: null, seen: null };
     };
+    // vert : une carte que seul le renfort (détecteur du live) reconnaît
+    const live = async (rgba, width, height) => {
+      const at = (Math.floor(height / 2) * width + Math.floor(width / 2)) * 4, box = [[60, 90], [310, 90], [310, 440], [60, 440]];
+      return rgba[at + 1] > 100 && rgba[at] < 100 && rgba[at + 2] < 100 ? [{ quad: box, cards: [{ id: window.__ids[5], distance: 40 }] }] : [];
+    };
+    export const createAnalyzer = () => ({ liveReady: true, live, close() {} });
     export const acquireAnalyzer = () => ({ threaded: true, bitmaps: false, deepReady: false, look, photo: look, reset() {} });
     export const releaseAnalyzer = () => {};` }));
   const ids = catalog.cards.filter((c) => c.r === 'AR').slice(20, 28).map((c) => c.id);
@@ -576,6 +582,18 @@ await check('scan unitaire : la caméra filme toujours pendant qu’une carte es
   await done();
 });
 
+await check('scan unitaire : carte que seul le renfort reconnaît, puis la même encore devant la caméra', async () => {
+  const { tab, ids, scene, shown, again, done } = await scannerPage();
+  await scene('green');
+  await shown(5);
+  await again();
+  await tab.waitForTimeout(4000); // au-delà du délai où elle semble avoir quitté le cadre
+  expect(!await tab.locator(`#result a.row[href="#/carte/${ids[5]}"]`).count(), 'la carte déjà vue est reprise');
+  await scene('red');
+  await shown(0);
+  await done();
+});
+
 await check('scan unitaire : photo choisie alors qu’une carte est affichée', async () => {
   const { tab, scene, shown, done } = await scannerPage();
   await scene('red'); await shown(0);
@@ -625,6 +643,7 @@ await check('caméra de l’application : cartes à la suite sans rien toucher, 
   await tab.locator('#times', { hasText: 'Caméra de l’application : 3 cartes' }).waitFor({ timeout: 5000 });
   await tab.click(`#result [data-act=open]`);
   await tab.waitForFunction(() => window.__sent.some((m) => m.t === 'open'), null, { timeout: 5000 });
+  await scene('green'); await shown(5); // carte que seul le renfort reconnaît
   await tab.evaluate(() => { window.__off = 'refused'; });
   await tab.locator('#settings').waitFor({ timeout: 5000 });
   await done();

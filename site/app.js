@@ -5,6 +5,7 @@ import * as store from './lib/store.js';
 import { beginNavigation, placePage, endNavigation, addingPage } from './lib/nav.js';
 import { wireLongPress, openQuickSheet } from './lib/quick.js';
 import { wireCardList } from './lib/cardnav.js';
+import './lib/native.js'; // tout de suite : l'application Android envoie son port dès la page chargée
 import { applyTheme } from './lib/theme.js';
 import { skeleton, refreshWishDot, refreshStale, refreshOffline, registerServiceWorker } from './lib/shell.js';
 

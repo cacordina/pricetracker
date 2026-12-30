@@ -45,7 +45,7 @@ export function createEngine(run, { same, now = () => performance.now(), waitMs 
     });
   }
   return {
-    get state() { return state; },
+    get state() { return run.info ? { ...state, ...run.info() } : state; }, // calculs dans l'application : voir native.js
     accelerate(runner) { gpu = runner; },
     /** Le processeur graphique ne viendra pas : `err` dit pourquoi, pour le diagnostic. */
     refuse: drop,
@@ -63,6 +63,8 @@ export function createEngine(run, { same, now = () => performance.now(), waitMs 
 
 /** Le moteur utilisé, en une phrase pour le diagnostic. */
 export function engineText(state) {
+  if (state?.native) return `calculs dans l'application${state.nativeMs ? ` (${Math.round(state.nativeMs)} ms)` : ''}`;
+  if (state?.nativeError) return `calculs dans la page (application : ${state.nativeError})`;
   if (/out of memory/i.test(state?.error)) return 'processeur principal (graphique écarté : pas assez de mémoire)';
   if (state?.error) return `processeur principal (graphique écarté : ${state.error})`;
   if (state?.gpuMs == null) return 'processeur principal';

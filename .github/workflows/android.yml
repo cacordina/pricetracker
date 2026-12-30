@@ -7,7 +7,7 @@ on:
     branches: [main]
     paths: ['android/**', '.github/workflows/android.yml']
   pull_request:
-    paths: ['android/**', 'site/views/bubble.js', 'site/views/natif.js', 'site/lib/live.js', '.github/workflows/android.yml']
+    paths: ['android/**', 'site/views/bubble.js', 'site/views/natif.js', 'site/lib/live.js', 'site/lib/native.js', '.github/workflows/android.yml']
   workflow_dispatch:
 
 permissions:
