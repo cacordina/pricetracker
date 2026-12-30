@@ -210,7 +210,7 @@ try {
   // ce texte n'est écrit qu'après l'analyse d'une première image de la caméra
   const analysed = () => until('une image analysée', () => nodes().some((n) => /^(Présentez une carte|Reflet sur la carte|Carte vue)/.test(n.text)), 90000);
   await analysed();
-  tapNode(await until('« Diagnostic »', () => nodes().find((n) => /^diagnostic$/i.test(n.text)), 20000));
+  tapNode(await until('« Diagnostic »', () => nodes().find((n) => /^diagnostic/i.test(n.text)), 20000));
   console.log(`     ${(await until('les mesures', () => nodes().find((n) => /images par seconde/.test(n.text)), 20000)).text}`);
   sh(`input swipe ${right / 2} ${bottom * 0.9} ${right / 2} ${bottom * 0.65} 300`);
   await sleep(1500);
