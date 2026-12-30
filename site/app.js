@@ -29,13 +29,10 @@ const ROUTES = {
 // Onglet de la barre du bas allumé pour chaque écran (null : aucun).
 const TAB_OF = { live: 'scan', marche: 'explorer', extensions: 'explorer', extension: 'explorer', album: 'explorer', recherche: null, carte: null, connexion: null };
 
-// Dans l'application Android, le scanner est le sien : le lien, touché, ouvre son écran (Site.java).
+// Dans l'application Android, le lien du scanner ouvre un autre écran (voir index.html).
 if (appVersion() >= APP_SCANNER) {
   document.addEventListener('click', (event) => {
-    const link = event.target.closest('a[href="#/scan"]');
-    if (!link) return;
-    link.setAttribute('href', 'carnet:scan');
-    setTimeout(() => link.setAttribute('href', '#/scan'));
+    if (!event.target.closest('a[href="carnet:scan"]')) return; // adresse posée à l'instant par index.html
     // Au retour, l'écran montre les cartes ajoutées pendant ce temps.
     document.addEventListener('visibilitychange', function back() {
       if (document.hidden) return;

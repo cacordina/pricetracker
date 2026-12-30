@@ -753,8 +753,8 @@ await check('scanner : l’essai de la caméra de l’application n’est propos
 await check('scanner : dans l’application, l’onglet ouvre sa caméra ; une photo se choisit sans ouvrir celle de la page', async () => {
   const { tab, shown, done } = await scannerPage();
   await tab.addInitScript(() => { const ua = `${navigator.userAgent} CarnetLive/65`; Object.defineProperty(navigator, 'userAgent', { get: () => ua }); });
-  await tab.goto(`${base}#/marche`); await tab.reload();
-  await tab.waitForTimeout(500);
+  await tab.route('**/app.js', () => {}); // menu touché avant que le site soit chargé
+  await tab.reload({ waitUntil: 'commit' }); await tab.locator('.tabs [data-tab=envies]').waitFor();
   const opened = await tab.evaluate(() => new Promise((resolve) => {
     window.addEventListener('click', (e) => { e.preventDefault(); resolve(e.target.closest('a').getAttribute('href')); }, { once: true });
     document.querySelector('.tabs [data-tab=scan] *').dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
@@ -762,7 +762,9 @@ await check('scanner : dans l’application, l’onglet ouvre sa caméra ; une p
   expect(opened === 'carnet:scan', `lien suivi : ${opened}`);
   await tab.waitForTimeout(50);
   expect(await tab.getAttribute('.tabs [data-tab=scan]', 'href') === '#/scan', 'lien non rétabli');
+  await tab.unroute('**/app.js');
   await tab.goto(`${base}#/scan/photo`);
+  await tab.reload();
   await tab.locator('h1', { hasText: 'Carte sur une photo' }).waitFor({ timeout: 5000 });
   const data = await tab.evaluate(() => { const c = Object.assign(document.createElement('canvas'), { width: 63, height: 88 }), x = c.getContext('2d'); x.fillStyle = 'blue'; x.fillRect(0, 0, 63, 88); return c.toDataURL().split(',')[1]; });
   await tab.setInputFiles('#file', { name: 'carte.png', mimeType: 'image/png', buffer: Buffer.from(data, 'base64') });
