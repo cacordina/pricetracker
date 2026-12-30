@@ -37,6 +37,14 @@ test('mouvements de la collection sur 7 jours', () => {
   assert.equal(collectionMovers([{ id_product: 3, qty: 1 }], catalog, snapshot).known, false);
 });
 
+test('mouvements de la collection sur 30 jours : la colonne d30 de l’instantané, sans historique', () => {
+  const month = { cards: { 1: [0, 0, 0, 11000, 0, 10, 25], 2: [0, 0, 0, 800, 0, -20, null] } }; // 88 € → 110 €
+  const m = collectionMovers([{ id_product: 1, qty: 1 }, { id_product: 2, qty: 1 }], catalog, month, { days: 30 });
+  assert.equal(m.deltaCents, 2200);
+  assert.equal(m.pct, 25);
+  assert.equal(collectionMovers([{ id_product: 2, qty: 1 }], catalog, month, { days: 30 }).known, false);
+});
+
 test('résumé hebdomadaire : un message par compte qui possède des cartes cotées', () => {
   const out = weeklySummaries({ catalog, snapshot, holdings: [
     { user_id: 'a', id_product: 1, qty: 2 }, { user_id: 'a', id_product: 2, qty: 1 },
