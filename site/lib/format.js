@@ -20,3 +20,7 @@ export function formatPct(value) {
 
 /** Temps mis pour reconnaître une carte, et images qu'il a fallu regarder : « 0,6 s », « 2,4 s (5 images) ». */
 export const delay = (ms, tries = 1) => `${(ms / 1000).toLocaleString('fr-FR', { minimumFractionDigits: 1, maximumFractionDigits: 1 })} s${tries > 1 ? ` (${tries} images)` : ''}`;
+
+/** Jour « AAAA-MM-JJ » à l'heure de l'appareil. `toISOString` donne celui de Londres : encore la veille à Paris juste après minuit. */
+export const localDay = (now = new Date()) =>
+  [now.getFullYear(), now.getMonth() + 1, now.getDate()].map((n) => String(n).padStart(2, '0')).join('-');

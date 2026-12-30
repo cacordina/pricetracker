@@ -1,4 +1,4 @@
-import test from 'node:test';
+import test, { mock } from 'node:test';
 import assert from 'node:assert/strict';
 
 globalThis.window ??= new EventTarget();
@@ -88,4 +88,25 @@ test('ma collection : une carte retirée puis remise retrouve son achat à l’�
   await box.press('plus');
   assert.equal(box.querySelector('#paid').value, '12.50');
   assert.equal(box.querySelector('#bought').value, '2026-12-01');
+});
+
+test('ma collection : un achat fait juste après minuit à Paris est accepté, pas celui du lendemain', async () => {
+  const zone = process.env.TZ;
+  process.env.TZ = 'Europe/Paris';
+  mock.timers.enable({ apis: ['Date'], now: new Date('2027-07-14T22:30:00Z') }); // le 15 juillet, 0 h 30 à Paris
+  try {
+    const box = fakeBox(), store = fakeStore({ holding: { qty: 1 } });
+    await renderMine(box, 1, store, 100);
+    assert.match(box.innerHTML, /id="bought" max="2027-07-15"/);
+    box.querySelector('#bought').value = '2027-07-16';
+    await box.press('purchase');
+    assert.match(box.innerHTML, /ne peut pas être dans le futur/);
+    assert.equal(store.calls.length, 0);
+    box.querySelector('#bought').value = '2027-07-15';
+    await box.press('purchase');
+    assert.deepEqual(store.calls, [{ paidCents: null, boughtOn: '2027-07-15' }]);
+  } finally {
+    mock.timers.reset();
+    if (zone === undefined) delete process.env.TZ; else process.env.TZ = zone;
+  }
 });
