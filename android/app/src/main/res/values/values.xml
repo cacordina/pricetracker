@@ -13,11 +13,10 @@
     <string name="reading">Lit l’écran pour reconnaître les cartes. Rien n’est envoyé.</string>
     <string name="photo_failed">Cette photo n’a pas pu être lue.</string>
     <string name="update_title">Nouvelle version</string>
-    <string name="update_help">Une nouvelle version de Carnet Live est prête. Elle s’installe par-dessus celle-ci : vous restez connecté.</string>
-    <string name="update_install">Installer</string>
+    <string name="update_help">Une nouvelle version de Carnet Live est prête. Ouvrez le fichier une fois téléchargé : il s’installe par-dessus celle-ci, vous restez connecté.</string>
+    <string name="update_download">Télécharger</string>
     <string name="update_later">Plus tard</string>
-    <string name="update_loading">Téléchargement de la mise à jour…</string>
-    <string name="update_failed">La mise à jour n’a pas pu s’installer.</string>
+    <string name="update_failed">Aucun navigateur pour télécharger la mise à jour.</string>
     <string name="close">Fermer la bulle</string>
     <string name="scan_close">✕ Fermer</string>
     <string name="scan_zoom">Zoom ×%1$s</string>

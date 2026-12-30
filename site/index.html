@@ -14,6 +14,16 @@
       document.querySelector('meta[name="theme-color"]').content = light ? '#f6f3eb' : '#0f1226';
     })();
   </script>
+  <script>
+    // Dans l'application Android (dès la version 65, APP_SCANNER de lib/native.js), le scanner est le sien : le lien, touché, ouvre
+    // son écran (Site.java). Ici, et non dans app.js : le menu peut être touché avant que le reste du site soit chargé.
+    if (Number((navigator.userAgent.match(/ CarnetLive\/(\d+)/) || [])[1]) >= 65) document.addEventListener('click', function (event) {
+      var link = event.target.closest('a[href="#/scan"]');
+      if (!link) return;
+      link.setAttribute('href', 'carnet:scan');
+      setTimeout(function () { link.setAttribute('href', '#/scan'); });
+    }, true);
+  </script>
   <meta name="robots" content="noindex">
   <title>Carnet JP</title>
   <link rel="manifest" href="manifest.webmanifest">

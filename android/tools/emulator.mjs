@@ -75,13 +75,15 @@ async function consent(what, name) {
   }
   tapNode(await until('le bouton d’accord', () => nodes().find((n) => /^(start( now)?|share screen|next)$/i.test(n.text)), 20000));
 }
+const scannerStarted = () => sh('dumpsys activity activities').includes(`${PKG}/.ScanActivity`);
 /** Onglet Scanner, jusqu'à ce que `ready` soit vrai. Sur une machine lente, un toucher peut se perdre pendant l'ouverture : on recommence tant que l'accueil reste affiché. */
 async function openScanner(x, y, ready) {
   tap(x, y);
   let tapped = Date.now();
   await until('le scanner', () => {
     if (ready()) return true;
-    if (Date.now() - tapped > 8000 && nodes().some((n) => /^Votre collection$/.test(n.text))) { tap(x, y); tapped = Date.now(); }
+    // Le scanner déjà lancé, l'accueil se lit encore un moment : un second toucher tomberait dans le scanner.
+    if (Date.now() - tapped > 8000 && nodes().some((n) => /^Votre collection$/.test(n.text)) && !scannerStarted()) { tap(x, y); tapped = Date.now(); console.log('     onglet Scanner touché de nouveau'); }
     return false;
   }, 120000);
 }
@@ -101,6 +103,7 @@ if (!picture) throw new Error('image de la carte introuvable');
 const CARD_WIDTH = 0.6; // largeur de la carte, en part de l'écran ; en haut de la page
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png' };
 let release = false; // une nouvelle version est annoncée
+let downloaded = false; // … et demandée par le navigateur
 const server = createServer(async (req, res) => {
   const path = normalize(decodeURIComponent(new URL(req.url, 'http://x').pathname)).replace(/^\/pricetracker\//, '');
   if (path === 'carte-de-test') { res.writeHead(200, { 'content-type': 'image/webp' }).end(picture); return; }
@@ -112,11 +115,11 @@ const server = createServer(async (req, res) => {
     res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ tag_name: 'android-999999', assets: [{ browser_download_url: 'http://localhost:8080/nouvelle.apk' }] }));
     return;
   }
-  if (path === '/nouvelle.apk') { res.writeHead(200, { 'content-type': 'application/vnd.android.package-archive' }).end(await readFile(apk)); return; }
+  if (path === '/nouvelle.apk') { downloaded = true; res.writeHead(200, { 'content-type': 'application/vnd.android.package-archive' }).end(await readFile(apk)); return; }
   try {
     let body = await readFile(join(siteDir, path || 'index.html'));
     if (!path) {
-      body = body.toString().replace('<body>', `<body><script>if (!['#/bulle', '#/natif'].includes(location.hash)) document.write('<img id="test" src="carte-de-test" style="position:fixed;z-index:99;top:0;left:${50 - CARD_WIDTH * 50}vw;width:${CARD_WIDTH * 100}vw">'); addEventListener('hashchange', () => document.getElementById('test')?.remove())</script>`);
+      body = body.toString().replace('<body>', `<body><script>if (!['#/bulle', '#/natif'].includes(location.hash)) document.write('<img id="test" src="carte-de-test" style="position:fixed;z-index:99;top:0;left:${50 - CARD_WIDTH * 50}vw;width:${CARD_WIDTH * 100}vw">'); addEventListener('hashchange', () => document.getElementById('test')?.remove()); addEventListener('click', (e) => console.log('Toucher', location.hash, e.clientX, e.clientY, (e.target.closest?.('a, button') ?? e.target).outerHTML.slice(0, 120)), true); addEventListener('hashchange', () => console.log('Page', location.hash)); console.log('Page', location.hash)</script>`);
     }
     res.writeHead(200, { 'content-type': TYPES[extname(path || 'index.html')] ?? 'application/octet-stream' }).end(body);
   } catch { res.writeHead(404).end(); }
@@ -263,18 +266,15 @@ try {
   console.log('ok   photo choisie et reconnue');
 
   step = 'mise à jour';
-  const updated = () => sh(`dumpsys package ${PKG}`).match(/lastUpdateTime=(.*)/)[1];
-  const before = updated();
+  if (/REQUEST_INSTALL_PACKAGES/.test(sh(`dumpsys package ${PKG}`))) throw new Error('l’application demande à installer des applications');
   release = true;
-  sh(`appops set ${PKG} REQUEST_INSTALL_PACKAGES allow`);
   sh(`am force-stop ${PKG}`);
   sh(`am start -n ${PKG}/.MainActivity`);
   await until('la nouvelle version proposée', () => nodes().some((n) => n.text === 'Nouvelle version'), 30000);
   await shot('7-mise-a-jour');
-  tapNode(nodes().find((n) => /^installer$/i.test(n.text)));
-  tapNode(await until('la confirmation d’Android', () => nodes().find((n) => /^(update|install)$/i.test(n.text)), 60000));
-  await until('la nouvelle version installée', () => updated() !== before, 60000);
-  console.log('ok   mise à jour depuis l’application');
+  tapNode(await until('« Télécharger »', () => nodes().find((n) => /^télécharger$/i.test(n.text)), 20000));
+  await until('le téléchargement dans le navigateur', () => downloaded, 60000);
+  console.log('ok   mise à jour proposée, téléchargée par le navigateur');
 
   // Plantage de l'application ; uiautomator, l'outil qui lit l'écran, plante parfois tout seul.
   const crash = [...adb('logcat', '-d').matchAll(/FATAL EXCEPTION(?:(?!FATAL EXCEPTION)[\s\S]){0,1500}/g)].map(([text]) => text).find((text) => text.split('\n', 3).join('\n').includes(`Process: ${PKG}`));
@@ -283,7 +283,9 @@ try {
   console.log(`ÉCHEC (${step}) : ${err.message}`);
   await shot('echec').catch(() => {});
   console.log(nodes().filter((n) => n.text).map((n) => `${n.cls} « ${n.text} » ${n.box}`).join('\n'));
-  console.log(adb('logcat', '-d').split('\n').filter((l) => /AndroidRuntime|CONSOLE|carnet|MediaProjection/i.test(l)).slice(-80).join('\n'));
+  const log = adb('logcat', '-d').split('\n');
+  console.log(log.filter((l) => /CONSOLE|START u0/.test(l)).slice(-40).join('\n')); // touchers, pages et écrans ouverts
+  console.log(log.filter((l) => /AndroidRuntime|CONSOLE|carnet|MediaProjection/i.test(l)).slice(-80).join('\n'));
   process.exitCode = 1;
 }
 server.close();
