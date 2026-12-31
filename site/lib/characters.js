@@ -1,4 +1,5 @@
-// Noms français des personnages, pour la recherche : « Rosemary » trouve les cartes « Marnie » et « Marnie's Purrloin ».
+// Noms français des personnages : la recherche « Rosemary » trouve les cartes « Marnie », et « Marnie's Purrloin » s'appelle
+// « Chacripan de Rosemary » (scripts/lib/names.mjs).
 // Seulement les noms vérifiés (Poképédia, WikiDex, Bulbapedia) et différents du nom anglais ; un personnage absent
 // reste trouvé par son nom anglais.
 const FRENCH = {
@@ -34,3 +35,6 @@ const NAMES = new RegExp(`(?<![\\p{L}\\p{N}])(?:${Object.keys(FRENCH).map((n) =>
 
 /** Noms français des personnages cités dans un nom anglais de carte (« Mallow & Lana » → « Barbara Néphie »), ou ''. */
 export const frenchCharacters = (name) => (name.match(NAMES) ?? []).map((en) => FRENCH[en]).join(' ');
+
+/** Remplace les personnages connus par leur nom français : « Misty » → « Ondine » ; les autres mots ne changent pas. */
+export const translateCharacters = (name) => name.replace(NAMES, (en) => FRENCH[en]);

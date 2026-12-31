@@ -11,7 +11,11 @@ test('remplace le nom d’espèce et retire la liste d’attaques', () => {
 });
 test('garde préfixes et suffixes', () => {
   assert.equal(fr("Team Rocket's Meowth [Paw-cket Pilfer]"), 'Miaouss de la Team Rocket');
-  assert.equal(fr("Misty's Meowth"), 'Miaouss de Misty');
+  assert.equal(fr("Misty's Meowth"), 'Miaouss d’Ondine');
+  assert.equal(fr("Marnie's Meowth"), 'Miaouss de Rosemary');
+  assert.equal(fr("Erika's Meowth"), 'Miaouss d’Erika'); // même nom en français
+  assert.equal(fr("N's Meowth"), 'Miaouss de N');
+  assert.equal(fr("Team Magma's Meowth"), 'Miaouss de la Team Magma');
   assert.equal(fr('Mega Charizard X ex'), 'Méga-Dracaufeu X ex');
   assert.equal(fr('Mr. Mime V'), 'M. Mime V');
 });

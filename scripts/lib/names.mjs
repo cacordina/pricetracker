@@ -4,6 +4,7 @@
  * une carte Dresseur ou Énergie, sans espèce reconnue, renvoie null et garde son nom d'origine.
  */
 import { englishName } from '../../site/lib/model.js';
+import { translateCharacters } from '../../site/lib/characters.js';
 
 const escape = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const compiled = new WeakMap();
@@ -34,9 +35,12 @@ export function frenchName(en, table) {
     const suffix = { Alolan: 'd’Alola', Galarian: 'de Galar', Hisuian: 'de Hisui', Paldean: 'de Paldea' }[region[1]];
     out = out.slice(region[0].length).replace(table[found[0]], `${table[found[0]]} ${suffix}`);
   }
-  // « Misty's Psyduck » → « Psykokwak de Misty »
+  // « Misty's Psyduck » → « Psykokwak d’Ondine », « Team Magma's Groudon » → « Groudon de la Team Magma »
   const owned = out.match(/^(.+?)'s (.+)$/);
-  if (owned) out = `${owned[2]} ${owned[1] === 'Team Rocket' ? 'de la' : 'de'} ${owned[1]}`;
+  if (owned) {
+    const owner = translateCharacters(owned[1]);
+    out = `${owned[2]} ${/^Team /.test(owner) ? 'de la ' : /^[AEIOUÀÂÉÈÊÎÔ]/.test(owner) ? 'd’' : 'de '}${owner}`;
+  }
   return out;
 }
 
