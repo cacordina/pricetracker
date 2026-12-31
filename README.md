@@ -24,7 +24,7 @@ Chaque jour (GitHub Actions)                 Chaque lundi
 ## Gestes
 
 - **Boutons sur chaque carte** (vignettes, marché, recherche, envies) : l'étoile pour les envies, + pour la collection (`site/lib/actions.js`), avec « Annuler » pendant six secondes. Sur une carte déjà possédée, le second bouton ouvre la feuille d'ajout rapide.
-- **Recherche** : depuis le haut de l'accueil ; champ vide, elle montre les dernières recherches et les dernières cartes ouvertes, gardées sur l'appareil (`site/lib/recent.js`).
+- **Recherche** : depuis le haut de l'accueil, par nom japonais, français ou anglais, personnages compris (« Rosemary » trouve Marnie, `site/lib/characters.js`) ; champ vide, elle montre les dernières recherches et les dernières cartes ouvertes, gardées sur l'appareil (`site/lib/recent.js`).
 - **Appui long sur une carte** (liste, mosaïque, rangée de l'accueil ; clic droit à la souris) : feuille d'ajout rapide, avec quantité, prix et date d'achat, envie et prix cible, sans ouvrir la fiche.
 - **Fiche carte** : glisser à gauche ou à droite (ou les flèches) passe à la carte voisine de la liste d'où l'on vient ; « Retour » ramène à la liste.
 - **Scanner en rafale** : chaque carte reconnue rejoint une pile, gardée sur l'appareil ; « Tout ajouter » l'enregistre d'un coup. Sans connexion, la pile sert à estimer un lot.

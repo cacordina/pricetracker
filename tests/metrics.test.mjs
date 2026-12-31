@@ -94,6 +94,21 @@ test('searchCards : le nom entier passe avant un nom qui le contient, puis les a
   assert.deepEqual(ids('ミュウex'), [3]);
   assert.deepEqual(ids('mew', 1), [3]); // la limite s'applique après le tri
 });
+test('searchCards : personnages par leur nom français, sans confondre avec un mot plus long', () => {
+  const cat = { sets: {}, cards: [
+    { id: 1, s: 'A', n: '1', ja: 'マリィ', en: 'Marnie' }, { id: 2, s: 'A', n: '2', ja: 'マリィのチョロネコ', fr: 'Chacripan de Marnie', en: "Marnie's Purrloin [Pointy Nails]" },
+    { id: 3, s: 'A', n: '3', ja: 'マオ&スイレン', en: 'Mallow & Lana' }, { id: 4, s: 'A', n: '4', ja: 'マチスの作戦', en: "Lt. Surge's Strategy" },
+    { id: 5, s: 'A', n: '5', ja: 'ハネッコ', en: 'Hoppip [Hop]' }, { id: 6, s: 'A', n: '6', ja: 'ホップ', en: 'Hop' },
+  ] };
+  const ids = (q) => m.searchCards(cat, q).map((c) => c.id);
+  assert.deepEqual(ids('rosemary'), [1, 2]);
+  assert.deepEqual(ids('chacripan rosemary'), [2]);
+  assert.deepEqual(ids('nephie'), [3]); // sans accent
+  assert.deepEqual(ids('barbara'), [3]);
+  assert.deepEqual(ids('major bob'), [4]);
+  assert.deepEqual(ids('nabil'), [6]);
+  assert.deepEqual(ids('marnie'), [1, 2]); // le nom anglais marche toujours
+});
 test('imageUrl et cardmarketUrl', () => {
   assert.equal(m.imageUrl(catalog.cards[0], catalog.sets), 'https://assets.tcgdex.net/ja/SV/SV8a/212/low.webp');
   assert.equal(m.imageUrl(catalog.cards[0], catalog.sets, 'high'), 'https://assets.tcgdex.net/ja/SV/SV8a/212/high.webp');

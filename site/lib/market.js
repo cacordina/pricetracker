@@ -1,5 +1,6 @@
 // Marché et recherche : cartes qui montent, baissent, bonnes affaires, écart avec TCGplayer (États-Unis).
 import { COL, priceOf, normalizeText, englishName, round1 } from './model.js';
+import { frenchCharacters } from './characters.js';
 
 const indexed = new WeakMap(); // carte → ses textes préparés pour la recherche
 
@@ -11,7 +12,8 @@ const bare = (number) => number.replace(/^0+(?=\d)/, '');
 
 function indexCard(card, set) {
   const code = searchText(card.s), number = searchText(card.n);
-  const name = searchText(`${card.ja} ${card.fr ?? ''} ${englishName(card)}`);
+  const en = englishName(card);
+  const name = searchText(`${card.ja} ${card.fr ?? ''} ${en} ${frenchCharacters(en)}`);
   return {
     code, number: bare(number), name, words: new Set(wholeWords(name)),
     // dénominateur imprimé sur la carte : total officiel de l'extension, ou son code pour une promo (« 012/SV-P »)
@@ -53,7 +55,7 @@ function matchWord(word, card) {
 }
 
 /**
- * Recherche par nom japonais, français ou anglais, extension, numéro (« 77 » ou « 077/071 », comme sur la carte) ; tous
+ * Recherche par nom japonais, français ou anglais (personnages compris), extension, numéro (« 77 » ou « 077/071 », comme sur la carte) ; tous
  * les mots doivent être présents. Les cartes qui portent les mots entiers passent d'abord : « mew » donne Mew avant Mewtwo.
  * `rarities` : raretés classées acceptées (null = toutes) ; `keep(card)` : filtre de plus (possédées…).
  */
