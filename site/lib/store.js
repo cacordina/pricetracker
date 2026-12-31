@@ -93,7 +93,11 @@ async function requireSession() {
 
 export async function signIn(email, password) {
   const { error } = await sb().auth.signInWithPassword({ email, password }).catch((e) => ({ error: e }));
-  if (error) throw new StoreError(error.status === 400 ? 'auth' : 'network', error.status === 400 ? 'E-mail ou mot de passe incorrect.' : 'Service indisponible, réessayez.');
+  if (!error) return;
+  if (error.code === 'email_not_confirmed' || /not confirmed/i.test(error.message ?? '')) throw new StoreError('auth', 'E-mail pas encore confirmé : ouvrez le lien reçu par e-mail, puis reconnectez-vous.');
+  if (error.status === 400) throw new StoreError('auth', 'E-mail ou mot de passe incorrect.');
+  if (error.status === 429) throw new StoreError('auth', 'Trop d’essais : attendez quelques minutes, puis réessayez.');
+  throw new StoreError('network', 'Service indisponible, réessayez.');
 }
 
 /** Renvoie true si le compte est utilisable tout de suite, false s'il faut confirmer l'e-mail. */

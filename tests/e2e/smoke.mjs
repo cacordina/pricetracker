@@ -306,6 +306,17 @@ await check('live : capture d’écran affichée avec son cadre, réduit par le 
   expect(await page.locator('.live-card').count() === 0, 'carte reconnue sur une image sans carte');
 });
 await check('connexion', async () => { await go('#/connexion'); });
+await check('connexion refusée : l’e-mail saisi reste, le mot de passe est à refaire', async () => {
+  await page.evaluate(() => localStorage.setItem('signedOut', '1'));
+  await go('#/accueil'); await go('#/connexion');
+  await page.fill('[name=email]', 'ab@example.com'); await page.fill('[name=password]', 'mauvais-mot');
+  await page.click('#form [type=submit]'); await page.locator('#form ~ .error').waitFor();
+  expect(await page.inputValue('[name=email]') === 'ab@example.com' && await page.inputValue('[name=password]') === '', 'e-mail perdu, ou mot de passe gardé');
+  expect(await page.evaluate(() => document.activeElement?.name) === 'password', 'le mot de passe n’est pas prêt à être retapé');
+  await page.click('#swap');
+  expect(await page.inputValue('[name=email]') === 'ab@example.com', 'e-mail perdu en changeant de formulaire');
+  await page.evaluate(() => localStorage.removeItem('signedOut'));
+});
 
 await check('ajouter des cartes : dernière extension, ajout en un geste, « Annuler »', async () => {
   await go('#/accueil'); await page.click('.quick a[href="#/ajout"]'); await page.waitForTimeout(1500);

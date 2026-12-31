@@ -50,10 +50,11 @@ async function account(root, store) {
 
   let mode = 'in';
   function draw(message = '', ok = false) {
+    const email = root.querySelector('[name=email]')?.value ?? ''; // déjà saisi : gardé après une erreur ou un changement de formulaire
     root.innerHTML = `
       <h1>${mode === 'in' ? 'Connexion' : 'Créer mon compte'}</h1>
       <form id="form">
-        <label class="field"><span>E-mail</span><input type="email" name="email" required autocomplete="email"></label>
+        <label class="field"><span>E-mail</span><input type="email" name="email" required autocomplete="email" value="${esc(email)}"></label>
         <label class="field"><span>Mot de passe</span><input type="password" name="password" required minlength="8" autocomplete="${mode === 'in' ? 'current-password' : 'new-password'}"></label>
         <button class="btn" type="submit">${mode === 'in' ? 'Se connecter' : 'Créer le compte'}</button>
       </form>
@@ -77,6 +78,7 @@ async function account(root, store) {
         }
       } catch (err) {
         draw(err.message);
+        root.querySelector('[name=password]')?.focus();
       }
     };
   }
