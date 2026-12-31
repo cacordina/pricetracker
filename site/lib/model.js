@@ -35,8 +35,11 @@ export const historyFile = (setId) =>
 /** Texte pour la recherche : sans accents, en minuscules. */
 export const normalizeText = (text) => String(text ?? '').normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 
-/** Nom anglais Cardmarket sans la liste d'attaques entre crochets (« Sylveon ex [Magical Charm] » → « Sylveon ex »). */
-export const englishName = (card) => (card.en ? card.en.replace(/\s*\[.*\]\s*$/, '').trim() : '');
+/**
+ * Nom anglais Cardmarket sans la liste d'attaques entre crochets (« Sylveon ex [Magical Charm] » → « Sylveon ex »).
+ * Cardmarket colle le M des Méga-Pokémon EX de l'époque XY : « MCharizard EX » → « Mega Charizard EX ».
+ */
+export const englishName = (card) => (card.en ? card.en.replace(/\s*\[.*\]\s*$/, '').trim().replace(/^M(?=[A-Z].* EX$)/, 'Mega ') : '');
 
 /** Nom affiché : nom français, sinon nom Cardmarket sans la liste d'attaques, sinon nom japonais. */
 export function displayName(card) {

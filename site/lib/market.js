@@ -1,5 +1,6 @@
 // Marché et recherche : cartes qui montent, baissent, bonnes affaires, écart avec TCGplayer (États-Unis).
 import { COL, priceOf, normalizeText, englishName, round1 } from './model.js';
+import { frenchCharacters } from './characters.js';
 
 const indexed = new WeakMap(); // carte → ses textes préparés pour la recherche
 
@@ -11,13 +12,34 @@ const bare = (number) => number.replace(/^0+(?=\d)/, '');
 
 function indexCard(card, set) {
   const code = searchText(card.s), number = searchText(card.n);
-  const name = searchText(`${card.ja} ${card.fr ?? ''} ${englishName(card)}`);
+  const en = englishName(card);
+  const name = searchText(`${card.ja} ${card.fr ?? ''} ${en} ${frenchCharacters(en)}`);
   return {
     code, number: bare(number), name, words: new Set(wholeWords(name)),
     // dénominateur imprimé sur la carte : total officiel de l'extension, ou son code pour une promo (« 012/SV-P »)
     totals: set?.official ? [String(set.official), String(set.official).padStart(3, '0'), code] : [code],
     all: `${name} ${searchText(`${card.en ?? ''} ${set?.name ?? ''} ${set?.en ?? ''}`)} ${code} ${number} ${code}${number}`,
   };
+}
+
+function indexOf(card, catalog) {
+  let index = indexed.get(card);
+  if (!index) indexed.set(card, index = indexCard(card, catalog.sets[card.s]));
+  return index;
+}
+
+/**
+ * Prépare les textes de recherche par petits morceaux, pendant que l'appareil ne fait rien d'autre : préparés d'un coup à la
+ * première lettre tapée, ils la bloquent près d'une demi-seconde sur un téléphone. `idle(suite)` lance un morceau plus tard.
+ */
+export function prepareSearch(catalog, idle = globalThis.requestIdleCallback ?? ((next) => setTimeout(next, 50)), size = 300) {
+  let at = 0;
+  const next = () => {
+    for (const card of catalog.cards.slice(at, at + size)) indexOf(card, catalog);
+    at += size;
+    if (at < catalog.cards.length) idle(next);
+  };
+  idle(next);
 }
 
 /** Qualité d'un mot cherché pour une carte : 2 = mot entier, numéro ou extension ; 1 = partie du nom ; 0 = ailleurs ; -1 = absent. */
@@ -33,7 +55,7 @@ function matchWord(word, card) {
 }
 
 /**
- * Recherche par nom japonais, français ou anglais, extension, numéro (« 77 » ou « 077/071 », comme sur la carte) ; tous
+ * Recherche par nom japonais, français ou anglais (personnages compris), extension, numéro (« 77 » ou « 077/071 », comme sur la carte) ; tous
  * les mots doivent être présents. Les cartes qui portent les mots entiers passent d'abord : « mew » donne Mew avant Mewtwo.
  * `rarities` : raretés classées acceptées (null = toutes) ; `keep(card)` : filtre de plus (possédées…).
  */
@@ -46,8 +68,7 @@ export function searchCards(catalog, query, limit = 60, { rarities = null, keep 
   const out = [];
   for (const card of catalog.cards) {
     if (rarities && !rarities.includes(card.r)) continue;
-    let index = indexed.get(card);
-    if (!index) indexed.set(card, index = indexCard(card, catalog.sets[card.s]));
+    const index = indexOf(card, catalog);
     let score = 0;
     for (const word of words) {
       const quality = matchWord(word, index);

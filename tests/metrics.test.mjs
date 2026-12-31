@@ -43,6 +43,19 @@ test('formatPct', () => {
   assert.equal(m.formatPct(0), '0,0 %');
   assert.equal(m.formatPct(null), '—');
 });
+test('prepareSearch : par morceaux, sans changer les résultats, même en cherchant avant la fin', () => {
+  const copy = { ...catalog, cards: catalog.cards.map((c) => ({ ...c })) };
+  const waiting = [], ids = (c, q) => m.searchCards(c, q).map((x) => x.id);
+  m.prepareSearch(copy, (next) => waiting.push(next), 1);
+  waiting.shift()();
+  assert.equal(waiting.length, copy.cards.length > 1 ? 1 : 0);
+  assert.deepEqual(ids(copy, 'sv8a 212'), ids(catalog, 'sv8a 212'));
+  let steps = 1;
+  while (waiting.length) { waiting.shift()(); steps += 1; }
+  assert.equal(steps, copy.cards.length);
+  assert.deepEqual(ids(copy, 'ニンフィア'), ids(catalog, 'ニンフィア'));
+});
+
 test('searchCards : japonais, anglais, extension + numéro', () => {
   assert.equal(m.searchCards(catalog, 'ニンフィア')[0].id, 803325);
   assert.equal(m.searchCards(catalog, 'sv8a 212')[0].id, 803325);
@@ -80,6 +93,21 @@ test('searchCards : le nom entier passe avant un nom qui le contient, puis les a
   assert.deepEqual(ids('ミュウ'), [3, 2]);
   assert.deepEqual(ids('ミュウex'), [3]);
   assert.deepEqual(ids('mew', 1), [3]); // la limite s'applique après le tri
+});
+test('searchCards : personnages par leur nom français, sans confondre avec un mot plus long', () => {
+  const cat = { sets: {}, cards: [
+    { id: 1, s: 'A', n: '1', ja: 'マリィ', en: 'Marnie' }, { id: 2, s: 'A', n: '2', ja: 'マリィのチョロネコ', fr: 'Chacripan de Marnie', en: "Marnie's Purrloin [Pointy Nails]" },
+    { id: 3, s: 'A', n: '3', ja: 'マオ&スイレン', en: 'Mallow & Lana' }, { id: 4, s: 'A', n: '4', ja: 'マチスの作戦', en: "Lt. Surge's Strategy" },
+    { id: 5, s: 'A', n: '5', ja: 'ハネッコ', en: 'Hoppip [Hop]' }, { id: 6, s: 'A', n: '6', ja: 'ホップ', en: 'Hop' },
+  ] };
+  const ids = (q) => m.searchCards(cat, q).map((c) => c.id);
+  assert.deepEqual(ids('rosemary'), [1, 2]);
+  assert.deepEqual(ids('chacripan rosemary'), [2]);
+  assert.deepEqual(ids('nephie'), [3]); // sans accent
+  assert.deepEqual(ids('barbara'), [3]);
+  assert.deepEqual(ids('major bob'), [4]);
+  assert.deepEqual(ids('nabil'), [6]);
+  assert.deepEqual(ids('marnie'), [1, 2]); // le nom anglais marche toujours
 });
 test('imageUrl et cardmarketUrl', () => {
   assert.equal(m.imageUrl(catalog.cards[0], catalog.sets), 'https://assets.tcgdex.net/ja/SV/SV8a/212/low.webp');
@@ -448,4 +476,16 @@ test('marché : bonnes affaires « au plus bas depuis 30 / 90 jours », par éca
   assert.deepEqual(ids(m.marketList(catalog, snap, { tab: 'deals', deal: 'low30' })), [5, 803325, 803303]); // 90 j compte aussi pour 30 j
   assert.deepEqual(ids(m.marketList(catalog, snap, { tab: 'deals', deal: 'low90' })), [803325]);
   assert.equal(m.marketList(catalog, snap, { tab: 'deals', deal: 'low30' })[0].change, -25.1);
+});
+
+test('Méga EX au M collé : nom lisible, liens eBay et Vinted sans « Mega » ; les Méga récentes ne changent pas', () => {
+  const sets = { XY2: { official: 80 } }, old = { s: 'XY2', n: '013', en: 'MCharizard EX [Crimson Dive]' };
+  const words = (url, key) => new URL(url).searchParams.get(key);
+  assert.equal(m.displayName(old), 'Mega Charizard EX');
+  assert.equal(words(m.ebaySoldUrl(old, sets), '_nkw'), 'pokemon Charizard EX 013/080 japanese');
+  assert.equal(words(m.vintedUrl({ ...old, fr: 'Méga-Dracaufeu EX' }, sets), 'search_text'), 'pokemon Dracaufeu EX 013/080');
+  const recent = { s: 'XY2', n: '013', en: 'Mega Lucario ex [x]', fr: 'Méga-Lucario ex' };
+  assert.equal(words(m.ebaySoldUrl(recent, sets), '_nkw'), 'pokemon Mega Lucario ex 013/080 japanese');
+  assert.equal(words(m.vintedUrl(recent, sets), 'search_text'), 'pokemon Méga-Lucario ex 013/080');
+  assert.equal(m.displayName({ en: 'Mewtwo EX [X Ball]' }), 'Mewtwo EX');
 });

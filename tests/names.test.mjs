@@ -48,3 +48,15 @@ test('la table des espèces est bien dans le dépôt et complète', async () => 
   assert.equal(species['Nidoran ♀'], 'Nidoran♀');
   assert.equal(frenchName('Sylveon ex [Magical Charm | Angelite]', species), 'Nymphali ex');
 });
+
+test('Méga EX au M collé et Nidoran : traduits comme les autres', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const species = JSON.parse(await readFile(new URL('../scripts/data/species-fr.json', import.meta.url), 'utf8'));
+  const name = (en) => frenchName(en, species);
+  assert.equal(name('MCharizard EX [Crimson Dive]'), 'Méga-Dracaufeu EX');
+  assert.equal(name('MRayquaza EX [Emerald Break]'), 'Méga-Rayquaza EX');
+  assert.equal(name('Mewtwo EX [X Ball]'), 'Mewtwo EX'); // le M de son nom reste
+  assert.equal(name('Nidoran &female; [Call for Family | Scratch]'), 'Nidoran♀');
+  assert.equal(name('Nidoran [M] [Peck]'), 'Nidoran♂');
+  assert.equal(name("Team Rocket's Nidoran [F] [Surprise Attack]"), 'Nidoran♀ de la Team Rocket');
+});

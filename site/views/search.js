@@ -1,7 +1,7 @@
 // Recherche d'une carte par nom (japonais ou anglais), extension ou numéro, filtrée par rareté, prix et possession,
 // triée par pertinence, prix ou variation.
 import { COL, displayName, priceOf } from '../lib/model.js';
-import { searchCards, refineSearch } from '../lib/market.js';
+import { searchCards, refineSearch, prepareSearch } from '../lib/market.js';
 import { cardImg, cardRow, chips, onChip, esc, loadPrefs, savePrefs, mineSoon, OWN_CHIPS, ownFilter, MAX_CHIPS, maxCents } from '../lib/ui.js';
 import { filterPanel, trackPanel } from '../lib/cardgrid.js';
 import { actionButtons, wireActions } from '../lib/actions.js';
@@ -92,6 +92,7 @@ export async function render(root, { catalog, snapshot, store }) {
     draw();
   });
   draw();
+  prepareSearch(catalog);
 }
 
 export function mounted(root) {

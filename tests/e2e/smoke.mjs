@@ -374,9 +374,26 @@ await check('boutons des vignettes : les images déjà affichées restent en pla
   if (await page.locator('details.setgroup[open]').count() === 0) await page.locator('details.setgroup summary').first().click();
   await page.waitForTimeout(1000); await watch();
   const other = page.locator('details.setgroup[open] .tile.pick:not(.owned) .acts').first(), otherId = await other.getAttribute('data-of');
+  // Les comptes, en tête et de l'extension, suivent chaque geste, et sont ceux d'un écran redessiné.
+  const counts = async () => { const group = page.locator('details.setgroup', { has: page.locator(`.acts[data-of="${otherId}"]`) }); return [await page.innerText('#progress'), await group.locator('summary').innerText()].join(' | '); };
+  const number = (text) => text.match(/· (\d+) possédées.*?(\d+)\/\d+/s).slice(1).map(Number), start = await counts();
   await other.locator('.act.own').click(); await still('ajout dans l’album');
   expect(await page.locator(`.tile.owned .acts[data-of="${otherId}"]`).count() === 1, 'carte non ajoutée dans l’album');
+  const added = await counts();
+  expect(number(added).every((n, i) => n === number(start)[i] + 1), `comptes de l’album : ${start} puis ${added}`);
+  await go('#/envies'); await go('#/album');
+  expect(await counts() === added, `comptes après redessin : ${await counts()} au lieu de ${added}`);
+  await page.locator(`.acts[data-of="${otherId}"] .act.own`).click(); await page.click('dialog.sheet [data-act=minus]'); await page.waitForTimeout(200);
+  await page.click('dialog.sheet button.btn[data-close]'); await page.waitForTimeout(500);
+  expect(await counts() === start, 'comptes après retrait');
+  // « Annuler » les remet aussi, et le filtre « Manquantes » retire la carte ajoutée.
+  await page.locator(`.acts[data-of="${otherId}"] .act.own`).click(); await page.click('.toast button'); await page.waitForTimeout(200);
+  expect(await counts() === start, 'comptes après « Annuler »');
+  await page.click('details.filters summary'); await page.click('[data-group=show] [data-value=missing]'); await page.waitForTimeout(300);
+  await page.locator(`.acts[data-of="${otherId}"] .act.own`).click(); await page.waitForTimeout(300);
+  expect(await page.locator(`.acts[data-of="${otherId}"]`).count() === 0, 'la carte ajoutée reste dans les manquantes de l’album');
   await page.click('.toast button'); await page.waitForTimeout(200);
+  await page.click('[data-group=show] [data-value=all]'); await page.waitForTimeout(200);
   await page.evaluate(() => window.__watch.disconnect());
 });
 
