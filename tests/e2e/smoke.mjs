@@ -306,6 +306,17 @@ await check('live : capture d’écran affichée avec son cadre, réduit par le 
   expect(await page.locator('.live-card').count() === 0, 'carte reconnue sur une image sans carte');
 });
 await check('connexion', async () => { await go('#/connexion'); });
+await check('connexion refusée : l’e-mail saisi reste, le mot de passe est à refaire', async () => {
+  await page.evaluate(() => localStorage.setItem('signedOut', '1'));
+  await go('#/accueil'); await go('#/connexion');
+  await page.fill('[name=email]', 'ab@example.com'); await page.fill('[name=password]', 'mauvais-mot');
+  await page.click('#form [type=submit]'); await page.locator('#form ~ .error').waitFor();
+  expect(await page.inputValue('[name=email]') === 'ab@example.com' && await page.inputValue('[name=password]') === '', 'e-mail perdu, ou mot de passe gardé');
+  expect(await page.evaluate(() => document.activeElement?.name) === 'password', 'le mot de passe n’est pas prêt à être retapé');
+  await page.click('#swap');
+  expect(await page.inputValue('[name=email]') === 'ab@example.com', 'e-mail perdu en changeant de formulaire');
+  await page.evaluate(() => localStorage.removeItem('signedOut'));
+});
 
 await check('ajouter des cartes : dernière extension, ajout en un geste, « Annuler »', async () => {
   await go('#/accueil'); await page.click('.quick a[href="#/ajout"]'); await page.waitForTimeout(1500);
@@ -439,6 +450,19 @@ await check('fiche : prix et date d’achat repliés, résumés une fois enregis
   expect(await page.inputValue('#paid') === '3' && await page.locator('#paid').isVisible(), 'saisie perdue ou repliée par +');
   await page.click('[data-act=purchase]'); await page.waitForTimeout(200);
   expect(!await page.locator('#paid').isVisible() && /Payé 3,00/.test(await summary.innerText()), `résumé : ${await summary.innerText()}`);
+});
+await check('fiche : un montant ou une date illisible est refusé, sans effacer ce qui est enregistré', async () => {
+  const bought = page.locator('#bought'), saved = () => page.evaluate(() => JSON.stringify([...window.__store.holdings.values()][1]));
+  await page.click('#buying summary');
+  const before = await saved();
+  await page.locator('#paid').press('End'); await page.keyboard.type('e'); // « 3.00e » : le champ se dit vide
+  await page.click('[data-act=purchase]'); await page.waitForTimeout(200);
+  expect(await saved() === before && /montant positif/.test(await page.locator('#mine .error').innerText()), `prix illisible enregistré : ${await saved()}`);
+  expect(await page.inputValue('#paid') === '3.00' && await page.locator('#paid').isVisible(), 'prix enregistré pas remis');
+  await bought.focus(); await page.keyboard.type('12'); // l'année manque
+  await page.click('[data-act=purchase]'); await page.waitForTimeout(200);
+  expect(await saved() === before && /incomplète/.test(await page.locator('#mine .error').innerText()), `date incomplète enregistrée : ${await saved()}`);
+  await page.click('#buying summary');
 });
 
 await check('retour arrière au même endroit de la liste, puis bouton retour', async () => {

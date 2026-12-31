@@ -79,6 +79,24 @@ test('ma collection : l’achat enregistré est celui saisi au moment de l’app
   assert.deepEqual(store.calls, [2, { paidCents: 300, boughtOn: null }]);
 });
 
+test('ma collection : une saisie illisible par le champ (il se dit vide) n’efface ni l’achat, ni la cible', async () => {
+  const box = fakeBox(), store = fakeStore({ holding: { qty: 1, paid_cents: 1250, bought_on: '2026-12-01' } });
+  await renderMine(box, 1, store, 100);
+  const unreadable = (selector) => Object.assign(box.querySelector(selector), { value: '', validity: { badInput: true } });
+  unreadable('#paid');
+  await box.press('purchase');
+  assert.match(box.innerHTML, /montant positif/);
+  assert.equal(box.querySelector('#paid').value, '12.50'); // la valeur enregistrée revient
+  unreadable('#bought');
+  await box.press('purchase');
+  assert.match(box.innerHTML, /incomplète/);
+  assert.equal(box.querySelector('#bought').value, '2026-12-01');
+  unreadable('#target');
+  await box.press('wish');
+  assert.match(box.innerHTML, /Le prix cible doit/);
+  assert.deepEqual(store.calls, []);
+});
+
 test('ma collection : une carte retirée puis remise retrouve son achat à l’écran', async () => {
   const box = fakeBox(), store = fakeStore({ holding: { qty: 1, paid_cents: 1250, bought_on: '2026-12-01' } });
   store.setHolding = async (id, qty) => (qty ? { paid_cents: 1250, bought_on: '2026-12-01' } : null);

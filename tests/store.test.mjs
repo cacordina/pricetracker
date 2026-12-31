@@ -7,10 +7,12 @@ const row = { id_product: 1, qty: 1, paid_cents: 1250, bought_on: '2026-12-01' }
 const table = new Map();
 let down = false;
 let silent = false; // le réseau ne répond jamais
+let refusal; // réponse du service à une connexion : [corps, code HTTP]
 const reply = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
 globalThis.fetch = async (input, init = {}) => {
   const url = new URL(input.url ?? input);
   if (url.pathname.endsWith('/rest/v1/wishes') && !silent) return new Response('[]', { status: 200, headers: { 'content-type': 'application/json', 'content-range': '*/0' } });
+  if (url.pathname.endsWith('/auth/v1/token')) return reply(...refusal);
   if (!url.pathname.endsWith('/rest/v1/holdings')) return reply({});
   if (down) throw new TypeError('hors ligne');
   if (silent) return new Promise(() => {});
@@ -121,5 +123,18 @@ test('collection : sans réponse du réseau, la copie de l’appareil s’affich
     silent = false;
     session = connected;
     saved.delete(key);
+  }
+});
+
+test('connexion refusée : la vraie cause est dite', async () => {
+  const { signIn } = await import('../site/lib/store.js');
+  for (const [answer, message] of [
+    [[{ code: 400, error_code: 'invalid_credentials', msg: 'Invalid login credentials' }, 400], /mot de passe incorrect/],
+    [[{ code: 400, error_code: 'email_not_confirmed', msg: 'Email not confirmed' }, 400], /pas encore confirmé/],
+    [[{ code: 429, error_code: 'over_request_rate_limit', msg: 'Request rate limit reached' }, 429], /Trop d’essais/],
+    [[{ msg: 'panne' }, 500], /Service indisponible/],
+  ]) {
+    refusal = answer;
+    await assert.rejects(signIn('a@example.com', 'motdepasse'), message);
   }
 });

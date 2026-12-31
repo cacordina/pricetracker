@@ -5,9 +5,10 @@ import { unpackCatalog } from './catalog-format.js'; // servie à la place de li
 export class StoreError extends Error {}
 export const isConfigured = () => true;
 export const configProblem = () => '';
-export const getSession = async () => ({ user: { id: 'test' } });
+// `localStorage.signedOut` : personne n'est connecté, et toute connexion est refusée.
+export const getSession = async () => (localStorage.getItem('signedOut') ? null : { user: { id: 'test' } });
 export const onAuthChange = () => {};
-export const signIn = async () => {};
+export const signIn = async () => { if (localStorage.getItem('signedOut')) throw new StoreError('E-mail ou mot de passe incorrect.'); };
 export const signUp = async () => true;
 export const signOut = async () => {};
 
