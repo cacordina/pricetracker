@@ -3,11 +3,12 @@ import { loadHistories } from '../lib/data.js';
 import { COL, priceOf } from '../lib/model.js';
 import { formatEuro, formatPct } from '../lib/format.js';
 import { completion, collectionValue, collectionSeries, collectionChange, collectionGain, paidSeries } from '../lib/collection.js';
-import { cardImg, chips, onChip, esc, RANGES, loadPrefs, savePrefs, storeProblem } from '../lib/ui.js';
+import { cardImg, chips, onChip, esc, RANGES, loadPrefs, savePrefs, storeProblem, collectionSoon } from '../lib/ui.js';
 import { renderPriceChart } from '../lib/chart.js';
 import { staleBanner, wireStale } from '../lib/migrate.js';
 import { filterPanel, trackPanel, tileArt } from '../lib/cardgrid.js';
 import { actionButtons, wireActions } from '../lib/actions.js';
+import { patchHtml } from '../lib/patch.js';
 
 const SORTS = [{ value: 'value', label: 'Par valeur', quiet: true }, { value: 'change', label: 'Par variation' }, { value: 'gain', label: 'Par plus-value' }];
 const RARITY = [{ value: 'all', label: 'Toutes', quiet: true }, { value: 'AR', label: 'AR' }, { value: 'SAR', label: 'SAR' }];
@@ -19,38 +20,40 @@ const gainOf = (item) => {
 };
 
 export async function render(root, { catalog, snapshot, store, refresh }) {
-  let holdings, wishes;
-  try {
-    [holdings, wishes] = await Promise.all([store.listHoldings(), store.listWishes().catch(() => [])]);
-  } catch (err) {
-    root.innerHTML = `<h1>Ma collection</h1>${storeProblem(err)}`;
-    return;
-  }
-  if (!holdings.length) {
-    root.innerHTML = `<h1>Ma collection</h1>
-      <p class="state">Votre collection est vide.</p>
-      <a class="btn" href="#/ajout">Ajouter des cartes par extension</a>
-      <p class="muted" style="text-align:center;margin-top:10px">Ou touchez « + » sur une carte, dans n’importe quelle liste.</p>`;
-    return;
-  }
-
-  const mine = { owned: new Map(holdings.map((h) => [h.id_product, h.qty])), wished: new Set(wishes.map((w) => w.id_product)), targets: new Map(wishes.map((w) => [w.id_product, w.target_cents ?? null])) };
+  let holdings, mine, items, ownedSets; // de `state`, relus quand la vraie collection remplace la dernière copie
+  let histories = null;
+  const state = await collectionSoon(store, () => { read(); draw(); }, { needed: true });
   wireActions(root, { mine: () => mine, store, cardOf: (id) => catalog.byId.get(id) });
   const panel = { open: false };
   trackPanel(root, panel);
   const prefs = loadPrefs('collection', { range: '30', filter: 'all', set: '', sort: 'value', done: ['AR'], doneAll: false });
-  // Chaque possession avec sa carte (ou null si elle a disparu du catalogue).
-  const items = holdings.map((h) => ({ ...h, card: catalog.byId.get(h.id_product) ?? null, row: snapshot.cards[h.id_product] }));
-  const ownedSets = [...new Set(items.filter((i) => i.card).map((i) => i.card.s))];
-  // Un fichier par extension possédée : les cartes et la valeur du jour s'affichent sans les attendre.
-  let histories = null;
-  loadHistories(ownedSets).then((loaded) => { histories = loaded; drawPrices(); });
-  if (prefs.set && !ownedSets.includes(prefs.set)) prefs.set = '';
+
+  function read() {
+    ({ holdings, mine } = state);
+    // Chaque possession avec sa carte (ou null si elle a disparu du catalogue).
+    items = (holdings ?? []).map((h) => ({ ...h, card: catalog.byId.get(h.id_product) ?? null, row: snapshot.cards[h.id_product] }));
+    ownedSets = [...new Set(items.filter((i) => i.card).map((i) => i.card.s))];
+    if (prefs.set && !state.waiting && !ownedSets.includes(prefs.set)) prefs.set = '';
+    // Un fichier par extension possédée : les cartes et la valeur du jour s'affichent sans les attendre.
+    const wanted = ownedSets;
+    loadHistories(wanted).then((loaded) => { if (wanted === ownedSets) { histories = loaded; drawPrices(); } });
+  }
 
   const visible = () => items.filter((i) =>
     (prefs.filter === 'all' || i.card?.r === prefs.filter) && (!prefs.set || i.card?.s === prefs.set));
 
   function draw() {
+    if (!holdings) {
+      patchHtml(root, `<h1>Ma collection</h1>${storeProblem(state.error)}`);
+      return;
+    }
+    if (!holdings.length) {
+      patchHtml(root, `<h1>Ma collection</h1>
+        <p class="state">Votre collection est vide.</p>
+        <a class="btn" href="#/ajout">Ajouter des cartes par extension</a>
+        <p class="muted" style="text-align:center;margin-top:10px">Ou touchez « + » sur une carte, dans n’importe quelle liste.</p>`);
+      return;
+    }
     const shown = visible();
     const value = collectionValue(shown, snapshot);
     const SORT_KEY = {
@@ -63,13 +66,13 @@ export async function render(root, { catalog, snapshot, store, refresh }) {
     const done = completion(holdings, catalog, prefs.done);
     const doneSets = done.sets.filter((e) => prefs.doneAll || e.owned > 0);
 
-    root.innerHTML = `
+    patchHtml(root, `
       <div class="toolbar"><h1>Ma collection</h1><a class="link" href="#/ajout">+ Ajouter des cartes</a></div>
-      ${staleBanner(holdings, catalog.aliases, 'votre collection')}
+      ${state.waiting ? '' : staleBanner(holdings, catalog.aliases, 'votre collection')}
       <div class="big">${formatEuro(value.totalCents)}</div>
       <div class="muted">${value.count} carte${value.count > 1 ? 's' : ''}${value.unpriced ? ` · ${value.unpriced} sans prix, non comptée${value.unpriced > 1 ? 's' : ''}` : ''}</div>
       <div id="stats"></div>
-      <div class="chart" id="chart"></div>
+      <div class="chart" id="chart" data-keep="chart"></div>
       <div class="muted readout" style="min-height:1.4em"></div>
       ${shown.some((i) => i.card && i.paid_cents !== null && i.paid_cents !== undefined) ? '<div class="legend"><span><i></i>valeur</span><span><i class="dash"></i>payé</span></div>' : ''}
       ${chips('range', RANGES, prefs.range)}
@@ -77,11 +80,11 @@ export async function render(root, { catalog, snapshot, store, refresh }) {
         { key: 'filter', label: 'Rareté', options: RARITY, value: prefs.filter },
         { label: 'Extension', summary: prefs.set, html: `<select class="setpick" id="set" aria-label="Filtrer par extension" style="margin-top:4px">
           <option value="">Toutes les extensions</option>
-          ${ownedSets.sort().map((s) => `<option value="${esc(s)}"${prefs.set === s ? ' selected' : ''}>${esc(s)} — ${esc(catalog.sets[s]?.en ?? catalog.sets[s]?.name ?? '')}</option>`).join('')}
+          ${[...ownedSets].sort().map((s) => `<option value="${esc(s)}"${prefs.set === s ? ' selected' : ''}>${esc(s)} — ${esc(catalog.sets[s]?.en ?? catalog.sets[s]?.name ?? '')}</option>`).join('')}
         </select>` },
         { key: 'sort', label: 'Trier', options: SORTS, value: prefs.sort },
       ], { open: panel.open })}
-      ${sorted.length ? `<div class="grid" style="margin-top:12px">${sorted.map(tile).join('')}</div>` : '<p class="state">Aucune carte avec ces filtres.</p>'}
+      ${sorted.length ? `<div class="grid" data-key="grid" style="margin-top:12px">${sorted.map(tile).join('')}</div>` : '<p class="state">Aucune carte avec ces filtres.</p>'}
       <h2 id="done">Complétion</h2>
       <div class="chips" data-group="done">
         ${['AR', 'SAR'].map((r) => `<button type="button" class="chip${prefs.done.includes(r) ? ' on' : ''}" data-value="${r}">${r}</button>`).join('')}
@@ -93,16 +96,12 @@ export async function render(root, { catalog, snapshot, store, refresh }) {
         <div class="meter" role="img" aria-label="${e.pct} % complété"><i style="width:${e.pct}%"></i></div></a>`).join('')}
       <p style="text-align:center"><button type="button" class="link" id="done-all">${prefs.doneAll ? 'Seulement les extensions commencées' : `Voir les ${done.sets.length} extensions`}</button></p>
       <p class="muted">Cartes distinctes possédées parmi celles classées ${esc(prefs.done.join(' ou '))} ; les doublons ne comptent qu’une fois. Touchez une extension pour voir toutes ses cartes, possédées ou non.</p>
-      <p style="text-align:center;margin-top:22px"><button type="button" class="link" id="signout">Se déconnecter</button></p>`;
+      <p style="text-align:center;margin-top:22px"><button type="button" class="link" id="signout">Se déconnecter</button></p>`);
 
     drawPrices();
     root.querySelector('#set').onchange = (e) => { prefs.set = e.target.value; savePrefs('collection', prefs); draw(); };
     root.querySelector('#signout').onclick = () => store.signOut();
     root.querySelector('#done-all').onclick = () => { prefs.doneAll = !prefs.doneAll; savePrefs('collection', prefs); draw(); root.querySelector('#done').scrollIntoView(); };
-    // l'album s'ouvre sur les mêmes raretés que la complétion affichée ici
-    for (const link of root.querySelectorAll('a.meter-row, #to-album')) {
-      link.addEventListener('click', () => savePrefs('album', { ...loadPrefs('album', { show: 'all' }), rarities: prefs.done }));
-    }
     wireStale(root, holdings, catalog.aliases, 'holdings', store, refresh);
   }
 
@@ -146,7 +145,7 @@ export async function render(root, { catalog, snapshot, store, refresh }) {
     const image = item.card
       ? `<span class="pic">${tileArt(item.card, catalog.sets)}${actionButtons(item.card, mine)}</span>`
       : `<div class="noimg">Carte inconnue<br>(n° ${item.id_product})</div>`;
-    return `<a class="tile" href="#/carte/${item.id_product}">
+    return `<a class="tile" data-key="${item.id_product}" href="#/carte/${item.id_product}">
       ${image}${!item.card && item.qty > 1 ? `<span class="qty">×${item.qty}</span>` : ''}
       ${trend === null ? '<span class="muted">pas de prix</span>' : formatEuro(trend)}${arrow}
       ${prefs.sort === 'gain' && gainOf(item) !== null ? `<span class="${gainOf(item) >= 0 ? 'up' : 'down'}" style="display:block;font-size:12px">${gainOf(item) >= 0 ? '+' : ''}${formatEuro(gainOf(item))}</span>` : ''}</a>`;
@@ -166,7 +165,12 @@ export async function render(root, { catalog, snapshot, store, refresh }) {
     savePrefs('collection', prefs);
     draw();
   });
+  // L'album s'ouvre sur les mêmes raretés que la complétion affichée ici.
+  root.addEventListener('click', (event) => {
+    if (event.target.closest('a.meter-row')) savePrefs('album', { ...loadPrefs('album', { show: 'all' }), rarities: prefs.done });
+  });
   root._draw = draw;
+  read();
   draw();
 }
 

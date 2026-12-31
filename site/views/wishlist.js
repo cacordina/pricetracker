@@ -2,50 +2,55 @@
 import { COL, priceOf } from '../lib/model.js';
 import { formatEuro } from '../lib/format.js';
 import { wishStatus, sortWishes } from '../lib/collection.js';
-import { cardRow, cardImg, esc, storeProblem, loadMine } from '../lib/ui.js';
+import { cardRow, esc, storeProblem, collectionSoon } from '../lib/ui.js';
+import { patchHtml } from '../lib/patch.js';
 import { actionButtons, wireActions } from '../lib/actions.js';
 import { staleBanner, wireStale } from '../lib/migrate.js';
 import { ALERTS_READY } from '../config.js';
 import { pushSupport, currentSubscription, enablePush, disablePush } from '../lib/push.js';
 
 export async function render(root, { catalog, snapshot, store, refresh }) {
-  let wishes;
-  try {
-    wishes = await store.listWishes();
-  } catch (err) {
-    root.innerHTML = `<h1>Mes envies</h1>${storeProblem(err)}`;
-    return;
-  }
-  if (!wishes.length) {
-    root.innerHTML = `<h1>Mes envies</h1>
-      <p class="state">Aucune envie pour l’instant.<br>Ouvrez une carte depuis le marché ou la recherche, ou touchez l’étoile d’une carte dans une liste.</p>
-      <a class="btn" href="#/marche">Voir le marché</a>`;
-    return;
-  }
-
-  const mine = await loadMine(store); // une envie déjà possédée (autre exemplaire) le dit
-  const items = sortWishes(wishes.map((wish) => {
-    const card = catalog.byId.get(wish.id_product) ?? null;
-    const row = snapshot.cards[wish.id_product];
-    return { wish, card, row, status: wishStatus(wish, row) };
-  }));
-  const under = items.filter((i) => i.status.underTarget).length;
-
-  root.innerHTML = `
-    <h1>Mes envies</h1>
-    ${staleBanner(wishes, catalog.aliases, 'vos envies')}
-    <div class="muted">${under
-      ? `${under} carte${under > 1 ? 's' : ''} sous votre prix cible`
-      : 'Aucune carte sous votre prix cible pour l’instant'}</div>
-    <div id="alerts"></div>
-    ${items.map(line).join('')}`;
-  wireStale(root, wishes, catalog.aliases, 'wishes', store, refresh);
-  renderAlerts(root.querySelector('#alerts'), store);
+  let wishes, mine; // `mine` : une envie déjà possédée (autre exemplaire) le dit ; null tant que seule la copie est connue
+  const state = await collectionSoon(store, () => draw(), { needed: true });
   wireActions(root, { mine: () => mine, store, cardOf: (id) => catalog.byId.get(id) });
+  draw();
+
+  function draw() {
+    ({ wishes, mine } = state);
+    if (!state.holdings) {
+      patchHtml(root, `<h1>Mes envies</h1>${storeProblem(state.error)}`);
+      return;
+    }
+    if (!wishes.length) {
+      patchHtml(root, `<h1>Mes envies</h1>
+        <p class="state">Aucune envie pour l’instant.<br>Ouvrez une carte depuis le marché ou la recherche, ou touchez l’étoile d’une carte dans une liste.</p>
+        <a class="btn" href="#/marche">Voir le marché</a>`);
+      return;
+    }
+
+    const items = sortWishes(wishes.map((wish) => {
+      const card = catalog.byId.get(wish.id_product) ?? null;
+      const row = snapshot.cards[wish.id_product];
+      return { wish, card, row, status: wishStatus(wish, row) };
+    }));
+    const under = items.filter((i) => i.status.underTarget).length;
+
+    patchHtml(root, `
+      <h1>Mes envies</h1>
+      ${state.waiting ? '' : staleBanner(wishes, catalog.aliases, 'vos envies')}
+      <div class="muted">${under
+        ? `${under} carte${under > 1 ? 's' : ''} sous votre prix cible`
+        : 'Aucune carte sous votre prix cible pour l’instant'}</div>
+      <div id="alerts" data-keep="alerts"></div>
+      ${items.map(line).join('')}`);
+    wireStale(root, wishes, catalog.aliases, 'wishes', store, refresh);
+    const alerts = root.querySelector('#alerts');
+    if (!alerts.childNodes.length) renderAlerts(alerts, store);
+  }
 
   function line({ wish, card, row, status }) {
     if (!card) {
-      return `<a class="row" href="#/carte/${wish.id_product}"><div class="noimg" style="width:44px">?</div>
+      return `<a class="row" data-key="${wish.id_product}" href="#/carte/${wish.id_product}"><div class="noimg" style="width:44px">?</div>
         <div class="name"><b>Carte inconnue (n° ${wish.id_product})</b><div class="muted">Plus dans le catalogue japonais</div></div></a>`;
     }
     const tags = [

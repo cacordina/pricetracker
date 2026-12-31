@@ -1,5 +1,5 @@
 // Démarrage du site : routes (par le hash de l'adresse) et affichage d'un écran.
-import { loadCatalog, loadSnapshot } from './lib/data.js';
+import { loadCatalog, loadSnapshot, newDay } from './lib/data.js';
 import { esc } from './lib/ui.js';
 import * as store from './lib/store.js';
 import { beginNavigation, placePage, endNavigation, addingPage } from './lib/nav.js';
@@ -114,6 +114,16 @@ window.addEventListener('hashchange', hideToast); // « Annuler » ne vaut que p
 window.addEventListener('hashchange', () => (updateReady() ? location.reload() : render()));
 window.addEventListener('online', () => { refreshOffline(); refreshWishDot(store); });
 window.addEventListener('offline', refreshOffline);
+// Retour sur le site laissé ouvert : les prix publiés entre-temps remplacent ceux de la veille. Une saisie ou une feuille ouverte
+// n'est pas interrompue, le scanner et le live non plus : l'écran suivant aura les nouveaux prix.
+document.addEventListener('visibilitychange', async () => {
+  if (document.hidden || !(await newDay())) return;
+  refreshStale();
+  refreshOffline();
+  refreshWishDot(store);
+  if (/^#\/(scan|live|bulle|natif)/.test(location.hash) || document.querySelector('dialog[open]') || document.activeElement?.matches('input, select')) return;
+  render();
+});
 window.addEventListener('wishes-changed', () => refreshWishDot(store));
 // Thème changé (réglage ou appareil) : l'écran est redessiné pour les courbes, sauf le scanner et le live (image en cours).
 window.addEventListener('theme-changed', () => { if (!/^#\/(scan|live|bulle|natif)/.test(location.hash)) render(); });

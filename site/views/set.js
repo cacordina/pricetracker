@@ -2,7 +2,7 @@
 // cartes. Les boutons de chaque vignette ajoutent la carte à la collection ou aux envies sans quitter l'écran.
 import { formatEuro } from '../lib/format.js';
 import { setsOverview, setCards, seriesOf, SERIES } from '../lib/sets.js';
-import { setImg, onChip, esc, loadMine, loadPrefs, savePrefs } from '../lib/ui.js';
+import { setImg, onChip, esc, collectionSoon, loadPrefs, savePrefs } from '../lib/ui.js';
 import { filterPanel, trackPanel, cardTile, rereadMine } from '../lib/cardgrid.js';
 import { wireActions } from '../lib/actions.js';
 import { frDate } from '../lib/chart.js';
@@ -40,7 +40,6 @@ export async function render(root, { catalog, snapshot, store, param }) {
     root.innerHTML = `<p class="state">Extension inconnue (${esc(setId)}).</p><a class="btn sec" href="#/extensions">Toutes les extensions</a>`;
     return;
   }
-  const mine = await loadMine(store), connected = !!mine;
 
   // Les raretés proposées sont celles qui existent dans cette extension ; aucune si elles couvrent toutes ses cartes à elles seules.
   const cards = catalog.cards.filter((c) => c.s === setId);
@@ -48,21 +47,22 @@ export async function render(root, { catalog, snapshot, store, param }) {
   const rarities = byRarity.some((r) => r.ids.length < cards.length) ? byRarity : [];
   const prefs = loadPrefs('set', { rarity: 'all', show: 'all', sort: 'num' });
   if (!rarities.some((r) => r.value === prefs.rarity)) prefs.rarity = 'all';
-  if (!connected) prefs.show = 'all';
+  const state = await collectionSoon(store, () => draw(), { needed: prefs.show !== 'all' });
   const panel = { open: false };
   trackPanel(root, panel);
 
   function draw() {
-    const holdings = [...mine?.owned ?? []].map(([id, qty]) => ({ id_product: id, qty }));
+    const { mine, owned } = state, connected = !!owned, show = connected ? prefs.show : 'all';
+    const holdings = [...owned ?? []].map(([id, qty]) => ({ id_product: id, qty }));
     const info = setsOverview({ ...catalog, cards }, snapshot, holdings)[0];
     const items = setCards(catalog, snapshot, holdings, setId, {
-      rarities: prefs.rarity === 'all' ? null : [prefs.rarity], show: prefs.show, sort: prefs.sort,
+      rarities: prefs.rarity === 'all' ? null : [prefs.rarity], show, sort: prefs.sort,
     });
     const filters = [
-      ...(connected ? [{ key: 'show', label: 'Afficher', options: SHOW, value: prefs.show }] : []),
+      ...(connected ? [{ key: 'show', label: 'Afficher', options: SHOW, value: show }] : []),
       { key: 'sort', label: 'Trier', options: SORT, value: prefs.sort },
     ];
-    const count = ({ ids }) => (connected ? `${ids.filter((id) => mine.owned.has(id)).length}/${ids.length}` : ids.length);
+    const count = ({ ids }) => (connected ? `${ids.filter((id) => owned.has(id)).length}/${ids.length}` : ids.length);
     patchHtml(root, `
       <div class="set-head">
         <span data-keep="${esc(setId)}">${setImg(set, info.top, catalog.sets)}</span>
@@ -77,7 +77,7 @@ export async function render(root, { catalog, snapshot, store, param }) {
       ${rarities.length ? `<div class="hscroll"><div class="chips" data-group="rarity">${rarities.map((r) => `<button type="button" class="chip${r.value === prefs.rarity ? ' on' : ''}" data-value="${r.value}" aria-pressed="${r.value === prefs.rarity}">${esc(r.label)} <span class="n">${count(r)}</span></button>`).join('')}</div></div>` : ''}
       ${filterPanel(filters, { open: panel.open })}
       ${items.length
-        ? `<div class="grid" data-key="grid" style="margin-top:12px">${items.map((item) => cardTile(item, { sets: catalog.sets, mine })).join('')}</div>`
+        ? `<div class="grid" data-key="grid" style="margin-top:12px">${items.map((item) => cardTile(item, { sets: catalog.sets, mine, owned })).join('')}</div>`
         : '<p class="state">Aucune carte avec ces filtres.</p>'}
       <p class="muted" style="margin-top:10px">Valeur de l’extension complète : un exemplaire de chaque carte cotée, au prix suivi (moyenne des ventes 7 j).</p>`);
     root.querySelector('#setpick').onchange = (event) => { location.hash = `#/extension/${encodeURIComponent(event.target.value)}`; };
@@ -90,8 +90,12 @@ export async function render(root, { catalog, snapshot, store, param }) {
     draw();
   });
   // « Ajouter des cartes » (collection, accueil) rouvre la dernière extension où une carte a été ajoutée.
-  const remember = (id) => { if (mine.owned.has(id)) savePrefs('quickadd', { ...loadPrefs('quickadd', {}), set: setId }); };
-  wireActions(root, { mine: () => mine, store, cardOf: (id) => catalog.byId.get(id), onChange: (id) => { remember(id); draw(); } });
+  const remember = (id) => { if (state.mine.owned.has(id)) savePrefs('quickadd', { ...loadPrefs('quickadd', {}), set: setId }); };
+  wireActions(root, { mine: () => state.mine, store, cardOf: (id) => catalog.byId.get(id), onChange: (id) => { remember(id); draw(); } });
   draw();
-  root._refresh = async () => { if (connected) await rereadMine(mine, store); draw(); };
+  root._refresh = async () => {
+    if (state.waiting) throw new Error('collection pas encore lue'); // app.js reprend l'écran en entier : cette lecture date d'avant le changement
+    if (state.mine) await rereadMine(state.mine, store);
+    draw();
+  };
 }

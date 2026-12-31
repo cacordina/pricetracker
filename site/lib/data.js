@@ -44,6 +44,25 @@ export const loadSnapshot = () => {
 };
 
 /**
+ * Le site peut rester ouvert des jours sans être rechargé (application, écran d'accueil). Demande si un nouveau relevé est publié,
+ * au plus une fois par `everyMs` ; si oui, oublie les données gardées en mémoire et rend true. Sans réseau : false, rien ne change.
+ */
+let askedAt = Date.now();
+export async function newDay({ everyMs = 10 * 60000 } = {}) {
+  if (!cache.has('snapshot.json') || Date.now() - askedAt < everyMs) return false;
+  askedAt = Date.now();
+  try {
+    const shown = (await loadSnapshot()).date;
+    const res = await fetch(`${DATA_URL}/snapshot.json`, { cache: 'no-cache' });
+    if (!res.ok || !((await res.json()).date > shown)) return false;
+  } catch {
+    return false;
+  }
+  cache.clear();
+  return true;
+}
+
+/**
  * Années à charger : de la première date connue (snapshot.since) à l'année en cours. Une année absente pour une
  * extension répond 404 et est simplement omise.
  */

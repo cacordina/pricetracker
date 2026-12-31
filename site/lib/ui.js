@@ -87,6 +87,8 @@ export function exploreTabs(active) {
   return `<nav class="seg" aria-label="Explorer">${tab('marche', 'Marché')}${tab('extensions', 'Extensions')}</nav>`;
 }
 
+const asMine = (holdings, wishes) => ({ owned: new Map(holdings.map((h) => [h.id_product, h.qty])), wished: new Set(wishes.map((w) => w.id_product)), targets: new Map(wishes.map((w) => [w.id_product, w.target_cents ?? null])) });
+
 /**
  * Ce que l'utilisateur possède et convoite, pour le signaler dans les listes : { owned: Map id → quantité,
  * wished: Set id, targets: Map id → prix cible (centimes ou null) }. null hors connexion ou si le service ne répond pas : les listes s'affichent sans.
@@ -94,7 +96,7 @@ export function exploreTabs(active) {
 export async function loadMine(store) {
   try {
     const [holdings, wishes] = await Promise.all([store.listHoldings(), store.listWishes()]);
-    return { owned: new Map(holdings.map((h) => [h.id_product, h.qty])), wished: new Set(wishes.map((w) => w.id_product)), targets: new Map(wishes.map((w) => [w.id_product, w.target_cents ?? null])) };
+    return asMine(holdings, wishes);
   } catch {
     return null;
   }
@@ -117,7 +119,36 @@ export async function mineSoon(store, onLate, { waitMs = 300, required = false }
 }
 
 /**
- * La même chose pour un écran qui reste ouvert longtemps (live, bulle) : `refresh()`, appelé à chaque carte montrée, relit la
+ * Collection et envies pour un écran qui en montre l'état (accueil, extensions, album, collection, envies), sans le bloquer : si elles n'arrivent pas
+ * en `waitMs`, l'écran s'affiche avec la dernière copie de l'appareil, puis `onFresh()` est appelé quand elles sont lues.
+ * Rend { holdings, wishes, owned, mine, waiting, error }, tenu à jour : `holdings` et `owned` (Map id → quantité) sont null si rien n'est
+ * connu ; `mine` (boutons des cartes, voir loadMine) reste null tant que seule la copie, peut-être ancienne, est connue.
+ * `needed` : l'écran n'a pas de sens sans collection (filtre « manquantes »), attendre s'il n'y a pas de copie.
+ */
+export async function collectionSoon(store, onFresh, { waitMs = 300, needed = false } = {}) {
+  const state = {
+    holdings: null, wishes: [], mine: null, waiting: false, error: null,
+    get owned() { return this.mine?.owned ?? (this.holdings && asMine(this.holdings, []).owned); },
+  };
+  let read = false;
+  const loading = Promise.all([store.listHoldings(), store.listWishes()]).catch((error) => { state.error = error; }).then((answer) => { // rien : non connecté, ou panne
+    const [holdings, wishes] = answer ?? [null, []];
+    Object.assign(state, { holdings, wishes, mine: holdings && asMine(holdings, wishes), waiting: false });
+    read = true;
+  });
+  let timer;
+  await Promise.race([loading, new Promise((resolve) => { timer = setTimeout(resolve, waitMs); })]);
+  clearTimeout(timer);
+  if (read) return state;
+  const copy = store.lastKnown();
+  if (!copy && needed) { await loading; return state; }
+  Object.assign(state, copy, { waiting: true });
+  loading.then(onFresh);
+  return state;
+}
+
+/**
+ * Ce que rend loadMine, pour un écran qui reste ouvert longtemps (live, bulle) : `refresh()`, appelé à chaque carte montrée, relit la
  * collection si la dernière lecture a plus de `maxAgeMs`, et `onChange` est appelé si elle a changé. Une lecture qui échoue
  * garde ce qui était connu. `edited()` : `value` vient d'être modifié sur place, une lecture partie avant est ignorée.
  */
@@ -172,7 +203,7 @@ export function mineTags(id, mine) {
  * « envie » et « je l'ai » de la carte à la place (voir actions.js).
  */
 export function cardRow(card, sets, { trend, change, sub = '', tagsHtml = '', mine = null, acts = '' }) {
-  return `<a class="row" href="#/carte/${card.id}">
+  return `<a class="row" data-key="${card.id}" href="#/carte/${card.id}">
     ${cardImg(card, sets)}
     <div class="name"><b>${esc(displayName(card))}</b>
       <div class="muted">${esc(card.s)} ${esc(card.n)}${rarityTag(card)} ${mineTags(card.id, mine)} ${tagsHtml}</div>

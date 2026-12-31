@@ -123,6 +123,95 @@ await check('marché et recherche : utilisables avant la réponse de la collecti
     await page.evaluate(() => localStorage.removeItem('slowStore'));
   }
 });
+await check('accueil : affiché avant la réponse de la collection, avec la dernière connue, puis mis à jour sur place', async () => {
+  await go('#/accueil');
+  const value = await page.innerText('#hero .big');
+  const copy = await page.evaluate(() => JSON.stringify({ holdings: [...window.__store.holdings.values()].slice(0, 1), wishes: [] }));
+  await page.evaluate(() => localStorage.setItem('slowStore', '6000'));
+  try {
+    for (const known of [null, copy]) {
+      await page.evaluate((known) => (known ? localStorage.setItem('lastKnown', known) : localStorage.removeItem('lastKnown')), known);
+      await page.goto('about:blank');
+      const start = Date.now();
+      await page.goto(`${base}#/accueil`);
+      await page.locator('#hero').waitFor({ timeout: 10000 });
+      expect(Date.now() - start < 5500, 'l’accueil attend la collection');
+      const text = await page.innerText('#hero');
+      expect(known ? /1 carte\b/.test(text) : /Chargement/.test(text), `en attendant : ${text}`);
+      expect(await page.locator('.acts').count() === 0, 'boutons proposés sur une collection peut-être ancienne');
+      await page.evaluate(() => { document.querySelector('.strip .tile').__same = true; });
+      await page.locator('.strip .acts').first().waitFor({ timeout: 9000 });
+      expect(await page.innerText('#hero .big') === value, 'valeur non mise à jour');
+      expect(await page.evaluate(() => document.querySelector('.strip .tile').__same === true), 'vignettes recréées');
+    }
+  } finally {
+    await page.evaluate(() => { localStorage.removeItem('slowStore'); localStorage.removeItem('lastKnown'); });
+  }
+});
+await check('collection et envies : dernière liste connue affichée avant la réponse, puis mise à jour sur place', async () => {
+  await go('#/accueil');
+  const { copy, id } = await page.evaluate(() => {
+    const { holdings, wishes } = window.__store, [wish] = wishes.values();
+    return { copy: JSON.stringify({ holdings: [...holdings.values()].slice(0, 2), wishes: [{ ...wish, target_cents: 777 }] }), id: [...holdings.keys()][0] };
+  });
+  await page.evaluate((copy) => { localStorage.setItem('slowStore', '6000'); localStorage.setItem('lastKnown', copy); }, copy);
+  try {
+    for (const [hash, item, early, final] of [['#/collection', `.tile[href="#/carte/${id}"]`, /^3 cartes/m, /^6 cartes/m], ['#/envies', '.row', /Cible 7,77/, /Cible 0,01/]]) {
+      await page.goto('about:blank');
+      const start = Date.now();
+      await page.goto(base + hash);
+      await page.locator(`#view ${item}`).first().waitFor({ timeout: 10000 });
+      expect(Date.now() - start < 5500, `${hash} attend la réponse`);
+      const text = () => page.innerText('#view');
+      expect(early.test(await text()) && await page.locator('.acts').count() === 0, `${hash} en attendant : ${(await text()).slice(0, 200)}`);
+      if (hash === '#/collection') await page.locator('#chart canvas').waitFor({ timeout: 4000 });
+      await page.evaluate((item) => { document.querySelector(`#view ${item}`).__same = true; }, item);
+      await page.locator('.acts').first().waitFor({ timeout: 9000 }); await page.waitForTimeout(500);
+      expect(final.test(await text()), `${hash} non mis à jour : ${(await text()).slice(0, 200)}`);
+      expect(await page.evaluate((item) => document.querySelector(`#view ${item}`).__same === true, item), `${hash} : cartes recréées`);
+      if (hash === '#/collection') expect(await page.locator('#chart canvas').count() === 1, 'courbe absente ou en double');
+      else expect(await page.locator('#alerts .box').count() === 1, 'réglage des alertes absent ou en double');
+    }
+  } finally {
+    await page.evaluate(() => { localStorage.removeItem('slowStore'); localStorage.removeItem('lastKnown'); });
+  }
+});
+await check('extensions, page d’une extension, album : affichés avant la réponse de la collection, puis complétés sur place', async () => {
+  await go('#/accueil');
+  const owned = catalog.cards.find((c) => c.r === 'AR'); // la première carte de tests/e2e/fake-store.js
+  const copy = await page.evaluate(() => JSON.stringify({ holdings: [...window.__store.holdings.values()].slice(0, 1), wishes: [] }));
+  await page.evaluate(() => localStorage.setItem('slowStore', '6000'));
+  const screens = [
+    [`#/extension/${encodeURIComponent(owned.s)}`, '.grid .tile', () => page.innerText('.set-head')],
+    [`#/album/${encodeURIComponent(owned.s)}`, 'details[open] .tile', () => page.innerText('#view h1 + .muted')],
+    ['#/extensions', '#list .row', () => page.innerText(`#list .row[data-key="${owned.s}"] .price`)],
+  ];
+  try {
+    await page.evaluate((series) => localStorage.setItem('sets', JSON.stringify({ series })), 'all');
+    for (const known of [null, copy]) for (const [hash, item, progress] of screens) {
+      await page.evaluate((known) => (known ? localStorage.setItem('lastKnown', known) : localStorage.removeItem('lastKnown')), known);
+      await page.goto('about:blank');
+      const start = Date.now();
+      await page.goto(base + hash);
+      await page.locator(item).first().waitFor({ timeout: 10000 });
+      expect(Date.now() - start < 5500, `${hash} attend la collection`);
+      const early = await progress();
+      expect(known ? /\b1(\/| possédées)/.test(early) : !/\d\/\d|possédées|connectez/.test(early), `${hash} en attendant : ${early}`);
+      expect(await page.locator('.acts').count() === 0, `${hash} : boutons proposés sur une collection peut-être ancienne`);
+      await page.evaluate((item) => { document.querySelector(item).__same = true; }, item);
+      await page.waitForTimeout(6300 - Math.min(6000, Date.now() - start));
+      expect(/\b3(\/| possédées)/.test(await progress()), `${hash} non complété : ${await progress()}`);
+      expect(await page.evaluate((item) => document.querySelector(item).__same === true, item), `${hash} : éléments recréés`);
+    }
+    // Filtre « Manquantes » sans copie : la collection est attendue, plutôt que de montrer des cartes possédées.
+    await page.evaluate(() => { localStorage.setItem('slowStore', '1500'); localStorage.removeItem('lastKnown'); localStorage.setItem('set', JSON.stringify({ show: 'missing' })); });
+    await page.goto('about:blank'); await page.goto(base + screens[0][0]);
+    await page.locator('.grid .tile').first().waitFor({ timeout: 9000 });
+    expect(await page.locator(`.tile[href="#/carte/${owned.id}"]`).count() === 0, 'carte possédée dans les manquantes');
+  } finally {
+    await page.evaluate(() => { for (const key of ['slowStore', 'lastKnown', 'set', 'sets']) localStorage.removeItem(key); });
+  }
+});
 await check('liste des extensions (onglet Explorer)', async () => {
   await go('#/extensions');
   expect(await page.locator('#list .row').count() > 5, 'liste trop courte');
@@ -781,6 +870,41 @@ await check('scanner : dans l’application, l’onglet ouvre sa caméra ; une p
   await done();
 });
 
+await check('site laissé ouvert : au retour, les prix du nouveau relevé remplacent ceux de la veille, sans interrompre une saisie', async () => {
+  const visitor = await browser.newContext({ viewport: { width: 400, height: 860 }, serviceWorkers: 'block' });
+  await visitor.route('**/lib/store.js', (route) => route.fulfill({ path: fakeStore, contentType: 'text/javascript' }));
+  await visitor.route(/^https?:\/\/(?!127\.0\.0\.1)/, (route) => route.abort());
+  let nextDay = false, asked = 0;
+  await visitor.route('**/data/snapshot.json', async (route) => {
+    asked += 1;
+    const response = await route.fetch(), snapshot = await response.json();
+    if (nextDay) { snapshot.date = '2099-01-02'; for (const row of Object.values(snapshot.cards)) if (row[3]) row[3] = 123456; }
+    await route.fulfill({ response, json: snapshot });
+  });
+  const tab = await visitor.newPage();
+  await tab.clock.install();
+  const back = async (minutes) => { await tab.clock.fastForward(minutes * 60000); await tab.evaluate(() => document.dispatchEvent(new Event('visibilitychange'))); await tab.waitForTimeout(700); };
+  const text = () => tab.innerText('#view');
+  await tab.goto(`${base}#/carte/${catalog.cards.find((c) => c.r === 'AR').id}`);
+  await tab.locator('#target').waitFor();
+  const before = asked;
+  await back(1);
+  expect(asked === before, 'demandé de nouveau après une minute');
+  await back(60);
+  expect(asked === before + 1 && !(await text()).includes('1 234,56'), 'écran changé sans nouveau relevé');
+  nextDay = true;
+  await tab.fill('#target', '12');
+  await back(60);
+  expect(await tab.inputValue('#target') === '12', 'saisie perdue');
+  await tab.click('.tabs a[data-tab=accueil]'); await tab.locator('#hero').waitFor();
+  expect((await text()).includes('2 janvier 2099'), 'écran suivant avec les anciens prix');
+  nextDay = false; await tab.reload(); await tab.locator('#hero').waitFor();
+  expect(!(await text()).includes('2099'), 'essai mal préparé');
+  nextDay = true; await back(60);
+  await tab.locator('#hero').waitFor();
+  expect((await text()).includes('2 janvier 2099'), 'accueil resté sur les anciens prix');
+  await visitor.close();
+});
 await check('bulle : une nouvelle version du site la recharge toute seule', async () => {
   const visitor = await browser.newContext(); // avec le service worker
   await visitor.route(/^https?:\/\/(?!127\.0\.0\.1)/, (route) => route.abort());

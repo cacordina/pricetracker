@@ -146,6 +146,15 @@ function readCopy(what) {
   }
 }
 
+/**
+ * Copie de la dernière collection reçue sur cet appareil, tout de suite et sans réseau : { holdings, wishes }, ou null. À afficher
+ * en attendant la vraie lecture, jamais à modifier : elle peut dater.
+ */
+export function lastKnown() {
+  const holdings = readCopy('holdings'), wishes = readCopy('wishes');
+  return holdings && wishes ? { holdings, wishes } : null;
+}
+
 // Listes dont la dernière lecture vient de la copie. Elle peut dater (autre appareil) : la modifier enregistrerait une quantité
 // calculée sur un ancien nombre. Lecture seule jusqu'à la prochaine lecture réussie.
 const copied = new Set();
