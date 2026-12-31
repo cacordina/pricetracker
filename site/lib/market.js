@@ -20,6 +20,26 @@ function indexCard(card, set) {
   };
 }
 
+function indexOf(card, catalog) {
+  let index = indexed.get(card);
+  if (!index) indexed.set(card, index = indexCard(card, catalog.sets[card.s]));
+  return index;
+}
+
+/**
+ * Prépare les textes de recherche par petits morceaux, pendant que l'appareil ne fait rien d'autre : préparés d'un coup à la
+ * première lettre tapée, ils la bloquent près d'une demi-seconde sur un téléphone. `idle(suite)` lance un morceau plus tard.
+ */
+export function prepareSearch(catalog, idle = globalThis.requestIdleCallback ?? ((next) => setTimeout(next, 50)), size = 300) {
+  let at = 0;
+  const next = () => {
+    for (const card of catalog.cards.slice(at, at + size)) indexOf(card, catalog);
+    at += size;
+    if (at < catalog.cards.length) idle(next);
+  };
+  idle(next);
+}
+
 /** Qualité d'un mot cherché pour une carte : 2 = mot entier, numéro ou extension ; 1 = partie du nom ; 0 = ailleurs ; -1 = absent. */
 function matchWord(word, card) {
   if (word.printed) {
@@ -46,8 +66,7 @@ export function searchCards(catalog, query, limit = 60, { rarities = null, keep 
   const out = [];
   for (const card of catalog.cards) {
     if (rarities && !rarities.includes(card.r)) continue;
-    let index = indexed.get(card);
-    if (!index) indexed.set(card, index = indexCard(card, catalog.sets[card.s]));
+    const index = indexOf(card, catalog);
     let score = 0;
     for (const word of words) {
       const quality = matchWord(word, index);

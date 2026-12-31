@@ -43,6 +43,19 @@ test('formatPct', () => {
   assert.equal(m.formatPct(0), '0,0 %');
   assert.equal(m.formatPct(null), '—');
 });
+test('prepareSearch : par morceaux, sans changer les résultats, même en cherchant avant la fin', () => {
+  const copy = { ...catalog, cards: catalog.cards.map((c) => ({ ...c })) };
+  const waiting = [], ids = (c, q) => m.searchCards(c, q).map((x) => x.id);
+  m.prepareSearch(copy, (next) => waiting.push(next), 1);
+  waiting.shift()();
+  assert.equal(waiting.length, copy.cards.length > 1 ? 1 : 0);
+  assert.deepEqual(ids(copy, 'sv8a 212'), ids(catalog, 'sv8a 212'));
+  let steps = 1;
+  while (waiting.length) { waiting.shift()(); steps += 1; }
+  assert.equal(steps, copy.cards.length);
+  assert.deepEqual(ids(copy, 'ニンフィア'), ids(catalog, 'ニンフィア'));
+});
+
 test('searchCards : japonais, anglais, extension + numéro', () => {
   assert.equal(m.searchCards(catalog, 'ニンフィア')[0].id, 803325);
   assert.equal(m.searchCards(catalog, 'sv8a 212')[0].id, 803325);

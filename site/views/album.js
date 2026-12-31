@@ -48,8 +48,6 @@ export async function render(root, { catalog, snapshot, store, param }) {
     show = connected ? prefs.show : 'all';
     const holdings = [...owned ?? []].map(([id, qty]) => ({ id_product: id, qty }));
     const full = album(catalog, holdings, { rarities: prefs.rarities, show: 'all' });
-    const have = full.reduce((n, g) => n + g.owned, 0);
-    const total = full.reduce((n, g) => n + g.total, 0);
     const filters = [
       { key: 'rarities', label: 'Rareté', options: RARITIES, value: prefs.rarities },
       ...(connected ? [{ key: 'show', label: 'Afficher', options: SHOW, value: show }] : []),
@@ -57,9 +55,29 @@ export async function render(root, { catalog, snapshot, store, param }) {
     ];
     patchHtml(root, `
       <h1>Toutes les ${esc(prefs.rarities.join(' + '))}</h1>
-      <div class="muted">${total} cartes dans ${full.length} extensions${connected ? ` · ${have} possédées (${total ? Math.round((have / total) * 100) : 0} %)` : state.waiting ? '' : ' · connectez-vous pour voir celles que vous possédez'}</div>
+      <div class="muted" id="progress">${progress(full)}</div>
       ${filterPanel(filters, { open: panel.open })}
       ${sort === 'set' ? bySet(holdings) : byPrice(holdings)}`);
+  }
+
+  /** Compte de cartes possédées, en tête et par extension. */
+  function progress(groups) {
+    const have = groups.reduce((n, g) => n + g.owned, 0), total = groups.reduce((n, g) => n + g.total, 0);
+    return `${total} cartes dans ${groups.length} extensions${connected ? ` · ${have} possédées (${total ? Math.round((have / total) * 100) : 0} %)` : state.waiting ? '' : ' · connectez-vous pour voir celles que vous possédez'}`;
+  }
+  const count = (group) => (connected ? `${group.owned}/${group.total}${group.owned === group.total ? ' ✓' : ''}` : group.total);
+
+  /**
+   * Une carte vient de changer. Sans filtre sur la collection, seuls les comptes bougent (la vignette est mise à jour par
+   * wireActions) : redessiner les centaines de vignettes de l'album bloquait chaque appui près d'une demi-seconde sur un téléphone.
+   */
+  function changed() {
+    if (show !== 'all') { draw(); return; }
+    const holdings = [...mine.owned].map(([id, qty]) => ({ id_product: id, qty }));
+    const groups = album(catalog, holdings, { rarities: prefs.rarities, show });
+    root.querySelector('#progress').textContent = progress(groups);
+    const counts = new Map(groups.map((g) => [g.set, count(g)]));
+    for (const box of root.querySelectorAll('details.setgroup')) box.querySelector('summary .count').textContent = counts.get(box.dataset.set);
   }
 
   const tile = (item, showSet = false) => cardTile(item, { sets: catalog.sets, mine, owned, showSet });
@@ -71,7 +89,7 @@ export async function render(root, { catalog, snapshot, store, param }) {
     return `<p style="text-align:right;margin:8px 0 0"><button type="button" class="link" id="toggle-all">${openSets.size ? 'Tout replier' : 'Tout déplier'}</button></p>`
       + groups.map((group) => `<details class="setgroup" data-key="${esc(group.set)}" id="set-${esc(group.set)}" data-set="${esc(group.set)}"${openSets.has(group.set) ? ' open' : ''}>
       <summary><span class="one"><b>${esc(group.set)}</b> <span class="muted">${esc(catalog.sets[group.set]?.en ?? group.name)}</span></span>
-        <span class="muted">${connected ? `${group.owned}/${group.total}${group.owned === group.total ? ' ✓' : ''}` : group.total}</span></summary>
+        <span class="muted count">${count(group)}</span></summary>
       <div class="grid">${group.cards.map(({ card }) => tile({ card, price: priceOf(snapshot.cards[card.id]) })).join('')}</div>
       <a class="link" href="#/extension/${encodeURIComponent(group.set)}" style="display:inline-block;margin:8px 0 4px">Toute l’extension ${esc(group.set)} ›</a>
     </details>`).join('');
@@ -99,7 +117,7 @@ export async function render(root, { catalog, snapshot, store, param }) {
     savePrefs('album', prefs);
     draw();
   });
-  wireActions(root, { mine: () => state.mine, store, cardOf: (id) => catalog.byId.get(id), onChange: draw });
+  wireActions(root, { mine: () => state.mine, store, cardOf: (id) => catalog.byId.get(id), onChange: changed });
   root._target = param;
   root._refresh = async () => {
     if (state.waiting) throw new Error('collection pas encore lue'); // app.js reprend l'écran en entier : cette lecture date d'avant le changement
