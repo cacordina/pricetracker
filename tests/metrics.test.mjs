@@ -462,3 +462,15 @@ test('marché : bonnes affaires « au plus bas depuis 30 / 90 jours », par éca
   assert.deepEqual(ids(m.marketList(catalog, snap, { tab: 'deals', deal: 'low90' })), [803325]);
   assert.equal(m.marketList(catalog, snap, { tab: 'deals', deal: 'low30' })[0].change, -25.1);
 });
+
+test('Méga EX au M collé : nom lisible, liens eBay et Vinted sans « Mega » ; les Méga récentes ne changent pas', () => {
+  const sets = { XY2: { official: 80 } }, old = { s: 'XY2', n: '013', en: 'MCharizard EX [Crimson Dive]' };
+  const words = (url, key) => new URL(url).searchParams.get(key);
+  assert.equal(m.displayName(old), 'Mega Charizard EX');
+  assert.equal(words(m.ebaySoldUrl(old, sets), '_nkw'), 'pokemon Charizard EX 013/080 japanese');
+  assert.equal(words(m.vintedUrl({ ...old, fr: 'Méga-Dracaufeu EX' }, sets), 'search_text'), 'pokemon Dracaufeu EX 013/080');
+  const recent = { s: 'XY2', n: '013', en: 'Mega Lucario ex [x]', fr: 'Méga-Lucario ex' };
+  assert.equal(words(m.ebaySoldUrl(recent, sets), '_nkw'), 'pokemon Mega Lucario ex 013/080 japanese');
+  assert.equal(words(m.vintedUrl(recent, sets), 'search_text'), 'pokemon Méga-Lucario ex 013/080');
+  assert.equal(m.displayName({ en: 'Mewtwo EX [X Ball]' }), 'Mewtwo EX');
+});

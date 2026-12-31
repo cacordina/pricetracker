@@ -37,7 +37,8 @@ function printedNumber(card, sets) {
  * eBay n'offre pas d'API publique pour ces ventes : on ouvre sa page de résultats.
  */
 export function ebaySoldUrl(card, sets = {}) {
-  const name = englishName(card);
+  // Méga EX : les annonces écrivent « M », « Mega » ou « M- » ; le nom et le numéro suffisent à la trouver.
+  const name = englishName(card).replace(/^Mega (?=.* EX$)/, '');
   const query = ['pokemon', name, printedNumber(card, sets), 'japanese'].filter(Boolean).join(' ');
   const params = new URLSearchParams({ _nkw: query, LH_Sold: 1, LH_Complete: 1, _sop: 13 });
   return `https://www.ebay.fr/sch/i.html?${params}`;
@@ -48,7 +49,7 @@ export function ebaySoldUrl(card, sets = {}) {
  * Vinted n'expose ni API publique ni historique des ventes : on ouvre sa page de résultats.
  */
 export function vintedUrl(card, sets = {}) {
-  const name = card.fr ?? englishName(card);
+  const name = (card.fr ?? englishName(card)).replace(/^(?:Méga-|Mega )(?=.* EX$)/, '');
   const params = new URLSearchParams({ search_text: ['pokemon', name, printedNumber(card, sets)].filter(Boolean).join(' '), order: 'newest_first' });
   return `https://www.vinted.fr/catalog?${params}`;
 }

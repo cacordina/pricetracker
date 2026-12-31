@@ -3,6 +3,8 @@
  * Seuls les noms d'espèces de Pokémon sont traduits (table PokeAPI en → fr, scripts/data/species-fr.json) ;
  * une carte Dresseur ou Énergie, sans espèce reconnue, renvoie null et garde son nom d'origine.
  */
+import { englishName } from '../../site/lib/model.js';
+
 const escape = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const compiled = new WeakMap();
 
@@ -21,7 +23,7 @@ export function frenchName(en, table) {
   if (!en || !table) return null;
   const re = matcher(table);
   if (!re) return null;
-  const name = en.replace(/\s*\[.*\]\s*$/, '').trim();
+  const name = englishName({ en: en.replace(/\bNidoran (?:\[F\]|&female;)/, 'Nidoran ♀').replace(/\bNidoran (?:\[M\]|&male;)/, 'Nidoran ♂') });
   const found = name.match(re); // toutes les espèces du nom (cartes à deux Pokémon : « Celebi & Venusaur GX »)
   if (!found) return null;
   let out = name.replace(re, (species) => table[species]);
