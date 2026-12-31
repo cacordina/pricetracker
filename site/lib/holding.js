@@ -3,6 +3,9 @@
 import { formatEuro, formatPct, localDay } from './format.js';
 import { esc } from './ui.js';
 
+/** Saisie que le champ ne sait pas lire (« 12 € », date incomplète) : il se dit alors vide, ce qui effacerait la valeur enregistrée. */
+const unreadable = (input) => Boolean(input.validity?.badInput);
+
 /**
  * Remplit `box` ; n'empêche jamais l'affichage de ce qui l'entoure. `trend` : prix suivi de la carte (centimes),
  * pour la plus-value. `onChange` est appelé après chaque enregistrement réussi.
@@ -55,7 +58,7 @@ export async function renderMine(box, id, store, trend, { onChange = () => {} } 
   function draw(message = '', saved = []) {
     const drafts = ['paid', 'bought', 'target'].filter((name) => !saved.includes(name))
       .map((name) => [name, box.querySelector(`#${name}`)])
-      .filter(([, input]) => input && input.value !== input.defaultValue)
+      .filter(([, input]) => input && !unreadable(input) && input.value !== input.defaultValue)
       .map(([name, input]) => [name, input.value]);
     const open = box.querySelector('#buying')?.open && !saved.includes('paid'); // replié une fois enregistré
     box.innerHTML = `
@@ -82,7 +85,9 @@ export async function renderMine(box, id, store, trend, { onChange = () => {} } 
 
   /** Montant saisi en centimes ; null : champ vide ; NaN : illisible. */
   const centsOf = (selector) => {
-    const raw = box.querySelector(selector).value.trim().replace(',', '.');
+    const input = box.querySelector(selector);
+    if (unreadable(input)) return NaN;
+    const raw = input.value.trim().replace(',', '.');
     return raw === '' ? null : Math.round(Number(raw) * 100);
   };
 
@@ -101,7 +106,8 @@ export async function renderMine(box, id, store, trend, { onChange = () => {} } 
     }
     if (act === 'purchase') {
       const cents = centsOf('#paid');
-      if (cents !== null && !(cents >= 0)) { draw('Le prix d’achat doit être un montant positif.'); return null; }
+      if (cents !== null && !(cents >= 0)) { draw('Le prix d’achat doit être un montant positif, par exemple 12,50.'); return null; }
+      if (unreadable(box.querySelector('#bought'))) { draw('La date d’achat est incomplète.'); return null; }
       const date = box.querySelector('#bought').value || null;
       if (date && date > localDay()) { draw('La date d’achat ne peut pas être dans le futur.'); return null; }
       return async () => {
@@ -114,7 +120,7 @@ export async function renderMine(box, id, store, trend, { onChange = () => {} } 
     }
     if (act === 'wish') {
       const target = centsOf('#target');
-      if (target !== null && !(target > 0)) { draw('Le prix cible doit être un montant positif.'); return null; }
+      if (target !== null && !(target > 0)) { draw('Le prix cible doit être un montant positif, par exemple 12,50.'); return null; }
       return async () => {
         await store.setWish(id, target);
         wish = { id_product: id, target_cents: target };

@@ -440,6 +440,19 @@ await check('fiche : prix et date d’achat repliés, résumés une fois enregis
   await page.click('[data-act=purchase]'); await page.waitForTimeout(200);
   expect(!await page.locator('#paid').isVisible() && /Payé 3,00/.test(await summary.innerText()), `résumé : ${await summary.innerText()}`);
 });
+await check('fiche : un montant ou une date illisible est refusé, sans effacer ce qui est enregistré', async () => {
+  const bought = page.locator('#bought'), saved = () => page.evaluate(() => JSON.stringify([...window.__store.holdings.values()][1]));
+  await page.click('#buying summary');
+  const before = await saved();
+  await page.locator('#paid').press('End'); await page.keyboard.type('e'); // « 3.00e » : le champ se dit vide
+  await page.click('[data-act=purchase]'); await page.waitForTimeout(200);
+  expect(await saved() === before && /montant positif/.test(await page.locator('#mine .error').innerText()), `prix illisible enregistré : ${await saved()}`);
+  expect(await page.inputValue('#paid') === '3.00' && await page.locator('#paid').isVisible(), 'prix enregistré pas remis');
+  await bought.focus(); await page.keyboard.type('12'); // l'année manque
+  await page.click('[data-act=purchase]'); await page.waitForTimeout(200);
+  expect(await saved() === before && /incomplète/.test(await page.locator('#mine .error').innerText()), `date incomplète enregistrée : ${await saved()}`);
+  await page.click('#buying summary');
+});
 
 await check('retour arrière au même endroit de la liste, puis bouton retour', async () => {
   await go('#/accueil'); await page.click('.quick a[href="#/extensions"]'); await page.waitForTimeout(800);
