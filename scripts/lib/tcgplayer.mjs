@@ -7,6 +7,7 @@
  *   history/<ext>.json   { dates: [], rates: [], cards: { [idCardmarket]: [centimes de dollar | null, …] } }
  * rate = euros pour un dollar (taux de référence BCE), null s'il est inconnu.
  */
+import { validDate, utcToday } from './guards.mjs';
 import { toCents } from './money.mjs';
 
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
@@ -73,8 +74,9 @@ export function putDay(history, date, rate, values, ids) {
 export const MIN_PRICED_RATIO = 0.8;
 
 /** Refuse un relevé nettement plus maigre que le précédent (tcgcsv incomplet) ; null si tout va bien. */
-export function checkUsDay({ date, lastDate, count, lastCount }) {
-  if (!DATE.test(date ?? '')) return 'Date des prix TCGplayer illisible';
+export function checkUsDay({ date, today = utcToday(), lastDate, count, lastCount }) {
+  if (!validDate(date)) return 'Date des prix TCGplayer illisible';
+  if (date > today) return 'Prix TCGplayer dans le futur';
   if (lastDate && date < lastDate) return `Prix TCGplayer du ${date}, antérieurs au dernier relevé ${lastDate}`;
   if (!count) return 'Aucun prix TCGplayer pour les cartes du catalogue';
   if (lastCount && count < lastCount * MIN_PRICED_RATIO) {

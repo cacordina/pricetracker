@@ -19,7 +19,7 @@ const writeAtomic = async (file, value) => {
 };
 
 /** Ajoute le jour du fichier de prix à l'historique. Rejouable : un jour déjà enregistré est sauté. */
-export async function ingest({ dataDir, priceGuide, catalog }) {
+export async function ingest({ dataDir, priceGuide, catalog, today }) {
   if (typeof priceGuide?.createdAt !== 'string') throw new Error('Fichier de prix invalide : createdAt absent');
   if (!Array.isArray(priceGuide.priceGuides)) throw new Error('Fichier de prix invalide : priceGuides absent');
   if (!catalog?.cards?.length) throw new Error('Catalogue japonais vide ou absent');
@@ -40,7 +40,7 @@ export async function ingest({ dataDir, priceGuide, catalog }) {
 
   const previous = await readJson(join(dataDir, 'snapshot.json'));
   const lastPricedCount = previous ? Object.values(previous.cards).filter((row) => row[0] !== null).length : null;
-  const verdict = checkDay({ date, lastDate: previous?.date ?? null, pricedCount, lastPricedCount });
+  const verdict = checkDay({ date, today, lastDate: previous?.date ?? null, pricedCount, lastPricedCount });
   if (!verdict.ok) {
     if (verdict.skip) return { status: 'skipped', date };
     throw new Error(verdict.reason);

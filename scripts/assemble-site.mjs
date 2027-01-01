@@ -67,13 +67,17 @@ export async function assembleSite(dataDir, outDir, { alertsReady = true } = {})
   await mkdir(join(outDir, 'data'), { recursive: true });
   const catalog = JSON.parse(await readFile(join(dataDir, 'catalog.json'), 'utf8'));
   await writeFile(join(outDir, 'data', 'catalog.json'), JSON.stringify(packCatalog(slimCatalog(catalog))));
-  await cp(join(dataDir, 'snapshot.json'), join(outDir, 'data', 'snapshot.json'));
+  const snapshot = JSON.parse(await readFile(join(dataDir, 'snapshot.json'), 'utf8'));
   const setIds = [...new Set(catalog.cards.map((c) => c.s))];
   await copyHistories(join(dataDir, 'history'), join(outDir, 'data', 'history'), setIds);
   if (await exists(join(dataDir, 'us', 'snapshot.json'))) {
-    await cp(join(dataDir, 'us', 'snapshot.json'), join(outDir, 'data', 'us', 'snapshot.json'));
+    const us = await readFile(join(dataDir, 'us', 'snapshot.json'));
+    snapshot.usVersion = createHash('sha256').update(us).digest('hex').slice(0, 16);
+    await mkdir(join(outDir, 'data', 'us'), { recursive: true });
+    await writeFile(join(outDir, 'data', 'us', 'snapshot.json'), us);
     await copyHistories(join(dataDir, 'us', 'history'), join(outDir, 'data', 'us', 'history'), setIds);
   }
+  await writeFile(join(outDir, 'data', 'snapshot.json'), JSON.stringify(snapshot));
   if (await exists(join(dataDir, 'fingerprints.bin'))) await cp(join(dataDir, 'fingerprints.bin'), join(outDir, 'data', 'fingerprints.bin'));
   // Second recours du scanner (site/lib/deep.js) : modèle de reconnaissance et vecteurs du catalogue, avec leurs licences.
   if (await exists(join(dataDir, 'cardcorpus', 'spec.json'))) {

@@ -106,3 +106,14 @@ test('nom de fichier d’historique sûr', () => {
   assert.equal(historyFile('sm3+'), 'sm3_2b.json');
   assert.equal(historyFile('a/b'), 'a_2fb.json');
 });
+
+test('une date impossible ou future ne change aucun fichier', async () => {
+  const dataDir = await fresh();
+  const today = '2028-02-29';
+  const save = (date) => ingest({ dataDir, catalog, today, priceGuide: nextDay(priceGuide, date) });
+  await save(today);
+  const before = await tree(dataDir);
+  await assert.rejects(save('2028-02-30'), /illisible/);
+  await assert.rejects(save('2028-03-01'), /futur/);
+  assert.deepEqual(await tree(dataDir), before);
+});

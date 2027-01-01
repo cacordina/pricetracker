@@ -41,7 +41,7 @@ Les variations 7 j et 30 j sont calculées sur l'historique propre du site (moye
 
 ## Si une mise à jour échoue
 
-GitHub envoie un e-mail. Le site reste en ligne avec les dernières données valides, l'historique n'est jamais modifié par une exécution en échec.
+GitHub envoie un e-mail. Le site reste en ligne avec les dernières données valides. Les prix validés sont enregistrés avant la publication. Si celle-ci échoue, le marqueur `.publish-pending` sur la branche `data` déclenche une nouvelle tentative au prochain passage, même à prix identiques.
 
 - Onglet **Actions** du dépôt → *Mise à jour quotidienne* → ouvrir l'exécution en rouge : la ligne `ÉCHEC : …` dit pourquoi.
 - Prix en retard : si les derniers prix Cardmarket ont plus d'un jour, l'étape *Vérifier que les prix Cardmarket sont à jour* passe en rouge (le site et TCGplayer sont tout de même traités). Cardmarket n'a pas publié de nouveau fichier : il n'y a rien à faire, sinon relancer plus tard. Un jour enregistré après un trou laisse aussi un avertissement dans le résumé de l'exécution.
@@ -63,7 +63,9 @@ Valeurs acceptées : `AR`, `SAR`, `promo`, `secret`, `regular`. Les promos (rare
 ## Travailler en local
 
 ```bash
-node --test
+# Comme dans la CI, inclure les essais de reconnaissance des contours
+npm install --ignore-scripts --no-save --no-package-lock @techstark/opencv-js@4.10.0-release.1
+REQUIRE_OPENCV=1 node --test
 ```
 
 Sur GitHub, ces tests tournent à chaque pull request et sur `main` (*Tests unitaires*). La mise à jour quotidienne passe d’abord les tests des scripts de données, puis tous les tests avant de publier le site : une erreur d’écran ne fait pas perdre les prix du jour.
@@ -125,7 +127,7 @@ Le site s'installe comme une application : sur iPhone, Safari → Partager → *
 **Au plus bas depuis 30 / 90 jours** (`lowestSince`, `site/lib/series.js`) : le prix du jour est le plus bas de la période sur l'historique du site, et au moins 5 % sous sa médiane (une carte au prix immobile n'est jamais signalée). Calculé à l'ingestion et enregistré dans l'instantané ; il faut que l'historique remonte assez loin (30 jours, puis 90). Il sert au Marché (*Bonnes affaires*, critère par défaut), à l'accueil, à la fiche carte et aux envies.
 
 - Sur iPhone, il faut iOS 16.4 ou plus et le site installé sur l'écran d'accueil ; l'activation se fait depuis l'icône. Sur Android et sur ordinateur, depuis le navigateur.
-- La tâche quotidienne envoie les alertes (`scripts/notify.mjs`) juste après avoir enregistré un nouveau jour ; le passage de rattrapage de la mi-journée n'envoie rien deux fois.
+- La tâche quotidienne envoie les alertes (`scripts/notify.mjs`) juste après avoir enregistré un nouveau jour. En cas de panne, les passages suivants reprennent les envois sans confirmation. Le dossier `.pending` de la branche `data` contient les relevés à traiter et, après un échec partiel, des empreintes par jour, type de message et appareil. Il n’est pas publié sur Pages. Les messages sont recalculés avec les envies, collections et abonnements actuels. Une interruption entre l’envoi et l’enregistrement des confirmations peut provoquer un doublon.
 - Réglages : table `push_subscriptions` (`supabase/migrations/0003_push.sql`) ; secrets du dépôt `SUPABASE_SERVICE_KEY` (clé secrète Supabase, qui lit les envies de tous les comptes) et `VAPID_PRIVATE_KEY` ; variables `SUPABASE_URL` et `VAPID_SUBJECT` (facultative, `mailto:` d'une adresse de contact pour les services push). La clé publique VAPID est dans `site/config.js`. Sans ces secrets, l'étape dit ce qui manque et n'envoie rien, et l'écran Envies prévient qu'aucune notification n'est envoyée (`ALERTS_READY`, réglé à la publication).
 - Un appareil désabonné ou désinstallé est retiré de la table au premier envoi refusé. Se déconnecter du site désabonne l'appareil.
 - **Résumé de la semaine** : au premier relevé de chaque semaine (le lundi, ou le jour suivant si Cardmarket n'a rien publié), les appareils abonnés reçoivent la valeur de la collection, son évolution sur 7 jours et la plus forte hausse (`scripts/lib/weekly.mjs`). La même évolution, avec les plus fortes hausses et baisses de la collection, est sur l'accueil (« Ma collection sur 7 jours »).

@@ -19,4 +19,7 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 24
+      - run: npm install --ignore-scripts --no-save --no-package-lock @techstark/opencv-js@4.10.0-release.1
       - run: node --test
+        env:
+          REQUIRE_OPENCV: '1'

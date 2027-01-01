@@ -52,9 +52,11 @@ export async function newDay({ everyMs = 10 * 60000 } = {}) {
   if (!cache.has('snapshot.json') || Date.now() - askedAt < everyMs) return false;
   askedAt = Date.now();
   try {
-    const shown = (await loadSnapshot()).date;
+    const shown = await loadSnapshot();
     const res = await fetch(`${DATA_URL}/snapshot.json`, { cache: 'no-cache' });
-    if (!res.ok || !((await res.json()).date > shown)) return false;
+    if (!res.ok) return false;
+    const next = await res.json();
+    if (!(next.date > shown.date || (next.date === shown.date && next.usVersion !== shown.usVersion))) return false;
   } catch {
     return false;
   }
