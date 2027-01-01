@@ -29,7 +29,10 @@ export async function render(root, { catalog, snapshot, store, param }) {
   if (param) openSets.add(param);
   root.addEventListener('toggle', (event) => {
     const group = event.target.closest?.('details.setgroup');
-    if (group) group.open ? openSets.add(group.dataset.set) : openSets.delete(group.dataset.set);
+    if (!group) return;
+    if (!group.open) { openSets.delete(group.dataset.set); return; }
+    openSets.add(group.dataset.set);
+    fill(group);
   }, true);
   root.addEventListener('click', (event) => {
     if (event.target.closest('#more')) { shownByPrice += PAGE; draw(); }
@@ -37,7 +40,7 @@ export async function render(root, { catalog, snapshot, store, param }) {
       const groups = [...root.querySelectorAll('details.setgroup')];
       const open = !openSets.size;
       openSets.clear();
-      for (const g of groups) { g.open = open; if (open) openSets.add(g.dataset.set); }
+      for (const g of groups) { g.open = open; if (open) { openSets.add(g.dataset.set); fill(g); } }
       root.querySelector('#toggle-all').textContent = open ? 'Tout replier' : 'Tout déplier';
     }
   });
@@ -82,15 +85,24 @@ export async function render(root, { catalog, snapshot, store, param }) {
 
   const tile = (item, showSet = false) => cardTile(item, { sets: catalog.sets, mine, owned, showSet });
 
+  // Vignettes d'une extension : écrites quand elle est dépliée. Les préparer toutes, des centaines cachées, ralentissait chaque filtre.
+  const tiles = (group) => group.cards.map(({ card }) => tile({ card, price: priceOf(snapshot.cards[card.id]) })).join('');
+  let shownGroups = new Map(); // extension → son groupe, tel qu'affiché
+  function fill(box) {
+    const grid = box.querySelector('.grid'), group = shownGroups.get(box.dataset.set);
+    if (group && !grid.childElementCount) grid.innerHTML = tiles(group);
+  }
+
   function bySet(holdings) {
     const groups = album(catalog, holdings, { rarities: prefs.rarities, show });
+    shownGroups = new Map(groups.map((g) => [g.set, g]));
     if (!groups.length) return '<p class="state">Aucune carte avec ces filtres.</p>';
     // Une extension par bloc repliable : la liste dépliée entière ferait plus de 40 écrans de haut.
     return `<p style="text-align:right;margin:8px 0 0"><button type="button" class="link" id="toggle-all">${openSets.size ? 'Tout replier' : 'Tout déplier'}</button></p>`
       + groups.map((group) => `<details class="setgroup" data-key="${esc(group.set)}" id="set-${esc(group.set)}" data-set="${esc(group.set)}"${openSets.has(group.set) ? ' open' : ''}>
       <summary><span class="one"><b>${esc(group.set)}</b> <span class="muted">${esc(catalog.sets[group.set]?.en ?? group.name)}</span></span>
         <span class="muted count">${count(group)}</span></summary>
-      <div class="grid">${group.cards.map(({ card }) => tile({ card, price: priceOf(snapshot.cards[card.id]) })).join('')}</div>
+      <div class="grid">${openSets.has(group.set) ? tiles(group) : ''}</div>
       <a class="link" href="#/extension/${encodeURIComponent(group.set)}" style="display:inline-block;margin:8px 0 4px">Toute l’extension ${esc(group.set)} ›</a>
     </details>`).join('');
   }

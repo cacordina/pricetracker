@@ -230,6 +230,7 @@ await check('toutes les AR : extensions repliables', async () => {
   const groups = page.locator('details.setgroup');
   expect(await groups.count() > 5, 'pas d’extensions');
   expect(await page.locator('details.setgroup[open]').count() === 0, 'extensions dépliées par défaut');
+  expect(await page.locator('details.setgroup .tile').count() === 0, 'vignettes préparées dans des extensions repliées');
   await groups.first().locator('summary').click(); await page.waitForTimeout(200);
   expect(await groups.first().locator('.tile').first().isVisible(), 'cartes invisibles après dépliage');
 });
