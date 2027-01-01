@@ -113,3 +113,15 @@ export function setCards(catalog, snapshot, holdings, setId, { rarities = null, 
     return sign * (a.price - b.price) || byNumber(a, b);
   });
 }
+
+/** Un exemplaire par référence manquante, du moins cher au plus cher. */
+export function completionBudget(missing, limit = Infinity) {
+  const prices = missing.map((i) => i.price).filter((p) => p != null).sort((a, b) => a - b);
+  let spend = 0, count = 0;
+  for (const price of prices) {
+    if (spend + price > limit) break;
+    spend += price;
+    count++;
+  }
+  return { count, spend, unknown: missing.length - prices.length };
+}

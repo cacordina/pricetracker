@@ -224,6 +224,16 @@ await check('Explorer : passer du marché aux extensions', async () => {
   await go('#/marche'); await page.click('.seg a[href="#/extensions"]'); await page.waitForTimeout(800);
   expect(hash() === '#/extensions', `onglet du haut vers ${hash()}`);
 });
+await check('budget de complétion : calcul et accès aux manquantes', async () => {
+  await go(`#/extension/${encodeURIComponent(someSet)}`);
+  await page.click('#plan');
+  await page.fill('#limit', '10000,00');
+  expect(await page.locator('#affordable a').count() > 0, 'aucune estimation');
+  await page.click('#missing-first');
+  expect(await page.locator('.grid .tile.owned').count() === 0, 'carte possédée dans le budget');
+  await page.evaluate(() => localStorage.removeItem('set'));
+  await go('#/accueil');
+});
 await check('page d’une extension', async () => { await go(`#/extension/${encodeURIComponent(someSet)}`); expect(await page.locator('.grid .tile').count() > 0, 'pas de vignettes'); });
 await check('toutes les AR : extensions repliables', async () => {
   await go('#/album');

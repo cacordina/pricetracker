@@ -1,7 +1,8 @@
 // Une extension : toutes ses cartes avec leur prix. En tête, sa progression : anneau, et compteurs par rareté qui filtrent les
 // cartes. Les boutons de chaque vignette ajoutent la carte à la collection ou aux envies sans quitter l'écran.
+import { displayName } from '../lib/model.js';
 import { formatEuro } from '../lib/format.js';
-import { setsOverview, setCards, seriesOf, SERIES } from '../lib/sets.js';
+import { completionBudget, setsOverview, setCards, seriesOf, SERIES } from '../lib/sets.js';
 import { setImg, onChip, esc, collectionSoon, loadPrefs, savePrefs } from '../lib/ui.js';
 import { filterPanel, trackPanel, cardTile, rereadMine } from '../lib/cardgrid.js';
 import { wireActions } from '../lib/actions.js';
@@ -51,13 +52,19 @@ export async function render(root, { catalog, snapshot, store, param }) {
   const panel = { open: false };
   trackPanel(root, panel);
 
+  let limit = '';
+  let expanded = false;
   function draw() {
     const { mine, owned } = state, connected = !!owned, show = connected ? prefs.show : 'all';
     const holdings = [...owned ?? []].map(([id, qty]) => ({ id_product: id, qty }));
     const info = setsOverview({ ...catalog, cards }, snapshot, holdings)[0];
-    const items = setCards(catalog, snapshot, holdings, setId, {
-      rarities: prefs.rarity === 'all' ? null : [prefs.rarity], show, sort: prefs.sort,
-    });
+    const selectedRarities = prefs.rarity === 'all' ? null : [prefs.rarity];
+    const list = (mode, sort) => setCards({ cards }, snapshot, holdings, setId, { rarities: selectedRarities, show: mode, sort });
+    const items = list(show, prefs.sort);
+    const missing = connected ? list('missing', 'asc') : [];
+    const budget = completionBudget(missing);
+    const scope = byRarity.find((r) => r.value === prefs.rarity)?.label ?? 'Toutes';
+    const estimate = budget.count ? formatEuro(budget.spend) : 'Prix indisponibles';
     const filters = [
       ...(connected ? [{ key: 'show', label: 'Afficher', options: SHOW, value: show }] : []),
       { key: 'sort', label: 'Trier', options: SORT, value: prefs.sort },
@@ -75,11 +82,50 @@ export async function render(root, { catalog, snapshot, store, param }) {
         ${connected ? ring(info.owned, info.total) : ''}
       </div>
       ${rarities.length ? `<div class="hscroll"><div class="chips" data-group="rarity">${rarities.map((r) => `<button type="button" class="chip${r.value === prefs.rarity ? ' on' : ''}" data-value="${r.value}" aria-pressed="${r.value === prefs.rarity}">${esc(r.label)} <span class="n">${count(r)}</span></button>`).join('')}</div></div>` : ''}
+      ${connected ? `<section class="box" data-key="budget" aria-label="Budget de complétion">
+        <div class="line"><b>${missing.length ? 'Reste à acheter' : 'Série complète ✓'} · ${scope}</b>
+          ${missing.length ? `<b>${budget.unknown && budget.count ? '≥ ' : ''}${estimate}</b>` : ''}</div>
+        ${missing.length ? `<div class="muted">${missing.length} manquante${missing.length > 1 ? 's' : ''}${budget.unknown ? ` · ${budget.unknown} sans prix` : ''} · hors frais</div>
+          <div class="line"><button class="link" id="missing-first">Voir par prix croissant</button>
+          ${budget.count ? `<button class="link" id="plan" aria-expanded="${expanded}">${expanded ? 'Fermer' : 'Mon budget'}</button>` : ''}</div>
+          ${expanded && budget.count ? `<label>Budget en euros<input id="limit" type="text" maxlength="11" inputmode="decimal" placeholder="Ex. 20" value="${esc(limit)}"></label>
+          <div id="affordable" aria-live="polite"></div>` : ''}` : ''}
+      </section>` : ''}
       ${filterPanel(filters, { open: panel.open })}
       ${items.length
         ? `<div class="grid" data-key="grid" style="margin-top:12px">${items.map((item) => cardTile(item, { sets: catalog.sets, mine, owned })).join('')}</div>`
         : '<p class="state">Aucune carte avec ces filtres.</p>'}
       <p class="muted" style="margin-top:10px">Valeur de l’extension complète : un exemplaire de chaque carte cotée, au prix suivi (moyenne des ventes 7 j).</p>`);
+    const first = root.querySelector('#missing-first');
+    if (first) first.onclick = () => {
+      Object.assign(prefs, { show: 'missing', sort: 'asc' });
+      savePrefs('set', prefs);
+      draw();
+      root.querySelector('.grid')?.scrollIntoView();
+    };
+    const plan = root.querySelector('#plan');
+    if (plan) plan.onclick = () => { expanded = !expanded; draw(); };
+    const input = root.querySelector('#limit');
+    if (input) {
+      input.oninput = () => {
+        limit = input.value;
+        const out = root.querySelector('#affordable');
+        const amount = limit.trim().replace(',', '.');
+        if (!amount) { out.textContent = ''; return; }
+        if (!/^\d{1,8}(?:\.\d{1,2})?$/.test(amount)) {
+          out.textContent = 'Saisissez un montant en euros, par exemple 12,50.';
+          return;
+        }
+        const { count, spend } = completionBudget(missing, Math.round(Number(amount) * 100));
+        if (!count) { out.textContent = `Première carte cotée à ${formatEuro(missing[0].price)}`; return; }
+        const preview = missing.slice(0, Math.min(count, 3));
+        out.innerHTML = `<b>${count} carte${count > 1 ? 's' : ''} · ${formatEuro(spend)}</b>
+          ${preview.map(({ card, price }) => `<a class="line" href="#/carte/${card.id}">
+            <span>${esc(card.n)} · ${esc(displayName(card))}</span><b>${formatEuro(price)}</b></a>`).join('')}
+          ${count > preview.length ? `<small>+ ${count - preview.length} autres par prix croissant</small>` : ''}`;
+      };
+      input.oninput();
+    }
     root.querySelector('#setpick').onchange = (event) => { location.hash = `#/extension/${encodeURIComponent(event.target.value)}`; };
   }
 
