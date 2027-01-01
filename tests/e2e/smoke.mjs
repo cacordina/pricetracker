@@ -492,6 +492,25 @@ await check('fiche : une ancienne référence Cardmarket ouvre la carte qui la r
   await go(back);
   await page.locator('#buying summary').waitFor();
 });
+await check('collection et envies : une ancienne référence est remplacée en un toucher', async () => {
+  const back = new URL(page.url()).hash;
+  const ids = await page.evaluate(async () => {
+    const catalog = await (await import('./lib/data.js')).loadCatalog(), { holdings, wishes } = window.__store;
+    const now = catalog.cards.find((c) => !holdings.has(c.id) && !wishes.has(c.id)).id;
+    (catalog.aliases ??= {})[2] = now;
+    holdings.set(2, { id_product: 2, qty: 2, paid_cents: 700, bought_on: null }); wishes.set(2, { id_product: 2, target_cents: 300 });
+    return { now };
+  });
+  for (const [hash, what, expected] of [['#/collection', 'holdings', { qty: 2, paid_cents: 700 }], ['#/envies', 'wishes', { target_cents: 300 }]]) {
+    await go(hash);
+    await page.click('#stale-fix'); await page.locator('#stale-fix').waitFor({ state: 'detached' });
+    const [old, row] = await page.evaluate(([what, now]) => [window.__store[what].has(2), window.__store[what].get(now)], [what, ids.now]);
+    expect(!old && Object.entries(expected).every(([k, v]) => row?.[k] === v), `${what} : ${old} ${JSON.stringify(row)}`);
+    await page.evaluate(([what, now]) => window.__store[what].delete(now), [what, ids.now]);
+  }
+  await go(back);
+  await page.locator('#buying summary').waitFor();
+});
 await check('fiche : un montant ou une date illisible est refusé, sans effacer ce qui est enregistré', async () => {
   const bought = page.locator('#bought'), saved = () => page.evaluate(() => JSON.stringify([...window.__store.holdings.values()][1]));
   await page.click('#buying summary');

@@ -24,6 +24,11 @@ globalThis.fetch = async (input, init = {}) => {
     return reply(gone ? [{ paid_cents: gone.paid_cents, bought_on: gone.bought_on }] : []);
   }
   const sent = JSON.parse(init.body);
+  if (init.method === 'PATCH') {
+    const id = Number(url.searchParams.get('id_product').slice(3)), old = table.get(id);
+    if (old) { table.delete(id); table.set(sent.id_product ?? id, { ...old, ...sent }); }
+    return reply(null, 200);
+  }
   table.set(sent.id_product, { paid_cents: null, bought_on: null, ...table.get(sent.id_product), ...sent });
   return reply(null, 201);
 };
@@ -47,7 +52,7 @@ window.supabase = {
     return client;
   },
 };
-const { setHolding, listHoldings, listWishes, lastKnown, getSession, signOut } = await import('../site/lib/store.js');
+const { setHolding, moveRow, listHoldings, listWishes, lastKnown, getSession, signOut } = await import('../site/lib/store.js');
 const purchase = () => [table.get(1)?.paid_cents, table.get(1)?.bought_on];
 const reset = () => { table.clear(); table.set(1, { ...row }); };
 
@@ -62,6 +67,13 @@ test('collection : une carte retirée puis remise garde son prix et sa date d’
   assert.deepEqual(purchase(), [1250, '2026-12-01']);
   assert.equal(await setHolding(1, 2), null); // ensuite l'achat enregistré n'est plus touché
   assert.deepEqual(purchase(), [1250, '2026-12-01']);
+});
+
+test('collection : changer de référence garde quantité et achat, et ne touche que cette carte', async () => {
+  reset();
+  table.set(3, { id_product: 3, qty: 4, paid_cents: null, bought_on: null });
+  await moveRow('holdings', 1, 2);
+  assert.deepEqual([...table.values()].sort((a, b) => a.id_product - b.id_product), [{ ...row, id_product: 2 }, { id_product: 3, qty: 4, paid_cents: null, bought_on: null }]);
 });
 
 test('collection : bien plus tard, ou sur un autre compte, l’ancien achat ne revient pas', async () => {

@@ -36,6 +36,13 @@ export async function setPurchase(id, { paidCents, boughtOn }) { Object.assign(h
 export const listWishes = async () => { await answered(); return [...wishes.values()].map((w) => ({ ...w })); };
 export async function setWish(id, target) { wishes.set(id, { id_product: id, target_cents: target }); }
 export async function removeWish(id) { wishes.delete(id); }
+export async function moveRow(what, from, to) {
+  const rows = what === 'holdings' ? holdings : wishes;
+  if (rows.has(to)) throw new StoreError('Service indisponible, réessayez.'); // clé déjà prise, comme dans la base
+  const row = rows.get(from);
+  rows.delete(from);
+  if (row) rows.set(to, { ...row, id_product: to });
+}
 export async function savePushSubscription() {}
 export async function removePushSubscription() {}
 // `localStorage.lastKnown` : une copie de la collection existe sur l'appareil.

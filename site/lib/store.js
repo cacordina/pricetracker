@@ -257,6 +257,13 @@ export async function removeWish(idProduct) {
   await run((db) => db.from('wishes').delete().eq('id_product', idProduct));
 }
 
+/** Change la référence Cardmarket d'une ligne (`what` = "holdings" | "wishes"), d'un seul coup : quantité, achat et prix cible suivent. */
+export async function moveRow(what, from, to) {
+  requireFresh(what);
+  await requireSession();
+  await run((db) => db.from(what).update({ id_product: to }).eq('id_product', from));
+}
+
 /** Enregistre l'abonnement aux notifications de cet appareil (objet rendu par pushManager.subscribe). */
 export async function savePushSubscription(subscription) {
   await requireSession();
