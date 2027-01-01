@@ -23,11 +23,19 @@ export function filterPanel(groups, { open = false } = {}) {
   return `<details class="filters"${open ? ' open' : ''}>
     <summary><span class="ico" aria-hidden="true">⚙︎</span> Filtres <span class="muted">${esc(summary)}</span></summary>
     ${groups.map((g) => `<div class="frow"><span class="flabel">${esc(g.label)}</span>${g.html ?? chips(g.key, g.options, g.value)}</div>`).join('')}
+    <div class="frow"><button type="button" class="btn show-results">Voir les résultats</button></div>
   </details>`;
 }
 
 /** Retient l'ouverture du panneau de filtres d'un écran. */
 export function trackPanel(root, state) {
+  root.addEventListener('click', (event) => {
+    const panel = event.target.closest('.show-results')?.closest('details.filters');
+    if (!panel) return;
+    state.open = panel.open = false;
+    panel.querySelector('summary').focus({ preventScroll: true });
+    panel.scrollIntoView();
+  });
   root.addEventListener('toggle', (event) => {
     if (event.target.matches?.('details.filters')) state.open = event.target.open;
   }, true);

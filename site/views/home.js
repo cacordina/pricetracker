@@ -35,7 +35,7 @@ export async function render(root, { catalog, snapshot, store }) {
   function draw() {
     ({ holdings, wishes, mine, waiting } = state);
     patchHtml(root, `
-    <a class="searchbox" href="#/recherche">${ICON.search}Rechercher un nom, une série, un numéro</a>
+    <a class="searchbox" aria-label="Rechercher une carte par nom, extension ou numéro" href="#/recherche">${ICON.search}Nom, extension ou numéro</a>
     ${block('hero', hero())}
     <div class="quick">
       <a href="#/ajout">${ICON.add}Ajouter</a>

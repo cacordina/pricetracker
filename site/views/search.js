@@ -15,7 +15,8 @@ const RARITY_CHIPS = [{ value: 'AR', label: 'AR' }, { value: 'SAR', label: 'SAR'
 let lastQuery = '';
 
 export async function render(root, { catalog, snapshot, store }) {
-  const prefs = loadPrefs('search', { rarities: null, sort: 'relevance', maxEuros: 0, own: 'all' }); // rarities null = toutes
+  const defaults = { rarities: null, sort: 'relevance', maxEuros: 0, own: 'all' };
+  const prefs = loadPrefs('search', defaults); // rarities null = toutes
   let mine = await mineSoon(store, (late) => { mine = late; draw(); }, { required: prefs.own !== 'all' });
   root.innerHTML = `
     <h1>Recherche</h1>
@@ -53,7 +54,8 @@ export async function render(root, { catalog, snapshot, store }) {
         const row = snapshot.cards[card.id];
         return cardRow(card, catalog.sets, { trend: priceOf(row), change: row?.[COL.d7] ?? null, acts: actionButtons(card, mine) });
       }).join('') + (all.length > LIMIT ? `<p class="muted" style="text-align:center;margin-top:12px">${LIMIT} premiers résultats : précisez la recherche ou les filtres.</p>` : '')
-      : `<p class="state">Aucune carte trouvée${filtered ? ' avec ces filtres' : ''}.</p>`;
+      : `<p class="state">Aucune carte trouvée${filtered ? ' avec ces filtres' : ''}.</p>
+         ${filtered ? '<button type="button" class="btn sec" id="reset-search">Effacer les filtres</button>' : ''}`;
   }
   /** Champ vide : de quoi reprendre où l'on en était. */
   function recent() {
@@ -72,6 +74,13 @@ export async function render(root, { catalog, snapshot, store }) {
   input.addEventListener('input', () => { lastQuery = input.value; draw(); });
   input.addEventListener('change', keep);
   results.addEventListener('click', (event) => {
+    if (event.target.closest('#reset-search')) {
+      Object.assign(prefs, defaults);
+      savePrefs('search', prefs);
+      panel.open = false;
+      draw();
+      filters.querySelector('summary').focus();
+    }
     if (event.target.closest('#forget')) { forgetRecent(); draw(); }
     if (event.target.closest('a.row')) keep();
   });

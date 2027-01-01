@@ -75,12 +75,15 @@ await check('accueil', async () => {
 });
 await check('accueil et navigation mobile', async () => {
   await go('#/accueil');
-  const prefs = await page.evaluate(() => ['home', 'market'].map(k => [k, localStorage.getItem(k)]));
+  const prefs = await page.evaluate(() => ['home', 'market', 'search'].map(k => [k, localStorage.getItem(k)]));
   try {
     await page.click('[data-trend=down]');
     await page.locator('[data-trend=down][aria-pressed=true]').waitFor();
     await page.click('#to-market');
     await page.locator('[data-group=tab] [data-value=down][aria-pressed=true]').waitFor();
+    await page.click('details.filters summary');
+    await page.click('details.filters .show-results');
+    expect(await page.locator('details.filters:not([open]) summary:focus').count(), 'retour aux résultats');
     await page.click('.tabs [data-tab=collection]');
     await page.click('#to-cards');
     expect(await page.locator('#inventory h2:focus').count(), 'focus sur Mes cartes');
@@ -90,6 +93,14 @@ await check('accueil et navigation mobile', async () => {
     await page.waitForFunction(() => window.scrollY === 0);
     await page.click('.tabs [data-tab=accueil]');
     await page.locator('[data-trend=down][aria-pressed=true]').waitFor();
+    await page.click('.searchbox');
+    await page.fill('#q', 'zzzzzzzzzzzzz');
+    await page.click('[data-group=rarity] [data-value=all]');
+    await page.click('[data-group=rarity] [data-value=AR]');
+    await page.click('#reset-search');
+    expect(await page.inputValue('#q') === 'zzzzzzzzzzzzz', 'requête conservée');
+    expect(await page.locator('[data-group=rarity] [data-value=all][aria-pressed=true]').count(), 'filtres effacés');
+    await page.fill('#q', '');
   } finally {
     await page.evaluate(items => {
       for (const [k, v] of items) v === null ? localStorage.removeItem(k) : localStorage.setItem(k, v);
