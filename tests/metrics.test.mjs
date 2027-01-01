@@ -287,6 +287,17 @@ test('image : TCGdex d’abord, sinon image de secours TCGplayer', () => {
   assert.deepEqual(m.imageUrls({ s: 'B', n: '001' }, sets), []);
   assert.equal(m.imageUrl({ s: 'B', n: '001', g: 55 }, sets), 'https://tcgplayer-cdn.tcgplayer.com/product/55_200w.jpg');
 });
+test('searchCards : le nom français d’un personnage ne trouve pas une attaque qui lui ressemble', () => {
+  const catalog = { sets: { A: { ja: 'A', en: 'A', date: '2024-01-01' } }, cards: [
+    { id: 1, s: 'A', n: '1', ja: 'アカマツ', en: 'Crispin' }, { id: 2, s: 'A', n: '2', ja: 'ヒトモシ', en: 'Litwick [Will-O-Wisp]' },
+    { id: 3, s: 'A', n: '3', ja: 'ウィル', en: 'Will' }, { id: 4, s: 'A', n: '4', ja: 'ヒカリ', en: 'Dawn' },
+    { id: 5, s: 'A', n: '5', ja: 'ネクロズマ', en: 'Dawn Wings Necrozma GX' }, { id: 6, s: 'A', n: '6', ja: 'キノガッサ', en: 'Breloom [Dawn Punch]' },
+  ] };
+  const ids = (q) => m.searchCards(catalog, q).map((c) => c.id);
+  assert.deepEqual(ids('rubepin'), [1]);
+  assert.deepEqual(ids('clement'), [3]);
+  assert.deepEqual(ids('aurore'), [4]);
+});
 test('displayName : nom français en priorité ; recherche par nom français', () => {
   assert.equal(m.displayName({ fr: 'Nymphali ex', en: 'Sylveon ex [x]', ja: 'ニンフィアex' }), 'Nymphali ex');
   const cat = { sets: { A: {} }, cards: [{ id: 1, s: 'A', n: '1', ja: 'ニンフィアex', en: 'Sylveon ex', fr: 'Nymphali ex' }] };
