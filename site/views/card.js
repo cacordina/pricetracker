@@ -1,7 +1,7 @@
 // Fiche d'une carte : image, prix, courbe, liens Cardmarket et eBay, collection et envies.
 import { loadHistory, loadUsSnapshot, loadUsHistory } from '../lib/data.js';
 import { COL, priceOf, priceSource, displayName, RARITY_LABEL } from '../lib/model.js';
-import { formatEuro, formatPct, formatUsd } from '../lib/format.js';
+import { formatEuro, formatPct, formatGap, formatUsd } from '../lib/format.js';
 import { cardmarketUrl, ebaySoldUrl, vintedUrl } from '../lib/links.js';
 import { alignTo } from '../lib/series.js';
 import { usdToEur, usGap } from '../lib/market.js';
@@ -20,7 +20,7 @@ const SOURCE_LABEL = {
 };
 
 export async function render(root, { catalog, snapshot, store, param }) {
-  const id = Number(param);
+  const asked = Number(param), id = catalog.byId.has(asked) ? asked : catalog.aliases?.[asked] ?? asked; // ancienne référence Cardmarket : sa remplaçante
   const card = catalog.byId.get(id);
   if (!card) {
     root.innerHTML = `<p class="state">Carte inconnue (n° ${esc(param)}).<br>Elle n’est pas, ou plus, dans le catalogue japonais.</p>
@@ -34,7 +34,7 @@ export async function render(root, { catalog, snapshot, store, param }) {
   const price = priceOf(row);
   const priced = price !== null;
   const source = priceSource(row);
-  const nav = neighbours(id);
+  const nav = neighbours(asked);
   const arrival = takeArrival();
   if (arrival) root.classList.add(`arrive-${arrival}`);
   root.innerHTML = `
@@ -49,7 +49,7 @@ export async function render(root, { catalog, snapshot, store, param }) {
         ${priced ? `
           <div class="big" style="margin-top:10px">${formatEuro(price)}</div>
           <div class="muted" style="font-size:12px">${SOURCE_LABEL[source]}</div>
-          ${row[COL.lowDays] ? `<div style="margin:4px 0"><span class="tag">Au plus bas depuis ${row[COL.lowDays]} jours</span> <span class="muted" style="font-size:12px">${formatPct(row[COL.lowGap])} sous la médiane</span></div>` : ''}
+          ${row[COL.lowDays] ? `<div style="margin:4px 0"><span class="tag">Au plus bas depuis ${row[COL.lowDays]} jours</span> <span class="muted" style="font-size:12px">${formatGap(row[COL.lowGap])} sous la médiane</span></div>` : ''}
           <div>${row[COL.d7] === null && row[COL.d30] === null
             ? '<span class="muted" style="font-size:13px">Variations après 7 jours de relevés</span>'
             : `${pctSpan(row[COL.d7])} <span class="muted">7 j</span> &nbsp; ${pctSpan(row[COL.d30])} <span class="muted">30 j</span>`}</div>

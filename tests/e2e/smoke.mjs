@@ -451,6 +451,22 @@ await check('fiche : prix et date d’achat repliés, résumés une fois enregis
   await page.click('[data-act=purchase]'); await page.waitForTimeout(200);
   expect(!await page.locator('#paid').isVisible() && /Payé 3,00/.test(await summary.innerText()), `résumé : ${await summary.innerText()}`);
 });
+await check('fiche : une ancienne référence Cardmarket ouvre la carte qui la remplace ; l’écart à la médiane est dit sans signe', async () => {
+  const found = await page.evaluate(async () => {
+    const { loadCatalog, loadSnapshot } = await import('./lib/data.js');
+    const [catalog, snapshot] = [await loadCatalog(), await loadSnapshot()];
+    const [old, now] = Object.entries(catalog.aliases ?? {})[0] ?? [1, catalog.cards[0].id];
+    (catalog.aliases ??= {})[old] = now;
+    snapshot.cards[now] = [100, 100, 100, 100, 120, null, null, 30, -25.6];
+    return { old, number: catalog.byId.get(now).n };
+  });
+  const back = new URL(page.url()).hash;
+  await go(`#/carte/${found.old}`);
+  const text = (await page.locator('.card-head').innerText()).replace(/\s/g, ' ');
+  expect(text.includes(found.number) && text.includes(' 25,6 % sous la médiane') && !text.includes('−25,6'), `fiche : ${text}`);
+  await go(back);
+  await page.locator('#buying summary').waitFor();
+});
 await check('fiche : un montant ou une date illisible est refusé, sans effacer ce qui est enregistré', async () => {
   const bought = page.locator('#bought'), saved = () => page.evaluate(() => JSON.stringify([...window.__store.holdings.values()][1]));
   await page.click('#buying summary');
