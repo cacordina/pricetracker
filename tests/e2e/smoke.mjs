@@ -595,6 +595,14 @@ await check('scanner en rafale : la pile s’affiche et s’ajoute d’un coup',
   expect((await page.locator('#modes .chip.on').innerText()) === 'En rafale', 'mode rafale non retenu');
   expect(await page.locator('.pile-row').count() === 2, 'pile non affichée');
   expect((await page.locator('.pile-head').innerText()).includes('3 cartes'), 'total de la pile');
+  await page.click('#result summary');
+  await page.fill('#result input', '15,50');
+  expect((await page.innerText('.lot-gap')).length > 0, 'écart absent');
+  await page.click('[data-act=review]');
+  await page.locator('[data-act=confirm]').first().click();
+  expect(await page.locator('.pile-row').count() === 1, 'ligne validée encore à vérifier');
+  await page.click('[data-act=review]');
+  expect(await page.inputValue('#result input') === '15,50', 'prix demandé perdu après correction');
   await page.click('.pile-row >> nth=1 >> [data-act=more]');
   expect((await page.locator('.pile-head').innerText()).includes('4 cartes'), '+ dans la pile');
   // Collection modifiée depuis l'ouverture du scanner (ajout rapide, autre appareil) : la pile s'ajoute à la quantité actuelle.

@@ -2,7 +2,8 @@
 // corrigées, comptées, puis ajoutées d'un coup à la collection. Gardée sur l'appareil (aller voir une fiche, app fermée par le téléphone…).
 import { pushToPile, pileTotal, savePileTo, ownedNow } from '../lib/scan.js';
 import { displayName } from '../lib/model.js';
-import { formatEuro } from '../lib/format.js';
+import { lotSummary, lotOffer, needsReview } from '../lib/lot.js';
+import { formatEuro, formatPct } from '../lib/format.js';
 import { cardImg, esc } from '../lib/ui.js';
 import { toast } from '../lib/toast.js';
 
@@ -36,18 +37,56 @@ export function createPile({ box, catalog, price, store, owned, connected, activ
     pile.splice(pile.indexOf(entry), 1);
   }
 
+  // Garder le champ et le clavier ouverts même pendant les corrections OCR.
+  const panel = document.createElement('details');
+  panel.className = 'box';
+  panel.innerHTML = `<summary>Analyser le lot</summary>
+    <div class="lot-counts"></div>
+    <label class="line">Prix demandé (€) <input class="small" type="text" inputmode="decimal" maxlength="11" placeholder="0,00"></label>
+    <div class="lot-gap" aria-live="polite"></div>
+    <small class="muted">Cote Cardmarket hors frais. Le prix de revente dépend de l’état.</small>`;
+  const offer = panel.querySelector('input');
+  const list = document.createElement('div');
+  const headline = document.createElement('div');
+  headline.className = 'pile-head';
+  let reviewing = false;
+
+  function drawAnalysis({ total, distinct, duplicates }) {
+    const label = connected() ? 'Nouvelles références' : 'Références distinctes';
+    panel.querySelector('.lot-counts').innerHTML = `<div class="line">${label}<b>${distinct}</b></div>
+      <div class="line">${duplicates.count} doublon${duplicates.count > 1 ? 's' : ''}${connected() ? '' : ' dans le lot'}<b>${formatEuro(duplicates.unpriced ? null : duplicates.cents)}</b></div>`;
+    offer.oninput = () => {
+      const out = panel.querySelector('.lot-gap');
+      const result = lotOffer(total, offer.value);
+      if (!offer.value.trim()) out.textContent = '';
+      else if (!result) out.textContent = 'Montant attendu en euros, par exemple 12,50.';
+      else if (result.gap === null) out.textContent = 'Écart indisponible · lot partiellement coté.';
+      else out.textContent = `Écart · ${formatEuro(result.gap)}${result.pct === null ? '' : ` (${formatPct(result.pct)} du prix demandé)`}`;
+    };
+    offer.oninput();
+  }
+
   function draw(message = '') { drawBox(message); onChange(); }
   function drawBox(message) {
-    const total = pileTotal(pile, (id) => price(catalog.byId.get(id)));
+    const analysis = lotSummary(pile, (id) => price(catalog.byId.get(id)), connected() ? owned() : null);
+    const { total } = analysis;
     const hint = '<div class="muted" style="text-align:center">Présentez les cartes l’une après l’autre dans le cadre : chacune rejoint la pile, sans rien toucher. Deux fois la même carte de suite : touchez + dans la pile.</div>';
     if (!pile.length) {
+      reviewing = false;
+      offer.value = '';
+      panel.open = false;
       box.innerHTML = `${message ? `<div class="banner">${esc(message)}</div>` : ''}${hint}`;
       return;
     }
-    const rows = pile.map((entry) => {
+    if (panel.parentNode !== box) box.replaceChildren(headline, panel, list);
+    drawAnalysis(analysis);
+    const pending = pile.filter(needsReview);
+    if (!pending.length) reviewing = false;
+    const rows = (reviewing ? pending : pile).map((entry) => {
       const card = catalog.byId.get(entry.id);
       const have = owned().get(entry.id) ?? 0;
-      const status = entry.check === 'checking' ? '' : entry.check === 'corrected' ? ' · <span class="up">corrigée</span>' : entry.check === 'confirmed' ? ' · <span class="up">✓ n°</span>' : '';
+      const status = entry.picked ? ' · validée' : entry.check === 'corrected' ? ' · <span class="up">corrigée</span>'
+        : entry.check === 'confirmed' ? ' · <span class="up">✓ n°</span>' : ' · À vérifier';
       const alternatives = openEntry === entry && entry.others.length ? `<div class="grid pile-alts">${entry.others.map((id) => {
         const c = catalog.byId.get(id);
         return c ? `<button type="button" class="tile choice" data-act="swap" data-of="${entry.id}" data-id="${id}">
@@ -57,17 +96,19 @@ export function createPile({ box, catalog, price, store, owned, connected, activ
         ${cardImg(card, catalog.sets)}
         <div class="name"><b>${esc(displayName(card))}</b>
           <div class="muted">${esc(card.s)} ${esc(card.n)}${status}${have ? ` · déjà ×${have}` : ''}</div>
+          ${needsReview(entry) ? `<button type="button" class="link" data-act="confirm" data-of="${entry.id}">Valider</button> ` : ''}
           ${entry.others.length ? `<button type="button" class="link" data-act="alts" data-of="${entry.id}">${openEntry === entry ? 'Masquer' : 'Pas la bonne ?'}</button>` : ''}</div>
         <div class="price">${formatEuro(price(card) === null ? null : price(card) * entry.qty)}
           <span class="stepper"><button type="button" data-act="less" data-of="${entry.id}" aria-label="Un exemplaire de moins">−</button><b>${entry.qty}</b><button type="button" data-act="more" data-of="${entry.id}" aria-label="Un exemplaire de plus">+</button></span></div>
       </div>${alternatives}`;
     }).join('');
-    box.innerHTML = `
-      <div class="pile-head"><span><b>${total.count} carte${total.count > 1 ? 's' : ''}</b> · ${formatEuro(total.cents)}${total.unpriced ? ` <span class="muted">(${total.unpriced} sans prix)</span>` : ''}</span>
-        <button type="button" class="link" data-act="clear">Vider la pile</button></div>
+    headline.innerHTML = `<span><b>${total.count} carte${total.count > 1 ? 's' : ''}</b> · ${formatEuro(total.unpriced === total.count ? null : total.cents)}${total.unpriced ? ` <span class="muted">(${total.unpriced} sans prix)</span>` : ''}</span>
+        <button type="button" class="link" data-act="clear">Vider la pile</button>`;
+    list.innerHTML = `
+      ${pending.length ? `<button class="link" data-act="review" aria-pressed="${reviewing}">${reviewing ? 'Revoir toute la pile' : `À vérifier · ${pending.length}`}</button>` : ''}
       ${message ? `<div class="banner">${esc(message)}</div>` : ''}
       ${rows}
-      ${connected()
+      ${reviewing ? '' : connected()
         ? `<button type="button" class="btn" data-act="addall"${saving ? ' disabled' : ''}>${saving ? 'Enregistrement…' : 'Tout ajouter à ma collection'}</button>`
         : '<a class="btn" href="#/connexion">Se connecter pour ajouter la pile à ma collection</a>'}
       ${hint}`;
@@ -158,6 +199,15 @@ export function createPile({ box, catalog, price, store, owned, connected, activ
     /** Un bouton de la pile a été touché (`data` : son dataset) ; faux si ce n'en est pas un. */
     act(data) {
       const { act } = data, entry = pile.find((e) => e.id === Number(data.of)); // par carte : la pile a pu avancer pendant l'appui
+      if (act === 'review') { reviewing = !reviewing; draw(); return true; }
+      if (act === 'confirm' && entry) {
+        entry.picked = true;
+        entry.check = null;
+        openEntry = null;
+        save();
+        draw();
+        return true;
+      }
       if (act === 'addall') { add(); return true; }
       if (act === 'clear') {
         const gone = pile.splice(0), { count } = pileTotal(gone, () => null);
