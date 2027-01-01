@@ -163,17 +163,23 @@ export async function render(root, { catalog, snapshot, store, refresh }) {
     if (!(group in prefs)) return;
     prefs[group] = value;
     savePrefs('collection', prefs);
-    draw();
+    if (group !== 'range') { draw(); return; }
+    // La période ne touche ni aux cartes ni aux comptes : les redessiner bloquait l'écran près d'une seconde pour une grande collection.
+    for (const chip of root.querySelectorAll('[data-group=range] .chip')) {
+      chip.classList.toggle('on', chip.dataset.value === value);
+      chip.setAttribute('aria-pressed', chip.dataset.value === value);
+    }
+    drawPrices();
   });
   // L'album s'ouvre sur les mêmes raretés que la complétion affichée ici.
   root.addEventListener('click', (event) => {
     if (event.target.closest('a.meter-row')) savePrefs('album', { ...loadPrefs('album', { show: 'all' }), rarities: prefs.done });
   });
-  root._draw = draw;
+  root._draw = drawPrices;
   read();
   draw();
 }
 
 export function mounted(root) {
-  root._draw?.(); // redessine une fois dans la page, pour que la courbe connaisse sa largeur
+  root._draw?.(); // la courbe, redessinée une fois dans la page pour connaître sa largeur
 }

@@ -7,7 +7,7 @@
  *   drop   : elle perd au moins 15 % en 7 jours, même sans cible.
  */
 import { displayName } from '../../site/lib/model.js';
-import { formatEuro, formatPct } from '../../site/lib/format.js';
+import { formatEuro, formatPct, formatGap } from '../../site/lib/format.js';
 import { lowestSince } from '../../site/lib/series.js';
 import { pctChange } from './snapshot.mjs';
 
@@ -77,7 +77,7 @@ export function messages(list) {
       const [e] = items;
       const where = `${displayName(e.card)} (${e.card.s} ${e.card.n})`;
       const msg = e.kind === 'low'
-        ? { title: `Au plus bas depuis ${e.days} jours`, body: `${where} : ${formatEuro(e.trend)}, ${formatPct(e.gapPct)} sous sa médiane sur ${e.days} jours` }
+        ? { title: `Au plus bas depuis ${e.days} jours`, body: `${where} : ${formatEuro(e.trend)}, ${formatGap(e.gapPct)} sous sa médiane sur ${e.days} jours` }
         : e.kind === 'drop'
         ? { title: `${formatPct(e.change)} en 7 jours`, body: `${where} : ${formatEuro(e.trend)}` }
         : { title: 'Prix cible atteint', body: `${where} : ${formatEuro(e.trend)}, cible ${formatEuro(e.target)}` };

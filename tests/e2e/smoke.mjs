@@ -230,6 +230,7 @@ await check('toutes les AR : extensions repliables', async () => {
   const groups = page.locator('details.setgroup');
   expect(await groups.count() > 5, 'pas d’extensions');
   expect(await page.locator('details.setgroup[open]').count() === 0, 'extensions dépliées par défaut');
+  expect(await page.locator('details.setgroup .tile').count() === 0, 'vignettes préparées dans des extensions repliées');
   await groups.first().locator('summary').click(); await page.waitForTimeout(200);
   expect(await groups.first().locator('.tile').first().isVisible(), 'cartes invisibles après dépliage');
 });
@@ -278,6 +279,14 @@ await check('collection : les cartes s’affichent sans attendre les historiques
   } finally {
     release();
     await page.unroute('**/data/history/**');
+  }
+});
+await check('collection : changer de période met à jour la variation et la puce choisie', async () => {
+  await go('#/collection');
+  for (const [value, label] of [['7', 'sur 7 j'], ['all', 'depuis le début'], ['30', 'sur 30 j']]) {
+    await page.click(`[data-group=range] [data-value="${value}"]`);
+    expect((await page.innerText('#stats')).toLowerCase().includes(label), `variation : ${await page.innerText('#stats')}`);
+    expect(await page.locator('[data-group=range] .chip.on').getAttribute('data-value') === value && await page.locator('[data-group=range] [aria-pressed=true]').count() === 1, 'période choisie non marquée');
   }
 });
 await check('envies', async () => { await go('#/envies'); expect(await page.locator('#view .row').count() === 1, 'l’envie'); });
@@ -450,6 +459,22 @@ await check('fiche : prix et date d’achat repliés, résumés une fois enregis
   expect(await page.inputValue('#paid') === '3' && await page.locator('#paid').isVisible(), 'saisie perdue ou repliée par +');
   await page.click('[data-act=purchase]'); await page.waitForTimeout(200);
   expect(!await page.locator('#paid').isVisible() && /Payé 3,00/.test(await summary.innerText()), `résumé : ${await summary.innerText()}`);
+});
+await check('fiche : une ancienne référence Cardmarket ouvre la carte qui la remplace ; l’écart à la médiane est dit sans signe', async () => {
+  const found = await page.evaluate(async () => {
+    const { loadCatalog, loadSnapshot } = await import('./lib/data.js');
+    const [catalog, snapshot] = [await loadCatalog(), await loadSnapshot()];
+    const [old, now] = Object.entries(catalog.aliases ?? {})[0] ?? [1, catalog.cards[0].id];
+    (catalog.aliases ??= {})[old] = now;
+    snapshot.cards[now] = [100, 100, 100, 100, 120, null, null, 30, -25.6];
+    return { old, number: catalog.byId.get(now).n };
+  });
+  const back = new URL(page.url()).hash;
+  await go(`#/carte/${found.old}`);
+  const text = (await page.locator('.card-head').innerText()).replace(/\s/g, ' ');
+  expect(text.includes(found.number) && text.includes(' 25,6 % sous la médiane') && !text.includes('−25,6'), `fiche : ${text}`);
+  await go(back);
+  await page.locator('#buying summary').waitFor();
 });
 await check('fiche : un montant ou une date illisible est refusé, sans effacer ce qui est enregistré', async () => {
   const bought = page.locator('#bought'), saved = () => page.evaluate(() => JSON.stringify([...window.__store.holdings.values()][1]));

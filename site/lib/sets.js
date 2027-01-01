@@ -1,6 +1,9 @@
 // Extensions et grandes séries : vue d'ensemble, cartes d'une extension, album des AR / SAR.
 import { priceOf } from './model.js';
 
+const numbers = new Intl.Collator('fr', { numeric: true }); // créé une fois : bien plus rapide que localeCompare à chaque comparaison
+const byNumber = (a, b) => numbers.compare(a.card.n, b.card.n);
+
 /**
  * Album d'une ou plusieurs raretés : toutes les cartes, groupées par extension (récentes d'abord),
  * triées par numéro, avec la quantité possédée. `show` = "all" | "missing" | "owned" filtre les cartes
@@ -20,7 +23,7 @@ export function album(catalog, holdings, { rarities, show = 'all' }) {
   }
   return [...groups.values()]
     .filter((g) => g.cards.length)
-    .map((g) => ({ ...g, cards: g.cards.sort((a, b) => a.card.n.localeCompare(b.card.n, 'fr', { numeric: true })) }))
+    .map((g) => ({ ...g, cards: g.cards.sort(byNumber) }))
     .sort((a, b) => (catalog.sets[b.set]?.date ?? '').localeCompare(catalog.sets[a.set]?.date ?? '') || a.set.localeCompare(b.set));
 }
 
@@ -103,7 +106,6 @@ export function setCards(catalog, snapshot, holdings, setId, { rarities = null, 
     .filter((c) => c.s === setId && (!rarities || rarities.includes(c.r)))
     .map((card) => ({ card, qty: qty.get(card.id) ?? 0, price: priceOf(snapshot.cards[card.id]) }))
     .filter((i) => show === 'all' || (show === 'owned') === i.qty > 0);
-  const byNumber = (a, b) => a.card.n.localeCompare(b.card.n, 'fr', { numeric: true });
   if (sort === 'num') return items.sort(byNumber);
   const sign = sort === 'asc' ? 1 : -1;
   return items.sort((a, b) => {

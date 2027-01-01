@@ -71,7 +71,7 @@ test('alertes : une envie sans cible prévient le jour où elle devient la moins
   assert.deepEqual(events.map((e) => [e.kind, e.days, e.gapPct]), [['low', 30, -25.6]]);
   const msg = messages(events).get('a');
   assert.equal(msg.title, 'Au plus bas depuis 30 jours');
-  assert.match(plainText(msg.body), /^Nymphali ex \(SV8a 212\) : 90,00 €, −25,6 % sous sa médiane sur 30 jours$/);
+  assert.match(plainText(msg.body), /^Nymphali ex \(SV8a 212\) : 90,00 €, 25,6 % sous sa médiane sur 30 jours$/);
   // Déjà au plus bas la veille : pas de nouvelle alerte.
   const again = long(8900, 9000);
   assert.equal(wishEvents({ wishes: [{ user_id: 'a', id_product: 1, target_cents: null }], byId, histories: hist(again), date: again.dates.at(-1) }).length, 0);
