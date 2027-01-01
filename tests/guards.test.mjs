@@ -37,3 +37,10 @@ test('fraîcheur : la veille est normale, au-delà c’est un retard signalé', 
   assert.match(checkFresh({ date: null, today: '2026-12-14' }), /Aucun prix/);
   assert.equal(checkFresh({ date: '2026-12-31', today: '2027-01-01' }), null); // passage d'année
 });
+
+test('fraîcheur : une date invalide ou future déclenche une erreur', async () => {
+  const { checkFresh } = await import('../scripts/lib/guards.mjs');
+  const today = '2027-03-01';
+  assert.ok(checkFresh({ today, date: '2027-02-29' }));
+  assert.ok(checkFresh({ today, date: '2027-03-02' }));
+});

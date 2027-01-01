@@ -95,3 +95,23 @@ test('ingestUs : sans BCE, le taux précédent est gardé ; tcgcsv en panne, rie
   const half = fakeFetch({ stamp: '2026-11-10T23:30:00+0000', down: ['https://tcgcsv.com/tcgplayer/85/501/prices'] }); // 1 carte sur 3 : refusé
   await assert.rejects(ingestUs({ dataDir: dir, catalog, fetchImpl: half, delayMs: 0 }), /Seulement 1/);
 });
+
+test('même publication : un groupe en panne est récupéré sans ajouter de date', async () => {
+  const dataDir = await mkdtemp(join(tmpdir(), 'us-'));
+  const cards = [...catalog.cards, { id: 11, s: 'SV8a', g: 9001 }, { id: 12, s: 'SV8a', g: 9002 }];
+  const run = (options) => ingestUs({ dataDir, catalog: { cards }, fetchImpl: fakeFetch(options), delayMs: 0, today: '2026-11-11' });
+  await run();
+  const stamp = '2026-11-11T20:07:31+0000';
+  const partial = await run({ stamp, down: ['https://tcgcsv.com/tcgplayer/85/502/prices'] });
+  assert.equal(partial.priced, 4);
+  assert.deepEqual((await read(dataDir, 'snapshot.json')).failedGroups, ['M2']);
+  const recovered = await run({ stamp });
+  assert.equal(recovered.groups, 1);
+  assert.equal(recovered.priced, 5);
+  assert.equal((await run({ stamp })).unchanged, true);
+  assert.deepEqual((await read(dataDir, 'history', '2026', 'M2.json')).cards[5], [6000, 6000]);
+  await assert.rejects(run({ stamp: '2026-11-12' }), /futur/);
+  const { writeFile } = await import('node:fs/promises');
+  await writeFile(join(dataDir, 'us', 'snapshot.json'), '{');
+  await assert.rejects(run({ stamp }), /illisible/);
+});

@@ -11,7 +11,10 @@ let cv = null;
 try {
   cv = createRequire(import.meta.url)('@techstark/opencv-js');
   if (!cv.Mat) await new Promise((resolve) => { cv.onRuntimeInitialized = resolve; });
-} catch { cv = null; }
+} catch (error) {
+  if (process.env.REQUIRE_OPENCV) throw error;
+  cv = null;
+}
 const skip = cv ? false : 'OpenCV non installé';
 
 /** « Carte » fabriquée : bord jaune, fond sombre, taches de couleur tirées d'une graine. */

@@ -33,6 +33,11 @@ test('assemblage : historiques de l’ancien format publiés par année', async 
   assert.deepEqual((await read('history', '2026', 'SV8a.json')).dates, ['2026-12-31']);
   assert.deepEqual((await read('history', '2027', 'SV8a.json')).dates, ['2027-01-01']);
   assert.deepEqual(await read('us', 'history', '2027', 'SV8a.json'), us);
+  const { usVersion } = await read('snapshot.json');
+  assert.ok(usVersion);
+  await writeFile(join(data, 'us', 'snapshot.json'), JSON.stringify({ date: '2027-01-01', cards: { 1: 100 } }));
+  await assembleSite(data, out);
+  assert.notEqual((await read('snapshot.json')).usVersion, usVersion);
   const published = await read('catalog.json');
   assert.equal(published.cards, undefined); // publié en colonnes
   assert.deepEqual(unpackCatalog(published).cards, [{ id: 1, s: 'SV8a', n: '001' }]);

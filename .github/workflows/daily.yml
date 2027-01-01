@@ -65,6 +65,8 @@ jobs:
 
       - name: Enregistrer les données
         id: save
+        env:
+          ALERTS_READY: ${{ secrets.SUPABASE_SERVICE_KEY != '' && secrets.VAPID_PRIVATE_KEY != '' && vars.SUPABASE_URL != '' }}
         if: github.event_name != 'push'
         working-directory: data
         run: |
@@ -74,33 +76,52 @@ jobs:
           if git diff --cached --quiet; then
             echo "Rien de nouveau."
           else
-            # « nouveau jour » = nouveaux prix Cardmarket, pas une simple mise à jour TCGplayer (alertes envoyées une fois)
-            git diff --cached --quiet -- snapshot.json || echo "new=true" >> "$GITHUB_OUTPUT"
-            echo "changed=true" >> "$GITHUB_OUTPUT"
+            # Conserver le relevé à traiter dans le même commit que les prix.
+            if [ "$ALERTS_READY" = true ] && ! git diff --cached --quiet -- snapshot.json; then
+              mkdir -p .pending
+              cp snapshot.json ".pending/$(node -p "require('./snapshot.json').date").json"
+              git add .pending
+            fi
+            touch .publish-pending
+            git add .publish-pending
             git commit -q -m "données du $(node -p "require('./snapshot.json').date")"
             git push
           fi
+          if [ -f .publish-pending ]; then echo "publish=true" >> "$GITHUB_OUTPUT"; fi
 
-      # Seulement quand un nouveau jour vient d'être enregistré : le passage de rattrapage n'envoie rien deux fois.
-      # Avant la publication du site : un échec de publication ne doit pas faire perdre les alertes du jour.
-      # Sans les secrets, le script dit ce qui manque et s'arrête sans erreur.
-      - name: Alertes de prix cible
-        if: steps.save.outputs.new == 'true'
+      # Reprendre aussi les envois incomplets quand les prix sont inchangés.
+      - name: Alertes et résumés en attente
+        id: notify
+        if: steps.save.outcome == 'success'
         continue-on-error: true
         env:
           SUPABASE_URL: ${{ vars.SUPABASE_URL }}
           SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
           VAPID_PRIVATE_KEY: ${{ secrets.VAPID_PRIVATE_KEY }}
           VAPID_SUBJECT: ${{ vars.VAPID_SUBJECT }}
-        run: node scripts/notify.mjs --data data
+        run: node scripts/notify.mjs --data data --pending
+
+      - name: Enregistrer les confirmations, y compris après un envoi partiel
+        id: receipts
+        continue-on-error: true
+        if: always() && steps.save.outcome == 'success'
+        working-directory: data
+        run: |
+          if [ -d .pending ]; then
+            git add -A -- .pending
+            if ! git diff --cached --quiet; then
+              git commit -q -m "Suivi des notifications"
+              git push
+            fi
+          fi
 
       # Un passage planifié sans rien de nouveau ne republie pas le site (les autres déclenchements le republient).
       - name: Tous les tests, avant de publier le site
-        if: github.event_name != 'schedule' || steps.save.outputs.changed == 'true'
+        if: github.event_name != 'schedule' || steps.save.outputs.publish == 'true'
         run: node --test
       - name: Assembler le site
         id: assemble
-        if: github.event_name != 'schedule' || steps.save.outputs.changed == 'true'
+        if: github.event_name != 'schedule' || steps.save.outputs.publish == 'true'
         env:
           ALERTS_READY: ${{ secrets.SUPABASE_SERVICE_KEY != '' && secrets.VAPID_PRIVATE_KEY != '' && vars.SUPABASE_URL != '' }}
         run: node scripts/assemble-site.mjs data _site
@@ -121,6 +142,15 @@ jobs:
         if: steps.deploy.outcome == 'failure'
         uses: actions/deploy-pages@v5
 
+      # Une interruption avant cette étape laisse le marqueur pour le passage suivant.
+      - name: Confirmer la publication des données
+        if: steps.save.outputs.publish == 'true' && (steps.deploy.outcome == 'success' || steps.deploy_retry.outcome == 'success')
+        working-directory: data
+        run: |
+          git rm .publish-pending
+          git commit -q -m "Données publiées"
+          git push
+
       - name: Garder le projet Supabase actif
         if: always() && vars.SUPABASE_URL != ''
         continue-on-error: true
@@ -133,3 +163,7 @@ jobs:
       - name: Vérifier que les prix Cardmarket sont à jour
         if: github.event_name == 'schedule'
         run: node scripts/check-fresh.mjs --data data
+
+      - name: Signaler les notifications à reprendre
+        if: always() && (steps.notify.outcome == 'failure' || steps.receipts.outcome == 'failure')
+        run: exit 1

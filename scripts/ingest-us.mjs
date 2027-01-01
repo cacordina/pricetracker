@@ -1,12 +1,12 @@
 #!/usr/bin/env node
 // Prix de marché TCGplayer (États-Unis) : node scripts/ingest-us.mjs --data data
 // Complément des prix Cardmarket : fichiers à part (data/us/), une panne ici ne touche pas aux prix Cardmarket.
-// Rejouable : un même jour est simplement réécrit ; rien n'est retéléchargé si tcgcsv n'a pas changé depuis.
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
+// Rejouable : un même jour est simplement réécrit ; seuls les groupes en échec sont repris à publication identique.
+import { mkdir, rename, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-import { historyYears, readHistory, writeHistory } from './lib/history-store.mjs';
+import { historyYears, readHistory, readJson, writeHistory } from './lib/history-store.mjs';
 import { matchGroups } from './lib/tcgcsv.mjs';
 import { marketPrices, parseEcbRate, pricesByCard, putDay, checkUsDay } from './lib/tcgplayer.mjs';
 
@@ -15,7 +15,6 @@ const ECB_URL = 'https://www.ecb.europa.eu/stats/eurofxref/eurofxref-daily.xml';
 const HEADERS = { 'user-agent': 'jp-card-price-tracker' };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-const readJson = async (file) => { try { return JSON.parse(await readFile(file, 'utf8')); } catch { return null; } };
 const writeAtomic = async (file, value) => {
   await writeFile(`${file}.tmp`, JSON.stringify(value));
   await rename(`${file}.tmp`, file);
@@ -35,26 +34,37 @@ export async function ingestUs({ dataDir, catalog, fetchImpl = fetch, delayMs = 
 
   // tcgcsv n'a rien publié depuis le dernier relevé : inutile de tout retélécharger.
   const previous = await readJson(join(dataDir, 'us', 'snapshot.json'));
-  if (stamp && previous?.updated === stamp && previous.rate) {
+  if (stamp && previous?.updated === stamp && previous.rate && !previous.failedGroups?.length) {
     return { date: previous.date, priced: Object.keys(previous.cards).length, groups: 0, failed: 0, rate: previous.rate, unchanged: true };
   }
 
-  const setIds = [...new Set(catalog.cards.filter((c) => c.g).map((c) => c.s))];
+  const retry = stamp && previous?.updated === stamp && previous.failedGroups?.length
+    ? new Set(previous.failedGroups) : null;
+  const setIds = [...new Set(catalog.cards.filter((c) => c.g && (!retry || retry.has(c.s))).map((c) => c.s))];
   const groups = matchGroups((await get(`${TCGCSV}/tcgplayer/85/groups`)).results ?? [], setIds);
   const byProduct = new Map();
-  let failed = 0;
+  const failedGroups = retry ? setIds.filter((id) => !groups.has(id)) : [];
   for (const [setId, groupId] of groups) {
     try {
-      for (const [id, cents] of marketPrices((await get(`${TCGCSV}/tcgplayer/85/${groupId}/prices`)).results ?? [])) byProduct.set(id, cents);
+      const { results } = await get(`${TCGCSV}/tcgplayer/85/${groupId}/prices`);
+      if (!Array.isArray(results)) throw new Error('Réponse de prix incomplète');
+      for (const [id, cents] of marketPrices(results)) byProduct.set(id, cents);
     } catch (err) {
-      failed += 1;
+      failedGroups.push(setId);
       log(`${setId} : ${err.message}`);
     }
     await sleep(delayMs);
   }
   const prices = pricesByCard(catalog, byProduct);
+  const failed = failedGroups.length;
+  // Une relance ne doit pas effacer un groupe déjà reçu pour ce même relevé.
+  if (retry) {
+    for (const { id, s } of catalog.cards) {
+      if (!retry.has(s) && previous.cards[id] != null) prices.set(id, previous.cards[id]);
+    }
+  }
 
-  const problem = checkUsDay({ date, lastDate: previous?.date ?? null, count: prices.size, lastCount: previous ? Object.keys(previous.cards).length : null });
+  const problem = checkUsDay({ date, today, lastDate: previous?.date ?? null, count: prices.size, lastCount: previous ? Object.keys(previous.cards).length : null });
   if (problem) throw new Error(problem);
 
   // Taux BCE ; s'il manque, on garde le précédent (sa date le dit), sinon les prix restent en dollars seulement.
@@ -79,7 +89,7 @@ export async function ingestUs({ dataDir, catalog, fetchImpl = fetch, delayMs = 
   for (const [setId, history] of Object.entries(histories)) await writeHistory(historyDir, setId, history);
   await mkdir(join(dataDir, 'us'), { recursive: true });
   await writeAtomic(join(dataDir, 'us', 'snapshot.json'), {
-    date, ...(stamp ? { updated: stamp } : {}), rate: fx?.rate ?? null, rateDate: fx?.date ?? null, cards: Object.fromEntries(prices),
+    date, ...(failed ? { failedGroups } : {}), ...(stamp ? { updated: stamp } : {}), rate: fx?.rate ?? null, rateDate: fx?.date ?? null, cards: Object.fromEntries(prices),
   });
   return { date, priced: prices.size, groups: groups.size, failed, rate: fx?.rate ?? null };
 }

@@ -199,7 +199,8 @@ await check('extensions, page d’une extension, album : affichés avant la rép
       expect(known ? /\b1(\/| possédées)/.test(early) : !/\d\/\d|possédées|connectez/.test(early), `${hash} en attendant : ${early}`);
       expect(await page.locator('.acts').count() === 0, `${hash} : boutons proposés sur une collection peut-être ancienne`);
       await page.evaluate((item) => { document.querySelector(item).__same = true; }, item);
-      await page.waitForTimeout(6300 - Math.min(6000, Date.now() - start));
+      const deadline = Date.now() + 10000;
+      while (!/\b3(\/| possédées)/.test(await progress()) && Date.now() < deadline) await page.waitForTimeout(100);
       expect(/\b3(\/| possédées)/.test(await progress()), `${hash} non complété : ${await progress()}`);
       expect(await page.evaluate((item) => document.querySelector(item).__same === true, item), `${hash} : éléments recréés`);
     }
@@ -362,7 +363,15 @@ await check('boutons des vignettes : les images déjà affichées restent en pla
     window.__moved = 0;
     window.__watch?.disconnect();
     window.__watch = new MutationObserver((records) => {
-      for (const r of records) for (const n of [...r.removedNodes, ...r.addedNodes]) if (n.nodeType === 1 && (n.matches('img, .noimg') || n.querySelector('img, .noimg'))) window.__moved += 1;
+      for (const { removedNodes, addedNodes } of records) {
+        // Le chargement différé peut finir pendant le clic. imgFallback remplace
+        // alors une image inaccessible par son libellé, sans déplacer la vignette.
+        if (removedNodes.length === 1 && addedNodes.length === 1 &&
+            removedNodes[0].matches?.('img') && addedNodes[0].matches?.('.noimg')) continue;
+        for (const n of [...removedNodes, ...addedNodes]) {
+          if (n.nodeType === 1 && (n.matches('img, .noimg') || n.querySelector('img, .noimg'))) window.__moved += 1;
+        }
+      }
     });
     window.__watch.observe(document.querySelector('#view'), { childList: true, subtree: true });
   });
@@ -381,14 +390,21 @@ await check('boutons des vignettes : les images déjà affichées restent en pla
   await page.evaluate((id) => window.__store.holdings.delete(Number(id)), id);
   // Filtre « Manquantes » : seule la carte ajoutée quitte la grille.
   await open(`#/extension/${encodeURIComponent(someSet)}`); await page.reload(); await page.waitForTimeout(1500);
-  await page.click('details.filters summary'); await page.click('[data-group=show] [data-value=missing]'); await page.waitForTimeout(200);
-  const count = await page.locator('.grid .tile').count();
-  await watch(); await tile.locator('.act.own').click(); await page.waitForTimeout(300);
-  expect(await page.locator('.grid .tile').count() === count - 1 && await tile.count() === 0, 'la carte ajoutée reste dans les manquantes');
-  expect(await page.evaluate(() => window.__moved) === 1, 'les autres cartes ont été recréées');
-  await page.click('.toast button'); await page.waitForTimeout(300);
-  expect(await tile.count() === 1, '« Annuler » ne la ramène pas');
-  await page.click('[data-group=show] [data-value=all]');
+  const saved = await page.evaluate(() => localStorage.getItem('set'));
+  try {
+    await page.click('details.filters summary'); await page.click('[data-group=show] [data-value=missing]');
+    await page.locator('.grid .tile.owned').first().waitFor({ state: 'detached' });
+    const count = await page.locator('.grid .tile').count();
+    await tile.scrollIntoViewIfNeeded();
+    await watch(); await tile.locator('.act.own').click(); await tile.waitFor({ state: 'detached' });
+    expect(await page.locator('.grid .tile').count() === count - 1 && await tile.count() === 0, 'la carte ajoutée reste dans les manquantes');
+    expect(await page.evaluate(() => window.__moved) === 1, 'les autres cartes ont été recréées');
+    await page.click('.toast button'); await page.waitForTimeout(300);
+    expect(await tile.count() === 1, '« Annuler » ne la ramène pas');
+    await page.click('[data-group=show] [data-value=all]');
+  } finally {
+    await page.evaluate((value) => value === null ? localStorage.removeItem('set') : localStorage.setItem('set', value), saved);
+  }
   // Album : même grille.
   await go('#/album');
   if (await page.locator('details.setgroup[open]').count() === 0) await page.locator('details.setgroup summary').first().click();
