@@ -259,6 +259,16 @@ await check('fiche carte : prix affiché sans attendre la courbe ni TCGplayer', 
     await page.unroute(slow);
   }
 });
+await check('collection : doublons et comparaison des marchés', async () => {
+  await go('#/collection');
+  await page.click('[data-group=scope] [data-value=extra]');
+  expect(await page.locator('.grid .tile').count() === 2, 'deux références en double attendues');
+  await page.click('#compare');
+  await page.waitForFunction(() => !document.querySelector('#comparison').textContent.includes('Chargement'));
+  expect(/TCGplayer|Aucun exemplaire|indisponible/.test(await page.innerText('#comparison')), 'comparaison absente');
+  await page.click('[data-group=scope] [data-value=all]');
+  await page.click('#compare');
+});
 await check('collection', async () => { await go('#/collection'); expect(await page.locator('.grid .tile').count() === 3, 'les 3 cartes possédées'); });
 await check('collection : les cartes s’affichent sans attendre les historiques, puis la courbe', async () => {
   let release;

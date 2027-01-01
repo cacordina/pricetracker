@@ -1,10 +1,11 @@
 // Écran Collection : valeur totale, courbe et mosaïque des cartes possédées.
-import { loadHistories } from '../lib/data.js';
+import { extras, compareMarkets } from '../lib/valuation.js';
+import { loadHistories, loadUsSnapshot } from '../lib/data.js';
 import { COL, priceOf } from '../lib/model.js';
 import { formatEuro, formatPct } from '../lib/format.js';
 import { completion, collectionValue, collectionSeries, collectionChange, collectionGain, paidSeries } from '../lib/collection.js';
 import { cardImg, chips, onChip, esc, RANGES, loadPrefs, savePrefs, storeProblem, collectionSoon } from '../lib/ui.js';
-import { renderPriceChart } from '../lib/chart.js';
+import { frDate, renderPriceChart } from '../lib/chart.js';
 import { staleBanner, wireStale } from '../lib/migrate.js';
 import { filterPanel, trackPanel, tileArt } from '../lib/cardgrid.js';
 import { actionButtons, wireActions } from '../lib/actions.js';
@@ -39,8 +40,22 @@ export async function render(root, { catalog, snapshot, store, refresh }) {
     loadHistories(wanted).then((loaded) => { if (wanted === ownedSets) { histories = loaded; drawPrices(); } });
   }
 
-  const visible = () => items.filter((i) =>
+  let duplicates = false, comparing = false, us;
+  const filtered = () => items.filter((i) =>
     (prefs.filter === 'all' || i.card?.r === prefs.filter) && (!prefs.set || i.card?.s === prefs.set));
+
+  const visible = () => duplicates ? extras(filtered()) : filtered();
+
+  function comparison() {
+    if (us === undefined) return 'Chargement des prix américains…';
+    if (!us?.rate) return 'Comparaison indisponible. Vérifiez la connexion et le taux de change.';
+    const { total, matched, europe, usa, gap } = compareMarkets(visible(), us);
+    if (!matched) return 'Aucun exemplaire coté sur les deux marchés.';
+    return `<div class="line"><b>${matched} / ${total} exemplaires comparables</b><b>${formatPct(gap)}</b></div>
+      <div class="line"><span>Cardmarket · ${frDate(snapshot.date)}</span><b>${formatEuro(europe)}</b></div>
+      <div class="line"><span>TCGplayer · ${frDate(us.date)}</span><b>${formatEuro(usa)}</b></div>
+      <div class="muted">Écart US − Europe · ${formatEuro(usa - europe)} · hors frais${us.rateDate ? ` · taux BCE du ${frDate(us.rateDate)}` : ''}</div>`;
+  }
 
   function draw() {
     if (!holdings) {
@@ -69,10 +84,17 @@ export async function render(root, { catalog, snapshot, store, refresh }) {
     patchHtml(root, `
       <div class="toolbar"><h1>Ma collection</h1><a class="link" href="#/ajout">+ Ajouter des cartes</a></div>
       ${state.waiting ? '' : staleBanner(holdings, catalog.aliases, 'votre collection')}
-      <div class="big">${formatEuro(value.totalCents)}</div>
-      <div class="muted">${value.count} carte${value.count > 1 ? 's' : ''}${value.unpriced ? ` · ${value.unpriced} sans prix, non comptée${value.unpriced > 1 ? 's' : ''}` : ''}</div>
-      <div id="stats"></div>
-      <div class="chart" id="chart" data-keep="chart"></div>
+      <div class="chips" data-group="scope">
+        <button class="chip${duplicates ? '' : ' on'}" aria-pressed="${!duplicates}" data-value="all">Collection</button>
+        <button class="chip${duplicates ? ' on' : ''}" aria-pressed="${duplicates}" data-value="extra">Doublons · ${extras(filtered()).reduce((n, i) => n + i.qty, 0)}</button>
+      </div>
+      ${duplicates ? '<p class="muted">Un exemplaire conservé par référence. Les boutons sur les cartes indiquent le stock total.</p>' : ''}
+      <div class="big">${formatEuro(shown.length && shown.length === value.unpriced ? null : value.totalCents)}</div>
+      <div class="muted">${value.count} carte${value.count > 1 ? 's' : ''}${value.unpriced ? ` · ${value.unpriced} référence${value.unpriced > 1 ? 's' : ''} sans prix` : ''}</div>
+      <button class="link" id="compare" aria-expanded="${comparing}">${comparing ? 'Masquer la comparaison' : 'Comparer Cardmarket et TCGplayer'}</button>
+      ${comparing ? `<section class="box" data-key="comparison" id="comparison" aria-live="polite">${comparison()}</section>` : ''}
+      <div id="stats" data-key="stats"></div>
+      <div class="chart" id="chart" data-key="chart" data-keep="chart"></div>
       <div class="muted readout" style="min-height:1.4em"></div>
       ${shown.some((i) => i.card && i.paid_cents !== null && i.paid_cents !== undefined) ? '<div class="legend"><span><i></i>valeur</span><span><i class="dash"></i>payé</span></div>' : ''}
       ${chips('range', RANGES, prefs.range)}
@@ -99,6 +121,16 @@ export async function render(root, { catalog, snapshot, store, refresh }) {
       <p style="text-align:center;margin-top:22px"><button type="button" class="link" id="signout">Se déconnecter</button></p>`);
 
     drawPrices();
+    root.querySelector('#compare').onclick = async () => {
+      comparing = !comparing;
+      if (comparing && !us) us = undefined;
+      draw();
+      if (comparing && !us) {
+        us = await loadUsSnapshot();
+        const box = root.querySelector('#comparison');
+        if (box) box.innerHTML = comparison();
+      }
+    };
     root.querySelector('#set').onchange = (e) => { prefs.set = e.target.value; savePrefs('collection', prefs); draw(); };
     root.querySelector('#signout').onclick = () => store.signOut();
     root.querySelector('#done-all').onclick = () => { prefs.doneAll = !prefs.doneAll; savePrefs('collection', prefs); draw(); root.querySelector('#done').scrollIntoView(); };
@@ -148,10 +180,12 @@ export async function render(root, { catalog, snapshot, store, refresh }) {
     return `<a class="tile" data-key="${item.id_product}" href="#/carte/${item.id_product}">
       ${image}${!item.card && item.qty > 1 ? `<span class="qty">×${item.qty}</span>` : ''}
       ${trend === null ? '<span class="muted">pas de prix</span>' : formatEuro(trend)}${arrow}
+      ${duplicates ? `<span class="muted" style="display:block">${item.qty} en plus · ${formatEuro(trend === null ? null : trend * item.qty)}</span>` : ''}
       ${prefs.sort === 'gain' && gainOf(item) !== null ? `<span class="${gainOf(item) >= 0 ? 'up' : 'down'}" style="display:block;font-size:12px">${gainOf(item) >= 0 ? '+' : ''}${formatEuro(gainOf(item))}</span>` : ''}</a>`;
   }
 
   onChip(root, (group, value) => {
+    if (group === 'scope') { duplicates = value === 'extra'; draw(); return; }
     if (group === 'done') {
       const next = prefs.done.includes(value) ? prefs.done.filter((r) => r !== value) : [...prefs.done, value];
       prefs.done = next.length ? ['AR', 'SAR'].filter((r) => next.includes(r)) : prefs.done; // au moins une rareté
