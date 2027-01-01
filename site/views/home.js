@@ -10,7 +10,7 @@ import { patchHtml } from '../lib/patch.js';
 
 const ICON = {
   add: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="3.500" width="14" height="17" rx="2"/><path d="M12 8.500v7M8.500 12h7"/></svg>',
-  deals: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.500 12.200V4.500a1 1 0 0 1 1-1h7.700l8.300 8.300a1 1 0 0 1 0 1.400l-7 7a1 1 0 0 1-1.400 0z"/><circle cx="8.500" cy="8.500" r="1.600"/></svg>',
+  album: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 3v18M12 8h4"/></svg>',
   sets: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7.5 12 4l8 3.5-8 3.5z"/><path d="m4 12 8 3.500 8-3.500"/><path d="m4 16.500 8 3.500 8-3.500"/></svg>',
   search: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.800-3.800"/></svg>',
 };
@@ -22,6 +22,10 @@ export async function render(root, { catalog, snapshot, store }) {
 
   const movers = (tab) => marketList(catalog, snapshot, { rarities: ['AR', 'SAR'], tab, window: 7, minCents: 500, limit: 12 });
   const ups = movers('up');
+  let downs;
+  const tabs = { up: 'Hausses', down: 'Baisses', deals: 'Bons plans' };
+  const last = loadPrefs('home', {}).tab;
+  let tab = Object.hasOwn(tabs, last) ? last : 'up';
   // Bonnes affaires : au plus bas depuis 30 jours dès que l'historique le permet, sinon sous la moyenne 30 jours.
   const lowReady = Boolean(snapshot.lowReady?.[30]);
   const deals = marketList(catalog, snapshot, { rarities: ['AR', 'SAR'], tab: 'deals', deal: lowReady ? 'low30' : 'avg', minCents: 500, limit: 12 });
@@ -31,24 +35,30 @@ export async function render(root, { catalog, snapshot, store }) {
   function draw() {
     ({ holdings, wishes, mine, waiting } = state);
     patchHtml(root, `
-    <a class="searchbox" href="#/recherche">${ICON.search}Nom, extension ou numéro</a>
+    <a class="searchbox" href="#/recherche">${ICON.search}Rechercher un nom, une série, un numéro</a>
     ${block('hero', hero())}
     <div class="quick">
-      <a href="#/ajout">${ICON.add}Ajouter des cartes</a>
+      <a href="#/ajout">${ICON.add}Ajouter</a>
       <a href="#/extensions">${ICON.sets}Extensions</a>
-      <a href="#/marche" id="to-deals">${ICON.deals}Bonnes affaires</a>
+      <a href="#/album">${ICON.album}Album AR</a>
     </div>
     ${block('wishes', wishBlock())}
+    ${block('market', trends())}
     ${block('moves', movesBlock())}
-    ${block('ups', strip('Hausses AR et SAR sur 7 jours', ups, 'Aucune hausse notable aujourd’hui.'))}
-    ${block('deals', strip(lowReady ? 'Au plus bas depuis 30 jours' : 'Sous leur moyenne 30 jours', deals, 'Aucune bonne affaire aujourd’hui.'))}
     ${block('done', doneBlock())}
     <p class="muted" style="text-align:center;margin-top:26px">Prix Cardmarket du ${esc(frDate(snapshot.date))}</p>`);
   }
 
-  // « Bonnes affaires » ouvre le Marché directement sur cet onglet ; « Voir tout » la collection triée par variation.
+  // « Tout voir » conserve la tendance sélectionnée ; « Voir tout » la collection triée par variation.
   root.addEventListener('click', (event) => {
-    if (event.target.closest('#to-deals')) savePrefs('market', { ...loadPrefs('market', {}), tab: 'deals' });
+    const choice = event.target.closest('[data-trend]');
+    if (choice && tab !== choice.dataset.trend) {
+      tab = choice.dataset.trend;
+      savePrefs('home', { tab });
+      draw();
+    }
+    const market = event.target.closest('#to-market');
+    if (market) savePrefs('market', { ...loadPrefs('market', {}), tab });
     if (event.target.closest('#to-moves')) savePrefs('collection', { ...loadPrefs('collection', {}), sort: 'change' });
   });
 
@@ -68,15 +78,15 @@ export async function render(root, { catalog, snapshot, store }) {
     if (holdings === null) {
       return `<a class="hero" href="#/connexion">
         <div class="txt"><div class="muted">Votre collection</div>
-          <h1 style="margin:4px 0 6px">Suivez la valeur de vos cartes japonaises</h1>
+          <h1 style="margin:4px 0 6px">Suivez vos cartes japonaises</h1>
           <span class="link">Se connecter</span></div>
         ${fan(ups.slice(0, 3).map((m) => m.card))}</a>`;
     }
     if (!holdings.length) {
       return `<a class="hero" href="#/scan">
         <div class="txt"><div class="muted">Votre collection</div>
-          <h1 style="margin:4px 0 6px">Elle est encore vide</h1>
-          <span class="link">Scanner une première carte</span></div>
+          <h1 style="margin:4px 0 6px">Votre première carte</h1>
+          <span class="link">Ouvrir le scanner</span></div>
         ${fan(ups.slice(0, 3).map((m) => m.card))}</a>`;
     }
     const value = collectionValue(holdings, snapshot);
@@ -106,11 +116,11 @@ export async function render(root, { catalog, snapshot, store }) {
       })).join('')}`;
   }
 
-  /** Ma collection sur 7 jours : évolution des cartes possédées, plus fortes hausses et baisses (lignes compactes). */
+  /** Mes cartes · 7 jours : évolution des cartes possédées, plus fortes hausses et baisses (lignes compactes). */
   function movesBlock() {
     if (!holdings?.length) return '';
     const moves = collectionMovers(holdings, catalog, snapshot, { n: 3 });
-    const head = `<div class="section-head"><h2>Ma collection sur 7 jours</h2><a class="link" href="#/collection" id="to-moves">Voir tout</a></div>`;
+    const head = `<div class="section-head"><h2>Mes cartes · 7 jours</h2><a class="link" href="#/collection" id="to-moves">Voir tout</a></div>`;
     if (!moves.known) return `${head}<p class="muted">Les variations de vos cartes apparaîtront après 7 jours de relevés.</p>`;
     const rows = [...moves.ups, ...moves.downs].map(({ card, price, change }) => cardRow(card, catalog.sets, { trend: price, change }));
     return `${head}
@@ -118,19 +128,25 @@ export async function render(root, { catalog, snapshot, store }) {
       ${rows.length ? rows.join('') : '<p class="muted">Aucune de vos cartes n’a bougé cette semaine.</p>'}`;
   }
 
-  function strip(title, list, empty) {
-    return `<div class="section-head"><h2>${esc(title)}</h2><a class="link" href="#/marche">Tout le marché</a></div>
-      ${list.length ? `<div class="strip">${list.map(({ card, trend, change }) => `
+  function trends() {
+    const list = tab === 'up' ? ups : tab === 'down' ? (downs ??= movers('down')) : deals;
+    const period = tab !== 'deals' ? '7 jours' : lowReady ? 'Plus bas sur 30 jours' : 'Sous la moyenne 30 jours';
+    return `<div class="section-head"><h2>Marché japonais</h2><a class="link" id="to-market" href="#/marche">Tout voir →</a></div>
+      <div class="seg three" role="group" aria-label="Tendances du marché">
+        ${Object.entries(tabs).map(([key, label]) => `<button type="button" class="${tab === key ? 'on' : ''}" aria-pressed="${tab === key}" data-trend="${key}">${label}</button>`).join('')}
+      </div>
+      <div class="muted">AR et SAR dès 5 € · ${period}</div>
+      ${list.length ? `<div class="strip" data-key="${tab}">${list.map(({ card, trend, change }) => `
         <a class="tile" href="#/carte/${card.id}"><span class="pic">${cardImg(card, catalog.sets)}${actionButtons(card, mine)}</span>
           <b>${esc(displayName(card))}</b>${formatEuro(trend)} ${listChange(change)}</a>`).join('')}</div>`
-        : `<p class="muted">${esc(empty)}</p>`}`;
+        : '<p class="muted">Aucune carte pour cette sélection.</p>'}`;
   }
 
   function doneBlock() {
     if (!holdings?.length) return '';
     const done = completion(holdings, catalog, ['AR']);
     const started = done.sets.filter((s) => s.owned > 0).slice(0, 3);
-    return `<div class="section-head"><h2>Complétion AR</h2><a class="link" href="#/album">Voir toutes les AR</a></div>
+    return `<div class="section-head"><h2>Mon album AR</h2><a class="link" href="#/album">Voir toutes les AR</a></div>
       <a class="meter-row total" href="#/album"><div class="line"><b>Toutes les séries</b><span>${done.owned}/${done.total}</span></div>
         <div class="meter"><i style="width:${done.pct}%"></i></div></a>
       ${started.map((s) => `<a class="meter-row" href="#/album/${encodeURIComponent(s.set)}">

@@ -73,6 +73,29 @@ await check('accueil', async () => {
   await page.click('.searchbox'); await page.locator('#q').waitFor();
   expect(await page.evaluate(() => document.activeElement?.id) === 'q', 'champ de recherche non actif');
 });
+await check('accueil et navigation mobile', async () => {
+  await go('#/accueil');
+  const prefs = await page.evaluate(() => ['home', 'market'].map(k => [k, localStorage.getItem(k)]));
+  try {
+    await page.click('[data-trend=down]');
+    await page.locator('[data-trend=down][aria-pressed=true]').waitFor();
+    await page.click('#to-market');
+    await page.locator('[data-group=tab] [data-value=down][aria-pressed=true]').waitFor();
+    await page.click('.tabs [data-tab=collection]');
+    await page.click('#to-cards');
+    expect(await page.locator('#inventory h2:focus').count(), 'focus sur Mes cartes');
+    await page.click('#to-done');
+    expect(await page.locator('#done:focus').count(), 'focus sur Progression');
+    await page.click('.tabs [data-tab=collection][aria-current=page]');
+    await page.waitForFunction(() => window.scrollY === 0);
+    await page.click('.tabs [data-tab=accueil]');
+    await page.locator('[data-trend=down][aria-pressed=true]').waitFor();
+  } finally {
+    await page.evaluate(items => {
+      for (const [k, v] of items) v === null ? localStorage.removeItem(k) : localStorage.setItem(k, v);
+    }, prefs);
+  }
+});
 await check('polices hébergées avec le site, chargées', async () => {
   await go('#/accueil');
   const fonts = await page.evaluate(async () => {

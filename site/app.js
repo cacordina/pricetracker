@@ -45,6 +45,15 @@ if (appVersion() >= APP_SCANNER) {
 const view = document.getElementById('view');
 let renderId = 0;
 
+// Un second appui sur la destination courante remonte la liste sans la recharger.
+document.querySelector('.tabs').addEventListener('click', (event) => {
+  if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
+  const link = event.target.closest('a');
+  if (!link || link.getAttribute('href') !== (location.hash || '#/accueil')) return;
+  event.preventDefault();
+  window.scrollTo(0, 0);
+});
+
 async function render() {
   // Les liens de confirmation Supabase reviennent avec un hash qui n'est pas une route : on l'ignore.
   const [, name = 'accueil', param] = location.hash.match(/^#\/([a-z]+)(?:\/(.+))?$/) ?? [];
@@ -58,7 +67,8 @@ async function render() {
   const tab = name in TAB_OF ? TAB_OF[name] : name;
   for (const link of document.querySelectorAll('.tabs a')) {
     link.classList.toggle('on', link.dataset.tab === tab);
-    link.toggleAttribute('aria-current', link.dataset.tab === tab);
+    if (link.dataset.tab === tab) link.setAttribute('aria-current', 'page');
+    else link.removeAttribute('aria-current');
   }
   for (const link of document.querySelectorAll('.top [data-top]')) link.classList.toggle('on', link.dataset.top === name);
   beginNavigation(name);

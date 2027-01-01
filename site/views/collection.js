@@ -67,7 +67,7 @@ export async function render(root, { catalog, snapshot, store, refresh }) {
     const doneSets = done.sets.filter((e) => prefs.doneAll || e.owned > 0);
 
     patchHtml(root, `
-      <div class="toolbar"><h1>Ma collection</h1><a class="link" href="#/ajout">+ Ajouter des cartes</a></div>
+      <div class="toolbar"><h1>Ma collection</h1><button id="to-cards" class="link">Cartes ↓</button><a class="link" href="#/ajout" aria-label="Ajouter des cartes">+ Ajouter</a></div>
       ${state.waiting ? '' : staleBanner(holdings, catalog.aliases, 'votre collection')}
       <div class="big">${formatEuro(value.totalCents)}</div>
       <div class="muted">${value.count} carte${value.count > 1 ? 's' : ''}${value.unpriced ? ` · ${value.unpriced} sans prix, non comptée${value.unpriced > 1 ? 's' : ''}` : ''}</div>
@@ -76,6 +76,7 @@ export async function render(root, { catalog, snapshot, store, refresh }) {
       <div class="muted readout" style="min-height:1.4em"></div>
       ${shown.some((i) => i.card && i.paid_cents !== null && i.paid_cents !== undefined) ? '<div class="legend"><span><i></i>valeur</span><span><i class="dash"></i>payé</span></div>' : ''}
       ${chips('range', RANGES, prefs.range)}
+      <div class="section-head" id="inventory"><h2 tabindex="-1">Mes cartes</h2><button class="link" id="to-done">Progression ↓</button></div>
       ${filterPanel([
         { key: 'filter', label: 'Rareté', options: RARITY, value: prefs.filter },
         { label: 'Extension', summary: prefs.set, html: `<select class="setpick" id="set" aria-label="Filtrer par extension" style="margin-top:4px">
@@ -85,7 +86,7 @@ export async function render(root, { catalog, snapshot, store, refresh }) {
         { key: 'sort', label: 'Trier', options: SORTS, value: prefs.sort },
       ], { open: panel.open })}
       ${sorted.length ? `<div class="grid" data-key="grid" style="margin-top:12px">${sorted.map(tile).join('')}</div>` : '<p class="state">Aucune carte avec ces filtres.</p>'}
-      <h2 id="done">Complétion</h2>
+      <h2 id="done" tabindex="-1">Progression</h2>
       <div class="chips" data-group="done">
         ${['AR', 'SAR'].map((r) => `<button type="button" class="chip${prefs.done.includes(r) ? ' on' : ''}" data-value="${r}">${r}</button>`).join('')}
       </div>
@@ -100,6 +101,13 @@ export async function render(root, { catalog, snapshot, store, refresh }) {
 
     drawPrices();
     root.querySelector('#set').onchange = (e) => { prefs.set = e.target.value; savePrefs('collection', prefs); draw(); };
+    const jump = (selector) => {
+      const title = root.querySelector(selector);
+      title.focus({ preventScroll: true });
+      title.scrollIntoView();
+    };
+    root.querySelector('#to-done').onclick = () => jump('#done');
+    root.querySelector('#to-cards').onclick = () => jump('#inventory h2');
     root.querySelector('#signout').onclick = () => store.signOut();
     root.querySelector('#done-all').onclick = () => { prefs.doneAll = !prefs.doneAll; savePrefs('collection', prefs); draw(); root.querySelector('#done').scrollIntoView(); };
     wireStale(root, holdings, catalog.aliases, 'holdings', store, refresh);
