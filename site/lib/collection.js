@@ -16,6 +16,14 @@ export function collectionValue(holdings, snapshot) {
   return { totalCents, unpriced, count };
 }
 
+/** Toutes les dates des historiques, et l'historique qui contient une carte. */
+function gather(histories) {
+  const all = Object.values(histories);
+  const byCard = new Map();
+  for (const history of all) for (const id of Object.keys(history.cards)) if (!byCard.has(id)) byCard.set(id, history);
+  return { dates: [...new Set(all.flatMap((h) => h.dates))].sort(), historyOf: (id) => byCard.get(String(id)) };
+}
+
 /**
  * Valeur de la collection jour par jour.
  * Une carte sans prix à une date reprend son dernier prix connu ; elle ne compte pas avant son premier prix.
@@ -24,14 +32,15 @@ export function collectionValue(holdings, snapshot) {
  */
 export function collectionSeries(holdings, histories, { fromPurchase = false } = {}) {
   if (!holdings.length) return { dates: [], values: [] };
-  const all = Object.values(histories);
-  const dates = [...new Set(all.flatMap((h) => h.dates))].sort();
+  const { dates, historyOf } = gather(histories);
   const values = dates.map(() => null);
+  const places = new Map(); // historique → (date → indice), une fois par extension
   for (const holding of holdings) {
-    const history = all.find((h) => h.cards[holding.id_product]);
+    const history = historyOf(holding.id_product);
     if (!history) continue;
     const series = history.cards[holding.id_product].p ?? [];
-    const indexOf = new Map(history.dates.map((d, i) => [d, i]));
+    if (!places.has(history)) places.set(history, new Map(history.dates.map((d, i) => [d, i])));
+    const indexOf = places.get(history);
     let lastKnown = null;
     dates.forEach((date, i) => {
       const at = indexOf.get(date);
@@ -50,12 +59,11 @@ export function collectionSeries(holdings, histories, { fromPurchase = false } =
  * prix. Une carte sortie depuis n'est donc pas comptée comme une hausse, ce que ferait la différence de deux totaux.
  */
 export function collectionChange(holdings, histories, range) {
-  const all = Object.values(histories);
-  const dates = [...new Set(all.flatMap((h) => h.dates))].sort();
+  const { dates, historyOf } = gather(histories);
   const start = dates[sliceRange(dates, range)];
   let before = 0, now = 0, compared = false;
   for (const { id_product: id, qty } of holdings) {
-    const history = all.find((h) => h.cards[id]);
+    const history = historyOf(id);
     const prices = history?.cards[id].p ?? [];
     let first = null, last = null;
     prices.forEach((price, i) => {

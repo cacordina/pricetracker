@@ -281,6 +281,14 @@ await check('collection : les cartes s’affichent sans attendre les historiques
     await page.unroute('**/data/history/**');
   }
 });
+await check('collection : changer de période met à jour la variation et la puce choisie', async () => {
+  await go('#/collection');
+  for (const [value, label] of [['7', 'sur 7 j'], ['all', 'depuis le début'], ['30', 'sur 30 j']]) {
+    await page.click(`[data-group=range] [data-value="${value}"]`);
+    expect((await page.innerText('#stats')).toLowerCase().includes(label), `variation : ${await page.innerText('#stats')}`);
+    expect(await page.locator('[data-group=range] .chip.on').getAttribute('data-value') === value && await page.locator('[data-group=range] [aria-pressed=true]').count() === 1, 'période choisie non marquée');
+  }
+});
 await check('envies', async () => { await go('#/envies'); expect(await page.locator('#view .row').count() === 1, 'l’envie'); });
 await check('envies : dit quand l’envoi des notifications n’est pas réglé', async () => {
   const warning = page.locator('#alerts .error', { hasText: 'Aucune notification n’est envoyée' });
