@@ -894,7 +894,10 @@ await check('caméra de l’application : cartes à la suite sans rien toucher, 
   await tab.locator('#low').waitFor({ timeout: 5000 });
   await tab.click('#open');
   await tab.locator('#recap .pile-row', { hasText: 'corrigée' }).waitFor({ timeout: 5000 });
-  await tab.click('summary');
+  await tab.click('#recap #result summary');
+  await tab.fill('#recap #result input', '15,50');
+  expect((await tab.innerText('#recap .lot-gap')).length > 0, 'analyse de lot absente du récapitulatif');
+  await tab.click('#recap details.filters summary');
   await tab.locator('#times', { hasText: 'Caméra de l’application : 3 cartes' }).waitFor({ timeout: 5000 });
   await tab.locator('#recap [data-act=more]').first().click();
   expect(await tab.locator('.pile-head b').innerText() === '3 cartes', 'exemplaire de plus non compté');
