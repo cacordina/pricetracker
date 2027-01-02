@@ -99,6 +99,34 @@ await check('bonnes affaires : critères « au plus bas » et « sous la moyenne
   await page.click('[data-group=dealKind] [data-value=avg]'); await page.waitForTimeout(200);
   expect(await page.locator('[data-group=deal] .chip').count() === 3, 'seuils de « sous la moyenne 30 j »');
 });
+await check('marché : affiché sans attendre les prix américains ; « Écart US » les attend, et disparaît s’ils manquent', async () => {
+  const file = '**/data/us/snapshot.json', usTab = '[data-group=tab] [data-value=us]';
+  const open = async () => { await page.goto('about:blank'); await page.goto(`${base}#/marche`); await page.locator('#view .row').first().waitFor({ timeout: 5000 }); };
+  const previous = await page.evaluate(() => localStorage.getItem('market'));
+  await go('#/marche'); await page.click('[data-group=tab] [data-value=up]');
+  let release;
+  const held = new Promise((resolve) => { release = resolve; });
+  await page.route(file, async (route) => { await held; await route.continue().catch(() => {}); });
+  try {
+    await open();
+    await page.click(usTab);
+    expect(/Chargement des prix américains/.test(await page.innerText('#view')), 'attente non dite');
+    release();
+    await page.waitForFunction(() => /TCGplayer du/.test(document.querySelector('#view').innerText), null, { timeout: 5000 });
+  } finally {
+    release();
+    await page.unroute(file);
+  }
+  await page.click('[data-group=tab] [data-value=up]');
+  await page.route(file, (route) => route.abort());
+  try {
+    await open();
+    await page.locator(usTab).waitFor({ state: 'detached', timeout: 5000 });
+  } finally {
+    await page.unroute(file);
+  }
+  await page.evaluate((v) => (v === null ? localStorage.removeItem('market') : localStorage.setItem('market', v)), previous);
+});
 await check('recherche', async () => {
   await go('#/recherche'); await page.fill('#q', someSet); await page.waitForTimeout(200);
   expect(await page.locator('#results .row').count() > 0, 'aucun résultat pour une extension existante');

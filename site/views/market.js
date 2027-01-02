@@ -20,14 +20,23 @@ const DEAL_CHIPS = [10, 15, 25].map((v) => ({ value: String(v), label: `−${v} 
 export async function render(root, { catalog, snapshot, store }) {
   const prefs = loadPrefs('market', DEFAULTS);
   let mine = null;
-  const [us, first] = await Promise.all([loadUsSnapshot(), mineSoon(store, (late) => { mine = late; draw(); }, { required: prefs.own !== 'all' })]);
+  // Prix TCGplayer : seul « Écart US » en a besoin, les autres onglets s'affichent sans les attendre. undefined = en route, null = absents.
+  let us, drawn = false;
+  const usLoading = loadUsSnapshot().then((loaded) => {
+    us = loaded?.rate ? loaded : null;
+    const asked = prefs.tab === 'us';
+    if (!us && asked) prefs.tab = 'up'; // pas encore publiés, ou pas de réseau
+    if (drawn && (!us || asked)) draw(); // sinon rien ne change à l'écran
+  });
+  const [first] = await Promise.all([mineSoon(store, (late) => { mine = late; draw(); }, { required: prefs.own !== 'all' }), prefs.tab === 'us' && usLoading]);
   mine ??= first;
-  if (prefs.tab === 'us' && !us?.rate) prefs.tab = 'up'; // prix TCGplayer pas encore publiés
   if (!mine) prefs.own = 'all'; // hors connexion : pas de filtre sur la collection
   const panel = { open: false };
   trackPanel(root, panel);
 
   function draw() {
+    drawn = true;
+    const usWaiting = prefs.tab === 'us' && us === undefined;
     const all = prefs.rarities === null;
     const range = { minCents: prefs.minEuros * 100, maxCents: maxCents(prefs.maxEuros), keep: ownFilter(mine, prefs.own) };
     const list = prefs.tab === 'us'
@@ -43,6 +52,8 @@ export async function render(root, { catalog, snapshot, store }) {
     const approx = prefs.tab !== 'deals' && prefs.tab !== 'us' && snapshot.approx?.[prefs.window === 30 ? 'd30' : 'd7'];
     const empty = approx
       ? 'Pas encore de variation calculée.'
+      : usWaiting
+      ? 'Chargement des prix américains…'
       : prefs.tab === 'us'
       ? 'Aucune carte avec un tel écart avec ces filtres.'
       : prefs.tab === 'deals'
@@ -51,8 +62,8 @@ export async function render(root, { catalog, snapshot, store }) {
     root.innerHTML = `
       ${exploreTabs('marche')}
       <h1>Marché japonais</h1>
-      <div class="muted">Prix Cardmarket du ${esc(frDate(snapshot.date))}${prefs.tab === 'us' ? ` · TCGplayer du ${esc(frDate(us.date))}` : ''}</div>
-      <div class="hscroll">${chips('tab', us?.rate ? TAB_CHIPS : TAB_CHIPS.filter((c) => c.value !== 'us'), prefs.tab)}</div>
+      <div class="muted">Prix Cardmarket du ${esc(frDate(snapshot.date))}${prefs.tab === 'us' && us ? ` · TCGplayer du ${esc(frDate(us.date))}` : ''}</div>
+      <div class="hscroll">${chips('tab', us !== null ? TAB_CHIPS : TAB_CHIPS.filter((c) => c.value !== 'us'), prefs.tab)}</div>
       ${filterPanel([
         prefs.tab === 'us'
           ? { key: 'us', label: 'TCGplayer (en euros) plus cher que Cardmarket d’au moins', options: US_CHIPS, value: String(prefs.usPct) }
