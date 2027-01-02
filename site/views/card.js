@@ -64,6 +64,7 @@ export async function render(root, { catalog, snapshot, store, param }) {
     <div id="us">${usBox('…')}</div>
     <div class="chart" id="chart"></div>
     <div class="muted readout" style="min-height:1.4em"></div>
+    <p class="muted" id="chart-problem" role="status" hidden></p>
     <div class="legend"><span><i></i>moyenne 7 j</span><span><i class="dash"></i>plus bas en vente</span><span id="us-legend" hidden><i class="us"></i>TCGplayer (€)</span></div>
     ${chips('range', RANGES, prefs.range)}
     <div class="muted">Prix suivi : moyenne des ventes Cardmarket sur 7 jours (états Excellent ou mieux). Le plus bas en vente peut être un exemplaire abîmé ; la tendance Cardmarket est donnée pour information.</div>
@@ -78,7 +79,8 @@ export async function render(root, { catalog, snapshot, store, param }) {
   let loaded = null; // historiques et prix TCGplayer : la carte et son prix s'affichent sans les attendre
   function drawChart() {
     if (!loaded) { chartEl.innerHTML = '<p class="state" style="height:150px;margin:0">Chargement de la courbe…</p>'; return; }
-    const { history, usSeries } = loaded, series = history?.cards?.[id];
+    const { history, usSeries, failed } = loaded, series = history?.cards?.[id];
+    if (failed) { chartEl.innerHTML = '<p class="state" style="height:150px;margin:0">Courbe non chargée.</p>'; return; }
     renderPriceChart(chartEl, {
       dates: history?.dates ?? [],
       series: [
@@ -90,17 +92,25 @@ export async function render(root, { catalog, snapshot, store, param }) {
   }
   root._draw = drawChart;
   drawChart();
-  const usLoading = loadUsSnapshot();
-  usLoading.then((us) => { root.querySelector('#us').innerHTML = usBlock(us); });
-  Promise.all([loadHistory(card.s).catch(() => null), usLoading, loadUsHistory(card.s)]).then(([history, us, usHistory]) => {
+  async function loadChart() {
+    const usLoading = loadUsSnapshot();
+    usLoading.then((us) => { root.querySelector('#us').innerHTML = usBlock(us); });
+    let failed = false;
+    const [history, us, usHistory] = await Promise.all([loadHistory(card.s).catch(() => { failed = true; return null; }), usLoading, loadUsHistory(card.s)]);
     // TCGplayer : prix en dollars, convertis au taux BCE du jour du relevé.
     const usSeries = usHistory?.cards?.[id]
       ? alignTo(history?.dates ?? [], usHistory.dates, usHistory.cards[id].map((v, i) => usdToEur(v, usHistory.rates?.[i] ?? us?.rate)))
       : null;
-    loaded = { history, usSeries };
+    loaded = { history, usSeries, failed };
+    // Une panne de réseau ne doit pas passer pour une carte sans historique, ni pour un suivi tout juste commencé.
+    const problem = root.querySelector('#chart-problem');
+    problem.hidden = !failed && !history?.incomplete;
+    problem.innerHTML = problem.hidden ? '' : `${failed ? 'Vérifiez la connexion.' : 'Courbe incomplète : une partie de l’historique n’a pas été reçue.'} <button type="button" class="link">Réessayer</button>`;
+    if (!problem.hidden) problem.querySelector('button').onclick = (event) => { event.target.disabled = true; loadChart(); };
     root.querySelector('#us-legend').hidden = !usSeries?.some((v) => v !== null);
     drawChart();
-  });
+  }
+  loadChart();
 
   function usBox(dollars, euros = '', compared = '', note = '&nbsp;') {
     return `<div class="box us">
