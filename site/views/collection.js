@@ -21,7 +21,7 @@ const gainOf = (item) => {
 
 export async function render(root, { catalog, snapshot, store, refresh }) {
   let holdings, mine, items, ownedSets; // de `state`, relus quand la vraie collection remplace la dernière copie
-  let histories = null;
+  let histories = null, missing = [];
   const state = await collectionSoon(store, () => { read(); draw(); }, { needed: true });
   wireActions(root, { mine: () => mine, store, cardOf: (id) => catalog.byId.get(id) });
   const panel = { open: false };
@@ -35,8 +35,12 @@ export async function render(root, { catalog, snapshot, store, refresh }) {
     ownedSets = [...new Set(items.filter((i) => i.card).map((i) => i.card.s))];
     if (prefs.set && !state.waiting && !ownedSets.includes(prefs.set)) prefs.set = '';
     // Un fichier par extension possédée : les cartes et la valeur du jour s'affichent sans les attendre.
+    loadPrices();
+  }
+
+  function loadPrices() {
     const wanted = ownedSets;
-    loadHistories(wanted).then((loaded) => { if (wanted === ownedSets) { histories = loaded; drawPrices(); } });
+    loadHistories(wanted).then((loaded) => { if (wanted === ownedSets) { ({ histories, missing } = loaded); drawPrices(); } });
   }
 
   const visible = () => items.filter((i) =>
@@ -74,6 +78,7 @@ export async function render(root, { catalog, snapshot, store, refresh }) {
       <div id="stats"></div>
       <div class="chart" id="chart" data-keep="chart"></div>
       <div class="muted readout" style="min-height:1.4em"></div>
+      <p class="muted" id="chart-problem" role="status" hidden></p>
       ${shown.some((i) => i.card && i.paid_cents !== null && i.paid_cents !== undefined) ? '<div class="legend"><span><i></i>valeur</span><span><i class="dash"></i>payé</span></div>' : ''}
       ${chips('range', RANGES, prefs.range)}
       ${filterPanel([
@@ -113,6 +118,12 @@ export async function render(root, { catalog, snapshot, store, refresh }) {
     const change = histories && collectionChange(known, histories, prefs.range);
     box.innerHTML = stats(change, RANGES.find((r) => r.value === prefs.range).label.toLowerCase(), collectionGain(shown, snapshot));
     if (!histories) { chart.innerHTML = '<p class="state" style="height:150px;margin:0">Chargement de la courbe…</p>'; return; }
+    // Il manque des historiques (réseau) : la valeur passée serait trop basse, et la hausse inventée. On le dit.
+    const problem = root.querySelector('#chart-problem'), lost = missing.filter((s) => known.some((i) => i.card.s === s));
+    problem.hidden = !lost.length;
+    problem.innerHTML = lost.length ? `Courbe et variation incomplètes : ${lost.length > 1 ? `l’historique de ${lost.length} extensions n’a pas été reçu` : `l’historique de l’extension ${esc(lost[0])} n’a pas été reçu`} en entier. <button type="button" class="link">Réessayer</button>` : '';
+    if (lost.length) problem.querySelector('button').onclick = (event) => { event.target.disabled = true; loadPrices(); };
+    if (lost.length && !Object.keys(histories).length) { chart.innerHTML = '<p class="state" style="height:150px;margin:0">Courbe non chargée.</p>'; return; }
     // La courbe suit les achats (une carte compte à partir de sa date d'achat) ;
     // la variation affichée ne regarde que l'évolution des prix des cartes possédées.
     const series = collectionSeries(known, histories, { fromPurchase: true });
@@ -131,7 +142,7 @@ export async function render(root, { catalog, snapshot, store, refresh }) {
     return `<div class="stats">
       ${change
         ? cell(`Prix ${period}`, signed(change.deltaCents), formatPct(change.pct), change.deltaCents >= 0 ? 'up' : 'down')
-        : cell(`Prix ${period}`, histories ? '—' : '…', histories ? 'dès le 2ᵉ relevé' : '')}
+        : cell(`Prix ${period}`, histories ? '—' : '…', histories && !missing.length ? 'dès le 2ᵉ relevé' : '')}
       ${g.count ? cell('Payé', formatEuro(g.paidCents), `pour ${g.count} carte${g.count > 1 ? 's' : ''}`) : cell('Payé', '—', 'prix d’achat sur les fiches')}
       ${g.count ? cell('Plus-value', signed(g.gainCents), g.pct !== null ? formatPct(g.pct) : '', g.gainCents >= 0 ? 'up' : 'down') : cell('Plus-value', '—')}
     </div>

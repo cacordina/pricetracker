@@ -89,11 +89,20 @@ async function loadYears(dir, setId) {
 /** Historique d'une extension, ou null si elle n'a jamais été cotée. */
 export const loadHistory = (setId) => loadYears('history', setId);
 
-/** Historiques de plusieurs extensions : { [setId]: history } (les absents sont omis). */
+/**
+ * Historiques de plusieurs extensions : { histories: { [setId]: history }, missing } ; `missing` = extensions dont une partie ou la
+ * totalité n'a pas pu être chargée. Celles jamais cotées sont simplement omises.
+ */
 export async function loadHistories(setIds) {
   const unique = [...new Set(setIds)];
-  const list = await Promise.all(unique.map((id) => loadHistory(id).catch(() => null)));
-  return Object.fromEntries(unique.map((id, i) => [id, list[i]]).filter(([, h]) => h));
+  const missing = [];
+  const list = await Promise.all(unique.map((id) => loadHistory(id).catch(() => ({ failed: true }))));
+  const histories = {};
+  unique.forEach((id, i) => {
+    if (list[i]?.failed || list[i]?.incomplete) missing.push(id);
+    if (list[i] && !list[i].failed) histories[id] = list[i];
+  });
+  return { histories, missing };
 }
 
 /** Prix TCGplayer du jour ({ date, rate, rateDate, cards }), ou null s'ils ne sont pas (encore) publiés. */

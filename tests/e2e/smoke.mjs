@@ -306,6 +306,22 @@ await check('fiche carte : prix affiché sans attendre la courbe ni TCGplayer', 
   }
 });
 await check('collection', async () => { await go('#/collection'); expect(await page.locator('.grid .tile').count() === 3, 'les 3 cartes possédées'); });
+await check('collection : historique non reçu, l’écran le dit et « Réessayer » ramène la courbe', async () => {
+  const lost = '**/data/history/**';
+  await page.route(lost, (route) => route.abort());
+  try {
+    await page.goto('about:blank');
+    await page.goto(`${base}#/collection`);
+    await page.locator('#chart-problem').waitFor({ timeout: 5000 });
+    expect(/Courbe non chargée/.test(await page.innerText('#chart')) && !/dès le 2/.test(await page.innerText('#stats')), 'panne présentée comme un manque de relevés');
+  } finally {
+    await page.unroute(lost);
+  }
+  await page.click('#chart-problem button');
+  await page.locator('#chart-problem').waitFor({ state: 'hidden', timeout: 5000 });
+  await page.locator('#chart canvas').waitFor({ timeout: 5000 });
+  expect(/%/.test(await page.innerText('.stats')), 'variation absente après le nouvel essai');
+});
 await check('collection : les cartes s’affichent sans attendre les historiques, puis la courbe', async () => {
   let release;
   const held = new Promise((resolve) => { release = resolve; });
