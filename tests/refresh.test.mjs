@@ -32,11 +32,12 @@ test('historique : année en panne signalée, rien reçu = erreur, extension jam
   });
   await newDay({ everyMs: 0 }); // autre relevé : la mémoire du test précédent est oubliée
   await assert.rejects(loadHistory('M1L'));
-  assert.deepEqual(await loadHistories(['M1L']), {});
+  assert.deepEqual(await loadHistories(['M1L', 'JAMAIS']), { histories: {}, missing: ['M1L'] });
   down = /2098/;
   const partial = await loadHistory('M1L');
   assert.equal(partial.incomplete, true);
   assert.deepEqual(partial.dates, ['2099-01-01']);
+  assert.deepEqual(await loadHistories(['M1L']), { histories: { M1L: partial }, missing: ['M1L'] });
   down = null;
   const whole = await loadHistory('M1L');
   assert.equal(whole.incomplete, undefined);
