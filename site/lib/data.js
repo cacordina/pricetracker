@@ -74,12 +74,16 @@ async function historyYears() {
   return yearsBetween(snapshot.since ?? snapshot.date ?? last, last);
 }
 
-/** Historique d'une extension (années recollées), ou null. */
+/** Historique d'une extension (années recollées), ou null ; `incomplete` si une année n'a pas pu être chargée. Erreur si aucune n'est arrivée. */
 async function loadYears(dir, setId) {
   const file = historyFile(setId);
   // Hors connexion, une année jamais reçue manque : on montre les autres plutôt que rien.
-  const parts = await Promise.all((await historyYears()).map((year) => getJson(`${dir}/${year}/${file}`, { optional: true }).catch(() => null)));
-  return mergeYears(parts);
+  let failure = null;
+  const parts = await Promise.all((await historyYears()).map((year) => getJson(`${dir}/${year}/${file}`, { optional: true })
+    .catch((err) => { failure = err; return null; })));
+  const history = mergeYears(parts);
+  if (failure && !history) throw failure;
+  return failure ? { ...history, incomplete: true } : history;
 }
 
 /** Historique d'une extension, ou null si elle n'a jamais été cotée. */

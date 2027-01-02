@@ -4,7 +4,7 @@
 // Usage : node tests/e2e/smoke.mjs <dossier du site assemblé, avec data/> [texte : seuls les essais dont le nom le contient]
 // Demande Playwright et Chromium ; aucun accès extérieur (Supabase est remplacé par tests/e2e/fake-store.js).
 import { createServer } from 'node:http';
-import { readFile } from 'node:fs/promises';
+import { readdir, readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { extname, join, normalize } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -236,6 +236,23 @@ await check('toutes les AR : extensions repliables', async () => {
   expect(await groups.first().locator('.tile').first().isVisible(), 'cartes invisibles après dépliage');
 });
 await check('fiche carte', async () => { await go(`#/carte/${someCard.id}`); expect(await page.locator('.card-head .big, .card-head p').count() > 0, 'pas de prix'); });
+await check('fiche carte : historique non reçu, la fiche le dit et « Réessayer » ramène la courbe', async () => {
+  const years = (await readdir(join(siteDir, 'data/history'))).filter((y) => /^\d{4}$/.test(y)).sort();
+  for (const [lost, message] of [['**/data/history/**', /Vérifiez la connexion/], ...(years.length > 1 ? [[`**/data/history/${years[0]}/**`, /Courbe incomplète/]] : [])]) {
+    await page.route(lost, (route) => route.abort());
+    try {
+      await page.goto('about:blank');
+      await page.goto(`${base}#/carte/${someCard.id}`);
+      await page.locator('#chart-problem').waitFor({ timeout: 5000 });
+      expect(message.test(await page.locator('#chart-problem').innerText()), `message : ${await page.locator('#chart-problem').innerText()}`);
+    } finally {
+      await page.unroute(lost);
+    }
+    await page.click('#chart-problem button');
+    await page.locator('#chart-problem').waitFor({ state: 'hidden', timeout: 5000 });
+    await page.locator('#chart canvas').waitFor({ timeout: 5000 });
+  }
+});
 await check('fiche carte : prix affiché sans attendre la courbe ni TCGplayer', async () => {
   let release;
   const held = new Promise((resolve) => { release = resolve; });
